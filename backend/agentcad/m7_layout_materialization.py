@@ -52,7 +52,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .annotation_layout import text_bounds
-from .audit_models import AuditContext
+from .audit_models import AuditContext, ProvenanceState
 from .auto_layout_geometry import ANNOTATION_FONT_SIZE
 from .auto_layout_identity import (
     LayoutIdentityError,
@@ -1253,6 +1253,7 @@ def apply_materialized_layout(
     audit: Any = None,
     label: str = "",
     semantic_spec: Any = None,
+    state: ProvenanceState | None = None,
 ) -> Any:
     """Submit the materialization through ``DocumentService.apply_transaction``.
 
@@ -1285,6 +1286,7 @@ def apply_materialized_layout(
             request,
             source="system",
             audit=context,
+            state=state,
             semantic_spec=semantic_spec,
             precommit_validator=lambda working: materialization_matches_document(layout, working),
         )

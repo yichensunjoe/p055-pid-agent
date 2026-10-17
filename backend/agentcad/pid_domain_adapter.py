@@ -20,6 +20,8 @@ from .m7_synthesis_models import (
     SynthesisProposalEvidence,  # noqa: F401  (re-exported for the facade)
 )
 from .models import TransactionRequest
+from .nl_execution import NLExecution
+from .runtime.harness import ToolIntentMismatchError, tool_intent_hash
 from .runtime.ports import (
     AuditEvent,
     AuditRecordRef,
@@ -202,7 +204,11 @@ class PidDomainAdapter:
         }
 
     def closure_request(self, *, authorized: Any, intent: Any) -> ClosureRequest:
-        transaction = TransactionRequest.model_validate(intent)
+        transaction = (
+            intent.transaction
+            if isinstance(intent, NLExecution)
+            else TransactionRequest.model_validate(intent)
+        )
         return ClosureRequest(
             tool_call_id=authorized.record.id,
             consume_approval=authorized.approval is not None,
@@ -230,6 +236,13 @@ class PidDomainAdapter:
         completed) commit in one SQLite transaction. A failure records
         rejected/failed evidence and never leaves a revision without provenance.
         """
+        if isinstance(intent, NLExecution):
+            return self._execute_nl(
+                authorized=authorized,
+                audit_event=audit_event,
+                closure=closure,
+                execution=intent,
+            )
         transaction = TransactionRequest.model_validate(intent)
         context = self._context(audit_event, transaction)
         state = ProvenanceState(
@@ -247,6 +260,56 @@ class PidDomainAdapter:
                 state=state,
             )
         except (InvalidOperationError, RevisionConflictError, DocumentNotFoundError) as exc:
+            error_code = getattr(exc, "code", type(exc).__name__)
+            self.service.audit.record_failure(
+                context=context,
+                event_type="revision.created",
+                error_code=str(error_code),
+                document_id=audit_event.document_id,
+                base_revision=transaction.expected_revision,
+                status="rejected",
+                evidence={
+                    "rejected_operation_count": len(transaction.operations),
+                    "transaction_label": transaction.label,
+                },
+                state=state,
+            )
+            raise
+        return ExecutionOutcome(
+            document_id=result.document.id,
+            base_revision=audit_event.base_revision,
+            result_revision=result.document.revision,
+            payload=result,
+        )
+
+    def _execute_nl(
+        self,
+        *,
+        authorized: Any,
+        audit_event: AuditEvent,
+        closure: ClosureRequest,
+        execution: NLExecution,
+    ) -> ExecutionOutcome:
+        intent_hash = tool_intent_hash(
+            audit_event.tool_name,
+            audit_event.document_id,
+            execution.approval_intent,
+        )
+        if intent_hash != authorized.record.intent_hash:
+            raise ToolIntentMismatchError(
+                "NL execution does not match the exact authorized approval intent"
+            )
+        transaction = execution.transaction
+        context = self._context(audit_event, transaction)
+        state = ProvenanceState(
+            tool_call_id=closure.tool_call_id,
+            consume_approval=closure.consume_approval,
+            close_session=closure.close_session,
+            tool_call_metadata=closure.metadata,
+        )
+        try:
+            result = execution.write(context, state)
+        except Exception as exc:
             error_code = getattr(exc, "code", type(exc).__name__)
             self.service.audit.record_failure(
                 context=context,

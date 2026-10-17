@@ -23,7 +23,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from .audit_models import AuditContext
+from .audit_models import AuditContext, ProvenanceState
 from .auto_layout_canvas import derive_semantic_canvas
 from .auto_layout_geometry import (
     annotate_semantic_layout,
@@ -241,6 +241,7 @@ def apply_redraw(
     base_record: SemanticSpecRecord,
     audit: AuditContext | None = None,
     label: str = "",
+    state: ProvenanceState | None = None,
 ) -> Any:
     """Verify, replace atomically, and commit the new source beside the new revision."""
 
@@ -286,6 +287,7 @@ def apply_redraw(
             request,
             source="system",
             audit=context,
+            state=state,
             semantic_spec=record,
             precommit_validator=lambda working: materialization_matches_document(new, working),
         )

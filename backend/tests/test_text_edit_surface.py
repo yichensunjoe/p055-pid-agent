@@ -129,6 +129,63 @@ def test_an_edit_commits_one_redraw_with_the_new_source_and_lineage(client: Test
     assert service.store.semantic_spec(document_id, 1).spec_digest == base.spec_digest
 
 
+def test_redraw_reconciliation_failure_leaves_no_success_trace(
+    client: TestClient, monkeypatch
+) -> None:
+    document_id = _new_document(client)
+    assert _draw(client, document_id, SENTENCE).status_code == 200
+    base = _source(client, document_id)
+    assert base is not None and base.revision == 1
+
+    service = client.app.state.service
+    before = service.get_document(document_id)
+    before_bytes = before.model_dump_json().encode("utf-8")
+    stored_before = service.store.get(document_id)
+    assert stored_before is not None
+    history_before = [
+        entry.model_dump(mode="json") for entry in service.get_history(document_id)
+    ]
+    revision_audits_before = [
+        record.record_id
+        for record in service.store.list_audit_records(
+            document_id=document_id, event_type="revision.created"
+        )
+    ]
+
+    from agentcad import m7_redraw
+
+    reconciliation_results = iter(([], ["injected mismatch"]))
+    monkeypatch.setattr(
+        m7_redraw,
+        "materialization_matches_document",
+        lambda _layout, _document: next(reconciliation_results),
+    )
+
+    edited = _edit(client, document_id, EDIT, revision=1, digest=base.spec_digest)
+    assert edited.status_code == 409, edited.text
+    assert "injected mismatch" in str(edited.json()["detail"])
+
+    after = service.get_document(document_id)
+    stored_after = service.store.get(document_id)
+    assert stored_after is not None
+    latest = _source(client, document_id)
+    assert latest is not None
+    assert (after.revision, latest.revision) == (1, base.revision)
+    assert after.model_dump_json().encode("utf-8") == before_bytes
+    assert [
+        entry.model_dump(mode="json") for entry in service.get_history(document_id)
+    ] == history_before
+    assert latest == base
+    assert stored_after.undo_stack == stored_before.undo_stack
+    assert stored_after.redo_stack == stored_before.redo_stack
+    assert [
+        record.record_id
+        for record in service.store.list_audit_records(
+            document_id=document_id, event_type="revision.created"
+        )
+    ] == revision_audits_before
+
+
 def test_dry_run_edits_nothing_and_reports_the_projected_spec(client: TestClient) -> None:
     document_id = _new_document(client)
     assert _draw(client, document_id, SENTENCE).status_code == 200

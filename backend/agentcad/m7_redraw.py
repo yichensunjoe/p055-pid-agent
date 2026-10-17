@@ -58,7 +58,7 @@ from .models import (
     Document,
     TransactionRequest,
 )
-from .service import DocumentService
+from .service import DocumentService, PrecommitValidationError
 
 
 class RedrawError(MaterializationError):
@@ -280,13 +280,19 @@ def apply_redraw(
         revision=expected_revision,
         chain_versions=provenance_version_values(),
     )
-    result = service.apply_transaction(
-        document_id,
-        request,
-        source="system",
-        audit=context,
-        semantic_spec=record,
-    )
+    try:
+        result = service.apply_transaction(
+            document_id,
+            request,
+            source="system",
+            audit=context,
+            semantic_spec=record,
+            precommit_validator=lambda working: materialization_matches_document(new, working),
+        )
+    except PrecommitValidationError as exc:
+        raise MaterializationDocumentError(
+            "the redrawn document does not cover the new layout: " + str(exc)
+        ) from exc
     problems = materialization_matches_document(new, result.document)
     if problems:
         raise MaterializationDocumentError(

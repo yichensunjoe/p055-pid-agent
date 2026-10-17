@@ -203,6 +203,9 @@ def test_refused_materialization_leaves_no_trace(tmp_path: Path) -> None:
     before = service.get_document(document_id)
     stored_before = service.store.get(document_id)
     assert stored_before is not None
+    history_before = service.get_history(document_id)
+    audit_before = service.store.list_audit_records(document_id=document_id)
+    semantic_source_before = service.store.latest_semantic_spec(document_id)
 
     with pytest.raises(MaterializationDocumentError):
         apply_materialized_layout(
@@ -226,3 +229,6 @@ def test_refused_materialization_leaves_no_trace(tmp_path: Path) -> None:
     assert stored_after.undo_stack == stored_before.undo_stack == []
     assert stored_after.redo_stack == stored_before.redo_stack == []
     assert after == before
+    assert service.get_history(document_id) == history_before
+    assert service.store.list_audit_records(document_id=document_id) == audit_before
+    assert service.store.latest_semantic_spec(document_id) == semantic_source_before

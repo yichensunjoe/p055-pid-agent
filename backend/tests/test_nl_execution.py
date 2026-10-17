@@ -270,6 +270,79 @@ def test_nl_mid_commit_failure_has_exactly_one_failed_closeout(
     assert len(store.all_audit_records()) == audits_before + 1
 
 
+def test_postcommit_reconciliation_preserves_the_completed_closure(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from agentcad import m7_layout_materialization as materialization_module
+    from agentcad.m7_layout_materialization import MaterializationDocumentError
+
+    service = _service(tmp_path)
+    document_id, spec, finalized, layout = _draw_parts(service)
+    execution, record = _draw_execution(service, document_id, spec, finalized, layout)
+    harness = _nl_harness(service)
+    session, approval, authorized = _authorized_nl_call(harness, document_id, execution)
+    real_reconciliation = materialization_module.materialization_matches_document
+    calls = {"count": 0}
+
+    def fail_only_after_commit(layout_arg, document_arg):
+        calls["count"] += 1
+        if calls["count"] == 1:
+            return real_reconciliation(layout_arg, document_arg)
+        return ["injected post-commit reconciliation failure"]
+
+    monkeypatch.setattr(
+        materialization_module,
+        "materialization_matches_document",
+        fail_only_after_commit,
+    )
+    with pytest.raises(MaterializationDocumentError) as raised:
+        harness.apply_authorized(authorized, document_id, execution)
+
+    assert "injected post-commit reconciliation failure" in str(raised.value)
+    assert calls["count"] == 2
+    store = service.store
+    call = store.get_tool_call(authorized.record.id)
+    stored_approval = store.get_tool_approval(approval.id)
+    stored_session = store.get_agent_session(session.id)
+    audits = [
+        item
+        for item in store.all_audit_records()
+        if item.tool_call_id == call.id
+        and item.event_type in {"revision.created", "validation.completed"}
+    ]
+    projection = {
+        "revision": service.get_document(document_id).revision,
+        "call": (call.status, call.result_revision, call.error_code),
+        "approval": stored_approval.status,
+        "session": (stored_session.status, stored_session.end_revision),
+        "audits": [
+            (item.event_type, item.status, item.result_revision)
+            for item in audits
+        ],
+    }
+    assert projection == {
+        "revision": 1,
+        "call": ("completed", 1, ""),
+        "approval": "consumed",
+        "session": ("completed", 1),
+        "audits": [
+            ("revision.created", "applied", 1),
+            ("validation.completed", "failed", 1),
+        ],
+    }
+    assert not [item for item in store.all_audit_records() if item.status == "rejected"]
+    diagnostic = next(item for item in audits if item.event_type == "validation.completed")
+    assert diagnostic.validation_status == "invalid"
+    assert diagnostic.error_code
+    assert diagnostic.evidence["postcommit_reconciliation"] is True
+    assert diagnostic.evidence["reconciliation_problems"] == [
+        "injected post-commit reconciliation failure"
+    ]
+    source = store.latest_semantic_spec(document_id)
+    assert source is not None
+    assert source.revision == 1 and source.spec_digest == record.spec_digest
+
+
 def test_redraw_forwards_state_and_retains_precommit_validation(
     tmp_path: Path, monkeypatch
 ) -> None:

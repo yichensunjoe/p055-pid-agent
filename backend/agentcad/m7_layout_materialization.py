@@ -168,6 +168,21 @@ class MaterializationDocumentError(MaterializationError):
     """The committed document does not cover the layout it was materialized from."""
 
 
+class PostCommitReconciliationError(MaterializationDocumentError):
+    """A defensive reconciliation failed after the governed transaction committed."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        result: Any,
+        problems: Sequence[str],
+    ) -> None:
+        super().__init__(message)
+        self.result = result
+        self.problems = tuple(problems)
+
+
 def _canonical(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
@@ -1298,8 +1313,10 @@ def apply_materialized_layout(
         ) from exc
     problems = materialization_matches_document(layout, result.document)
     if problems:
-        raise MaterializationDocumentError(
-            "the committed document does not cover the layout: " + "; ".join(problems)
+        raise PostCommitReconciliationError(
+            "the committed document does not cover the layout: " + "; ".join(problems),
+            result=result,
+            problems=problems,
         )
     return result
 
@@ -1356,6 +1373,7 @@ __all__ = [
     "MaterializationProvenanceError",
     "MaterializationTargetNotEmptyError",
     "MaterializedLayout",
+    "PostCommitReconciliationError",
     "apply_materialized_layout",
     "document_rows",
     "materialization_digest",

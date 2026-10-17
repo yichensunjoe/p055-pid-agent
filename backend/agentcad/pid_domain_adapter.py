@@ -16,6 +16,7 @@ from .audit import AuditRecorder, request_audit_context
 from .audit_models import AuditContext, ProvenanceState
 from .drafting_models import DraftingRequest
 from .layout_models import AutoLayoutRequest
+from .m7_layout_materialization import PostCommitReconciliationError
 from .m7_synthesis_models import (
     SynthesisProposalEvidence,  # noqa: F401  (re-exported for the facade)
 )
@@ -309,6 +310,24 @@ class PidDomainAdapter:
         )
         try:
             result = execution.write(context, state)
+        except PostCommitReconciliationError as exc:
+            error_code = getattr(exc, "code", type(exc).__name__)
+            self.service.audit.record_event(
+                "validation.completed",
+                context.model_copy(update={"validation_status": "invalid"}),
+                status="failed",
+                error_code=str(error_code),
+                document_id=audit_event.document_id,
+                base_revision=transaction.expected_revision,
+                result_revision=exc.result.document.revision,
+                evidence={
+                    "postcommit_reconciliation": True,
+                    "reconciliation_problems": list(exc.problems),
+                    "committed_operation_count": exc.result.applied_operations,
+                    "transaction_label": transaction.label,
+                },
+            )
+            raise
         except Exception as exc:
             error_code = getattr(exc, "code", type(exc).__name__)
             self.service.audit.record_failure(

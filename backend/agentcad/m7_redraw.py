@@ -40,6 +40,7 @@ from .m7_layout_materialization import (
     MaterializationDocumentError,
     MaterializationError,
     MaterializedLayout,
+    PostCommitReconciliationError,
     materialization_matches_document,
     materialize_canonical_layout,
     provenance_version_values,
@@ -297,8 +298,10 @@ def apply_redraw(
         ) from exc
     problems = materialization_matches_document(new, result.document)
     if problems:
-        raise MaterializationDocumentError(
-            "the redrawn document does not cover the new layout: " + "; ".join(problems)
+        raise PostCommitReconciliationError(
+            "the redrawn document does not cover the new layout: " + "; ".join(problems),
+            result=result,
+            problems=problems,
         )
     return result
 

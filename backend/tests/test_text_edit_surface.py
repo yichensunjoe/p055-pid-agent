@@ -444,3 +444,116 @@ def test_a_redraw_whose_derived_canvas_no_longer_fits_is_refused(client: TestCli
         if record.event_type == "revision.created"
     ]
     assert len(created) == 1, "exactly the first drawing's revision may exist"
+
+
+def _assert_refused_edit_preserved_everything(
+    client: TestClient,
+    document_id: str,
+    base,
+    before_document: str,
+    before_history: list[dict],
+) -> None:
+    service = client.app.state.service
+    assert service.get_document(document_id).model_dump_json() == before_document
+    assert [
+        entry.model_dump(mode="json") for entry in service.get_history(document_id)
+    ] == before_history
+    assert _source(client, document_id) == base
+    assert service.store.semantic_spec(document_id, base.revision + 1) is None
+
+
+def test_remove_connection_edit_is_422_without_duplicate_or_reverse_engineered_writes(
+    client: TestClient,
+) -> None:
+    document_id = _new_document(client)
+    assert _draw(client, document_id, SENTENCE).status_code == 200
+    base = _source(client, document_id)
+    service = client.app.state.service
+    before_document = service.get_document(document_id).model_dump_json()
+    before_history = [
+        entry.model_dump(mode="json") for entry in service.get_history(document_id)
+    ]
+
+    edited = _edit(
+        client,
+        document_id,
+        "删除 V-101 和 P-101 的连接",
+        revision=1,
+        digest=base.spec_digest,
+    )
+
+    assert edited.status_code == 422, edited.text
+    detail = edited.json()["detail"]
+    assert detail["code"] == "typesafe_spec_partial"
+    assert detail["spec_digest"] == base.spec_digest
+    assert any("删除 V-101 和 P-101 的连接" in item for item in detail["undelivered"])
+    _assert_refused_edit_preserved_everything(
+        client, document_id, base, before_document, before_history
+    )
+
+
+def test_three_named_endpoint_edit_is_422_without_first_two_truncation(
+    client: TestClient,
+) -> None:
+    document_id = _new_document(client)
+    sentence = (
+        "添加一个缓冲罐 V-101，添加一台燃料盐泵 P-101，添加一个缓冲罐 V-102，"
+        "把 V-101 接到 P-101"
+    )
+    assert _draw(client, document_id, sentence).status_code == 200
+    base = _source(client, document_id)
+    service = client.app.state.service
+    before_document = service.get_document(document_id).model_dump_json()
+    before_history = [
+        entry.model_dump(mode="json") for entry in service.get_history(document_id)
+    ]
+
+    edited = _edit(
+        client,
+        document_id,
+        "把 P-101 接到 V-101 和 V-102",
+        revision=1,
+        digest=base.spec_digest,
+    )
+
+    assert edited.status_code == 422, edited.text
+    detail = edited.json()["detail"]
+    assert isinstance(detail, dict) and detail.get("code") == "typesafe_spec_partial"
+    assert detail["unknown_tags"] == []
+    assert detail["spec_digest"] == base.spec_digest
+    assert any("把 P-101 接到 V-101 和 V-102" in item for item in detail["undelivered"])
+    _assert_refused_edit_preserved_everything(
+        client, document_id, base, before_document, before_history
+    )
+
+
+def test_system_declaration_edit_is_422_without_phantom_equipment_or_source_writes(
+    client: TestClient,
+) -> None:
+    document_id = _new_document(client)
+    assert _draw(client, document_id, SENTENCE).status_code == 200
+    base = _source(client, document_id)
+    service = client.app.state.service
+    before_document = service.get_document(document_id).model_dump_json()
+    before_history = [
+        entry.model_dump(mode="json") for entry in service.get_history(document_id)
+    ]
+
+    edited = _edit(
+        client,
+        document_id,
+        "添加一个氮气系统",
+        revision=1,
+        digest=base.spec_digest,
+    )
+
+    assert edited.status_code == 422, edited.text
+    detail = edited.json()["detail"]
+    assert detail["code"] == "typesafe_spec_partial"
+    assert detail["spec_digest"] == base.spec_digest
+    assert any(
+        "氮气系统" in item and "系统声明暂不支持" in item for item in detail["skipped"]
+    )
+    _assert_refused_edit_preserved_everything(
+        client, document_id, base, before_document, before_history
+    )

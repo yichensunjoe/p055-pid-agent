@@ -182,6 +182,12 @@ class PlannedDiagram:
     attachment_gaps: tuple[dict, ...] = ()
 
 
+def _undelivered_clause_receipt(clause: Clause) -> str:
+    if clause.kind == "remove_connection":
+        return f"「{clause.text}」：删除或断开连接暂不支持，未修改连接。"
+    return f"无法理解的子句：「{clause.text}」"
+
+
 def _slug(text: str) -> str:
     cleaned = re.sub(r"[^0-9A-Za-z\u4e00-\u9fff]+", "_", text).strip("_")
     return cleaned or "device"
@@ -414,8 +420,9 @@ class TypesafeDiagramSpecPlanner:
         """Every device the sentence declares, the connection clauses, and what code could not read.
 
         ``unknown_clauses`` is returned rather than dropped: a clause the verb table cannot
-        classify is a receipt the completeness account must carry, not text that silently
-        vanishes between reading and planning. System declarations (add clauses that declare
+        classify, or explicitly classifies as unsupported connection removal, is a receipt the
+        completeness account must carry, not text that silently vanishes between reading and
+        planning. System declarations (add clauses that declare
         a system rather than a device) are recognized here, kept out of the device path so
         they can never become phantom equipment, and exposed through
         :attr:`last_system_declarations` for :meth:`plan` to receipt. ``existing_tags``
@@ -446,7 +453,11 @@ class TypesafeDiagramSpecPlanner:
             if tag_override is not None
         }
         connect_clauses = [clause for clause in split_clauses(prompt) if clause.kind == "connect"]
-        unknown_clauses = [clause for clause in split_clauses(prompt) if clause.kind == "unknown"]
+        unknown_clauses = [
+            clause
+            for clause in split_clauses(prompt)
+            if clause.kind in {"unknown", "remove_connection"}
+        ]
         entities: list[PlannedEntity] = []
         known_tags: list[str] = []
         for index, clause in enumerate(add_clauses, start=1):
@@ -539,7 +550,8 @@ class TypesafeDiagramSpecPlanner:
         judgment at all. But a tag the sentence *wrote* that no device declares is a named
         requirement, not a wildcard: pairing the known end with some other declared device
         would substitute a connection the user never asked for, so the candidate set is empty
-        and the clause is receipted instead.
+        and the clause is receipted instead. More than two named endpoints is also empty:
+        truncating them to a pair would invent a topology instead of designing a junction.
         """
 
         by_tag = {entity.tag: entity for entity in entities}
@@ -547,7 +559,9 @@ class TypesafeDiagramSpecPlanner:
         mentioned = extract_tags(clause.text)
         if any(tag not in by_tag for tag in mentioned):
             return ()
-        if len(named) >= 2:
+        if len(named) > 2:
+            return ()
+        if len(named) == 2:
             return ((by_tag[named[0]].engineering_id, by_tag[named[1]].engineering_id),)
         if len(named) == 1:
             first = by_tag[named[0]]
@@ -697,7 +711,9 @@ class TypesafeDiagramSpecPlanner:
         # Clause ledger: every declared device the spec does not carry is receipted, with the
         # catalogue gap named as its own reason. A gap is never widened into a judgment -- the
         # model may not pick a look-alike the sentence did not ask for.
-        undelivered: list[str] = [f"无法理解的子句：「{clause.text}」" for clause in unknown_clauses]
+        undelivered: list[str] = [
+            _undelivered_clause_receipt(clause) for clause in unknown_clauses
+        ]
         # Q2R3-A: an instrument whose named host is not declared keeps its own device but
         # loses the attachment, receipted -- never guessed onto whatever device is near.
         host_labels = {entity.tag: entity.engineering_id for entity in entities}
@@ -921,6 +937,12 @@ class TypesafeDiagramSpecPlanner:
                 confidence=1.0,
                 decided_by="lookup",
             )
+        if not connection.candidates and len(extract_tags(connection.phrase)) > 2:
+            skipped.append(
+                f"「{connection.phrase}」包含三个以上命名端点；"
+                "未显式建模 junction 的分支连接暂不支持，已跳过。"
+            )
+            return connection
         if answer is None or not connection.candidates:
             skipped.append(f"「{connection.phrase}」没有得到判断，已跳过。")
             return connection

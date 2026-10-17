@@ -371,3 +371,54 @@ def test_a_committed_drawing_carries_the_quality_gate_in_its_receipt(client: Tes
     dry = _draw(client, _new_document(client), SENTENCE, dry_run=True)
     assert dry.status_code == 200, dry.text
     assert dry.json()["quality"] == {}
+
+
+def test_create_remove_connection_is_422_and_never_commits_a_duplicate(
+    client: TestClient,
+) -> None:
+    document_id = _new_document(client)
+    response = _draw(
+        client, document_id, SENTENCE + "，删除 V-101 和 P-101 的连接"
+    )
+
+    assert response.status_code == 422, response.text
+    detail = response.json()["detail"]
+    assert detail["code"] == "typesafe_spec_partial"
+    assert any("删除 V-101 和 P-101 的连接" in item for item in detail["undelivered"])
+    service = client.app.state.service
+    document = service.get_document(document_id)
+    assert document.revision == 0
+    assert document.elements == []
+    assert service.store.latest_semantic_spec(document_id) is None
+    assert not [
+        record
+        for record in _audit_records(client, document_id)
+        if record.event_type == "revision.created"
+    ]
+
+
+def test_create_three_named_endpoints_is_422_instead_of_first_two_truncation(
+    client: TestClient,
+) -> None:
+    document_id = _new_document(client)
+    sentence = (
+        "添加一个缓冲罐 V-101，添加一台燃料盐泵 P-101，添加一个缓冲罐 V-102，"
+        "把 P-101 接到 V-101 和 V-102"
+    )
+    response = _draw(client, document_id, sentence)
+
+    assert response.status_code == 422, response.text
+    detail = response.json()["detail"]
+    assert detail["code"] == "typesafe_spec_partial"
+    assert detail["unknown_tags"] == []
+    assert any("把 P-101 接到 V-101 和 V-102" in item for item in detail["undelivered"])
+    service = client.app.state.service
+    document = service.get_document(document_id)
+    assert document.revision == 0
+    assert document.elements == []
+    assert service.store.latest_semantic_spec(document_id) is None
+    assert not [
+        record
+        for record in _audit_records(client, document_id)
+        if record.event_type == "revision.created"
+    ]

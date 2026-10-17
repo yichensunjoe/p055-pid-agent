@@ -63,6 +63,12 @@ CONNECT_VERBS = (
     "接到", "连到", "连接到", "连接", "接入", "管线", "管道", "连线",
     "connect", "pipe", "line to",
 )
+#: A removal aimed at a connection itself, not at a device. The connection noun must be
+#: the final target so 「删除一个管道泵」 remains a device-removal clause.
+REMOVE_CONNECTION_RE = re.compile(
+    r"(?:删除|删掉|去掉|移除|断开|remove|delete|disconnect).*"
+    r"(?:连接|管线|管道|连线|connection|pipeline|pipe|line)\s*$"
+)
 #: Removal clauses name what goes away. A removal target is data, not a judgment: the tag
 #: the sentence spells out is looked up in the current spec, and a tag that is not there is
 #: receipted, never guessed.
@@ -134,6 +140,8 @@ def split_clauses(prompt: str) -> list[Clause]:
             # judgment. Kind "replace"; the editor resolves the new device kind among
             # candidates while the object's identity (tag, connections) is kept.
             clauses.append(Clause(text=text, kind="replace"))
+        elif REMOVE_CONNECTION_RE.search(lowered):
+            clauses.append(Clause(text=text, kind="remove_connection"))
         elif any(verb in lowered for verb in CONNECT_VERBS):
             clauses.append(Clause(text=text, kind="connect"))
         elif any(verb in lowered for verb in ADD_VERBS):

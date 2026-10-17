@@ -642,3 +642,46 @@ def test_dev4_shape_with_pinned_symbols_materializes_tt_and_pit() -> None:
     assert "PIT-101" not in records
     assert "LIT-101" not in records
     assert plan.completeness == "complete"
+
+
+def test_remove_connection_is_classified_before_generic_connect() -> None:
+    clauses = split_clauses("删除 V-101 和 P-101 的连接")
+    assert [(clause.text, clause.kind) for clause in clauses] == [
+        ("删除 V-101 和 P-101 的连接", "remove_connection")
+    ]
+    assert [
+        clause.kind
+        for clause in split_clauses("断开 V-101 和 P-101 的管线，移除 V-101 和 P-101 的管道")
+    ] == ["remove_connection", "remove_connection"]
+    assert split_clauses("删除 P-101")[0].kind == "remove"
+
+
+def test_create_remove_connection_is_partial_and_never_duplicates_the_connection() -> None:
+    sentence = SENTENCE + "，删除 V-101 和 P-101 的连接"
+    plan = _planner(_Recorder()).plan(sentence, typesafe_config=_config())
+
+    assert plan.completeness == "partial"
+    assert len(plan.spec.connections) == 1
+    assert (
+        plan.spec.connections[0].source_engineering_id,
+        plan.spec.connections[0].target_engineering_id,
+    ) == ("el_V_101", "el_P_101")
+    assert all(connection.phrase != "删除 V-101 和 P-101 的连接" for connection in plan.connections)
+    assert any("删除 V-101 和 P-101 的连接" in item for item in plan.undelivered)
+
+
+def test_create_connection_with_three_named_endpoints_is_not_truncated() -> None:
+    sentence = (
+        "添加一个缓冲罐 V-101，添加一台燃料盐泵 P-101，添加一个缓冲罐 V-102，"
+        "把 P-101 接到 V-101 和 V-102"
+    )
+    recorder = _Recorder()
+    plan = _planner(recorder).plan(sentence, typesafe_config=_config())
+
+    assert plan.unknown_tags == ()
+    assert plan.spec.connections == []
+    assert plan.connections[0].candidates == ()
+    assert plan.completeness == "partial"
+    assert any("把 P-101 接到 V-101 和 V-102" in item for item in plan.undelivered)
+    for payload in recorder.payloads:
+        assert "cn_1" not in payload["questions"]

@@ -42,6 +42,7 @@ from .m7_text_planner import (
     TypesafeDiagramSpecPlanner,
     _device_phrase,
     _is_equipment,
+    _undelivered_clause_receipt,
     attach_port_selectors,
 )
 
@@ -53,7 +54,9 @@ class TypesafeSpecEditor(TypesafeDiagramSpecPlanner):
         connect_clauses = [c for c in split_clauses(prompt) if c.kind == "connect"]
         remove_clauses = [c for c in split_clauses(prompt) if c.kind == "remove"]
         replace_clauses = [c for c in split_clauses(prompt) if c.kind == "replace"]
-        unknown_clauses = [c for c in split_clauses(prompt) if c.kind == "unknown"]
+        unknown_clauses = [
+            c for c in split_clauses(prompt) if c.kind in {"unknown", "remove_connection"}
+        ]
 
         # Read only the *delta* devices the edit sentence declares; the base spec's
         # entities join the candidate pool as already-resolved facts.
@@ -61,6 +64,7 @@ class TypesafeSpecEditor(TypesafeDiagramSpecPlanner):
             prompt,
             existing_tags=tuple(entity.tag for entity in base_spec.entities),
         )
+        system_declarations = list(self._last_system_declarations)
 
         # DI-1-D4 F-e: 「把 <TAG> 换成 …」 replacement clauses. The target is data (the
         # tag the clause spells out, looked up in the base spec -- never inferred); the
@@ -139,6 +143,10 @@ class TypesafeSpecEditor(TypesafeDiagramSpecPlanner):
 
         notes: list[str] = []
         skipped: list[str] = []
+        for clause in system_declarations:
+            skipped.append(
+                f"「{clause.text}」：系统声明暂不支持，已记录、未生成设备。"
+            )
         state, questions = self.questions(
             [*delta_entities, *replacement_entities], connections, label_entities=pool
         )
@@ -250,7 +258,9 @@ class TypesafeSpecEditor(TypesafeDiagramSpecPlanner):
         replace_entities: list[PlannedEntity] | None = None,
         replace_receipts: list[str] | None = None,
     ):
-        undelivered: list[str] = [f"无法理解的子句：「{clause.text}」" for clause in unknown_clauses]
+        undelivered: list[str] = [
+            _undelivered_clause_receipt(clause) for clause in unknown_clauses
+        ]
         undelivered.extend(replace_receipts or [])
 
         removed_ids: set[str] = set()

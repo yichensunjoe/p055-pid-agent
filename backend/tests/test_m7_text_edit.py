@@ -609,3 +609,55 @@ def test_replace_and_rename_together_is_receipted_not_split() -> None:
     assert any("暂不支持替换并改名" in item for item in plan.undelivered)
     by_id = {entity.engineering_id: entity for entity in plan.spec.entities}
     assert by_id["el_XV_101"].symbol_key == "gate_valve"
+
+
+def test_remove_connection_edit_is_receipted_and_preserves_the_original_connection() -> None:
+    plan = _editor(_Recorder()).plan_edit(
+        "删除 V-101 和 P-101 的连接", base_spec=BASE, typesafe_config=_config()
+    )
+
+    assert plan.completeness == "partial"
+    assert plan.spec.model_dump(mode="json") == BASE.model_dump(mode="json")
+    assert plan.connections == ()
+    assert any("删除 V-101 和 P-101 的连接" in item for item in plan.undelivered)
+
+
+def test_edit_connection_with_three_named_endpoints_is_not_truncated() -> None:
+    base = BASE.model_copy(
+        update={
+            "entities": [
+                *BASE.entities,
+                DiagramEntity(
+                    engineering_id="el_V_102",
+                    kind="equipment",
+                    system_id="S_main",
+                    tag="V-102",
+                    name="缓冲罐",
+                    equipment_class="vessel",
+                    symbol_key="buffer_tank",
+                ),
+            ]
+        }
+    )
+    plan = _editor(_Recorder()).plan_edit(
+        "把 P-101 接到 V-101 和 V-102", base_spec=base, typesafe_config=_config()
+    )
+
+    assert plan.unknown_tags == ()
+    assert plan.completeness == "partial"
+    assert plan.spec.model_dump(mode="json") == base.model_dump(mode="json")
+    assert plan.connections[0].candidates == ()
+    assert any("把 P-101 接到 V-101 和 V-102" in item for item in plan.undelivered)
+
+
+def test_system_declaration_edit_consumes_the_create_ledger() -> None:
+    plan = _editor(_Recorder()).plan_edit(
+        "添加一个氮气系统", base_spec=BASE, typesafe_config=_config()
+    )
+
+    assert plan.completeness == "partial"
+    assert plan.spec.model_dump(mode="json") == BASE.model_dump(mode="json")
+    assert "E-01" not in {entity.tag for entity in plan.spec.entities}
+    assert any(
+        "氮气系统" in item and "系统声明暂不支持" in item for item in plan.skipped
+    )

@@ -747,11 +747,11 @@ def create_semantic_agent_router(
 
     @router.get("/documents/{document_id}/nl-source", response_model=NlSourceResult)
     def get_nl_source(document_id: str):
-        """DI-1-D4: whether this drawing carries an editable NL semantic source.
+        """DI-1-D4: whether the current revision carries an editable NL semantic source.
 
-        GET-only, zero audit write, zero engineering mutation. A drawing without a stored
-        source answers available=false (the edit surface's 422 semantic_source_unavailable
-        twin, minus the error).
+        GET-only, zero audit write, zero engineering mutation. A current revision without
+        its companion source answers available=false (the edit surface's 422
+        semantic_source_unavailable twin, minus the error); historical rows never fill in.
         """
 
         try:
@@ -995,9 +995,10 @@ def create_semantic_agent_router(
     def edit_text_drawing(document_id: str, request: TextEditRequest):
         """Edit from one sentence: spec N -> spec N+1 -> deterministic redraw, atomically.
 
-        What the sentence edits is the stored semantic source, never the drawing's pixels.
-        The stale guards bind both coordinates of the edit: the revision the caller saw and
-        the digest of the source it read -- either one moved, the edit is refused.
+        What the sentence edits is the current revision's companion semantic source, never
+        the drawing's pixels or a historical source row. The stale guards bind both
+        coordinates of the edit: the revision the caller saw and the digest of the source it
+        read -- either one moved, the edit is refused.
         """
 
         started = perf_counter()

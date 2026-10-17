@@ -296,17 +296,17 @@ class SQLiteDocumentStore:
         return record_from_row(row)
 
     def latest_semantic_spec(self, document_id: str) -> SemanticSpecRecord | None:
-        """The newest stored source row: the only version ``text-edit`` may edit."""
+        """The current document revision's companion, without falling back to history."""
 
         with self._lock, self._connect() as connection:
             row = connection.execute(
                 """
-                SELECT document_id, revision, spec_schema_version, spec_json,
-                       spec_digest, chain_versions_json
-                FROM m7_semantic_specs
-                WHERE document_id = ?
-                ORDER BY revision DESC
-                LIMIT 1
+                SELECT s.document_id, s.revision, s.spec_schema_version, s.spec_json,
+                       s.spec_digest, s.chain_versions_json
+                FROM m7_semantic_specs AS s
+                JOIN documents AS d
+                  ON d.id = s.document_id AND d.revision = s.revision
+                WHERE s.document_id = ?
                 """,
                 (document_id,),
             ).fetchone()

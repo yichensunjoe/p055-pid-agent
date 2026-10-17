@@ -593,6 +593,8 @@ class DocumentService:
         if not stored.undo_stack:
             return stored.document
         previous = Document.model_validate(stored.undo_stack[-1])
+        restored_revision = previous.revision
+        restored_spec = self.store.semantic_spec(document_id, restored_revision)
         previous.revision = stored.document.revision + 1
         previous.updated_at = datetime.now(UTC)
         redo_stack = [*stored.redo_stack, stored.document.model_dump(mode="json")][
@@ -626,6 +628,7 @@ class DocumentService:
                 ),
                 history_details=bundle.history_details,
                 audit=bundle.audit,
+                semantic_spec=restored_spec,
             )
         except StoreRevisionConflictError as exc:
             raise RevisionConflictError(str(exc)) from exc
@@ -647,6 +650,8 @@ class DocumentService:
         if not stored.redo_stack:
             return stored.document
         next_document = Document.model_validate(stored.redo_stack[-1])
+        restored_revision = next_document.revision
+        restored_spec = self.store.semantic_spec(document_id, restored_revision)
         next_document.revision = stored.document.revision + 1
         next_document.updated_at = datetime.now(UTC)
         undo_stack = [*stored.undo_stack, stored.document.model_dump(mode="json")][
@@ -680,6 +685,7 @@ class DocumentService:
                 ),
                 history_details=bundle.history_details,
                 audit=bundle.audit,
+                semantic_spec=restored_spec,
             )
         except StoreRevisionConflictError as exc:
             raise RevisionConflictError(str(exc)) from exc

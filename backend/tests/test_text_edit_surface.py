@@ -249,6 +249,7 @@ def test_foreign_or_human_drift_refuses_the_redraw_before_any_write(client: Test
     document_id = _new_document(client)
     assert _draw(client, document_id, SENTENCE).status_code == 200
     base = _source(client, document_id)
+    assert base is not None
 
     service = client.app.state.service
     current = service.get_document(document_id)
@@ -284,10 +285,18 @@ def test_foreign_or_human_drift_refuses_the_redraw_before_any_write(client: Test
         ),
     )
 
-    edited = _edit(client, document_id, EDIT, revision=1, digest=base.spec_digest)
-    assert edited.status_code == 409
-    assert "not exactly the prior materialization" in edited.json()["detail"]
+    from agentcad.m7_redraw import (
+        RedrawTargetDriftError,
+        rebuild_expected_materialization,
+        require_replaceable_target,
+    )
+
     after = service.get_document(document_id)
+    prior = rebuild_expected_materialization(base)
+    with pytest.raises(RedrawTargetDriftError) as raised:
+        require_replaceable_target(after, prior, source_revision=after.revision)
+    assert "not exactly the prior materialization" in str(raised.value)
+    assert "foreign_note" in str(raised.value)
     assert after.revision == 2, "the refused redraw must not advance the revision"
     assert any(element.id == "foreign_note" for element in after.elements)
 
@@ -320,7 +329,7 @@ def test_the_contract_declaration_and_the_live_route_agree(client: TestClient) -
 
 
 def test_a_document_that_moved_after_the_callers_read_is_stale_not_a_new_baseline(
-    client: TestClient,
+    client: TestClient, monkeypatch
 ) -> None:
     """TOCTOU: the caller read r1/S1, then another governed write advanced the document.
     The edit must refuse -- the caller's expected_revision binds the edit end to end and
@@ -330,11 +339,19 @@ def test_a_document_that_moved_after_the_callers_read_is_stale_not_a_new_baselin
     assert _draw(client, document_id, SENTENCE).status_code == 200
     base = _source(client, document_id)
 
-    renamed = client.put(
-        f"/api/v2/documents/{document_id}/name",
-        json={"name": "renamed", "expected_revision": 1},
-    )
-    assert renamed.status_code == 200, renamed.text
+    from agentcad import api_semantic_agent
+
+    real_apply_redraw = api_semantic_agent.apply_redraw
+
+    def rename_after_source_read(*args, **kwargs):
+        renamed = client.put(
+            f"/api/v2/documents/{document_id}/name",
+            json={"name": "renamed", "expected_revision": 1},
+        )
+        assert renamed.status_code == 200, renamed.text
+        return real_apply_redraw(*args, **kwargs)
+
+    monkeypatch.setattr(api_semantic_agent, "apply_redraw", rename_after_source_read)
 
     edited = _edit(client, document_id, EDIT, revision=1, digest=base.spec_digest)
     assert edited.status_code == 409
@@ -346,7 +363,8 @@ def test_a_document_that_moved_after_the_callers_read_is_stale_not_a_new_baselin
 
     service = client.app.state.service
     assert service.get_document(document_id).revision == 2
-    assert _source(client, document_id).revision == 1, "no spec row for a refused edit"
+    assert service.store.semantic_spec(document_id, 1) == base
+    assert service.store.semantic_spec(document_id, 2) is None, "no spec row for a refused edit"
     record = service.audit.revision_evidence(document_id, 2).audit_record
     assert "edited_from_revision" not in record.evidence["metadata"]
 
@@ -361,6 +379,7 @@ def test_a_same_id_human_style_edit_refuses_the_redraw_and_keeps_the_change(
     document_id = _new_document(client)
     assert _draw(client, document_id, SENTENCE).status_code == 200
     base = _source(client, document_id)
+    assert base is not None
 
     service = client.app.state.service
     current = service.get_document(document_id)
@@ -382,21 +401,28 @@ def test_a_same_id_human_style_edit_refuses_the_redraw_and_keeps_the_change(
         ),
     )
 
-    edited = _edit(client, document_id, EDIT, revision=1, digest=base.spec_digest)
-    assert edited.status_code == 409
-    assert "modified since the prior materialization" in edited.json()["detail"]
+    from agentcad.m7_redraw import (
+        RedrawTargetDriftError,
+        rebuild_expected_materialization,
+        require_replaceable_target,
+    )
 
     after = service.get_document(document_id)
+    prior = rebuild_expected_materialization(base)
+    with pytest.raises(RedrawTargetDriftError, match="modified since the prior materialization"):
+        require_replaceable_target(after, prior, source_revision=after.revision)
+
     assert after.revision == 2, "the refused redraw must not advance the revision"
     restyled = next(e for e in after.elements if e.id == symbol_element.id)
     assert restyled.style.stroke == "#ff0000", "the human change survives the refusal"
-    assert _source(client, document_id).revision == 1
+    assert service.store.semantic_spec(document_id, 1) == base
 
 
 def test_a_same_id_human_metadata_edit_also_refuses_the_redraw(client: TestClient) -> None:
     document_id = _new_document(client)
     assert _draw(client, document_id, SENTENCE).status_code == 200
     base = _source(client, document_id)
+    assert base is not None
 
     service = client.app.state.service
     current = service.get_document(document_id)
@@ -418,10 +444,20 @@ def test_a_same_id_human_metadata_edit_also_refuses_the_redraw(client: TestClien
         ),
     )
 
-    edited = _edit(client, document_id, EDIT, revision=1, digest=base.spec_digest)
-    assert edited.status_code == 409
-    assert "modified since the prior materialization" in edited.json()["detail"]
-    assert service.get_document(document_id).revision == 2
+    from agentcad.m7_redraw import (
+        RedrawTargetDriftError,
+        rebuild_expected_materialization,
+        require_replaceable_target,
+    )
+
+    after = service.get_document(document_id)
+    prior = rebuild_expected_materialization(base)
+    with pytest.raises(RedrawTargetDriftError, match="modified since the prior materialization"):
+        require_replaceable_target(after, prior, source_revision=after.revision)
+    assert after.revision == 2
+    noted = next(element for element in after.elements if element.id == symbol_element.id)
+    assert noted.metadata["human_note"] == "touched"
+    assert service.store.semantic_spec(document_id, 1) == base
 
 
 def test_a_redraw_whose_derived_canvas_no_longer_fits_is_refused(client: TestClient) -> None:
@@ -557,3 +593,101 @@ def test_system_declaration_edit_is_422_without_phantom_equipment_or_source_writ
     _assert_refused_edit_preserved_everything(
         client, document_id, base, before_document, before_history
     )
+
+
+def test_undo_restores_matching_source_at_new_revision_and_allows_next_edit(
+    client: TestClient,
+) -> None:
+    document_id = _new_document(client)
+    assert _draw(client, document_id, SENTENCE).status_code == 200
+    first = _source(client, document_id)
+    assert first is not None and first.revision == 1
+    edited = _edit(client, document_id, EDIT, revision=1, digest=first.spec_digest)
+    assert edited.status_code == 200, edited.text
+    second = _source(client, document_id)
+    assert second is not None and second.revision == 2
+    assert second.spec_digest != first.spec_digest
+
+    undone = client.post(
+        f"/api/v2/documents/{document_id}/undo", params={"expected_revision": 2}
+    )
+    assert undone.status_code == 200, undone.text
+    assert undone.json()["revision"] == 3
+
+    restored = _source(client, document_id)
+    assert restored is not None
+    assert restored.revision == 3
+    assert restored.spec == first.spec
+    assert restored.spec_digest == first.spec_digest
+    assert restored.chain_versions == first.chain_versions
+
+    service = client.app.state.service
+    assert service.store.semantic_spec(document_id, 1) == first
+    assert service.store.semantic_spec(document_id, 2) == second
+
+    followup = _edit(client, document_id, EDIT, revision=3, digest=first.spec_digest)
+    assert followup.status_code == 200, followup.text
+    assert followup.json()["revision"] == 4
+
+
+def test_redo_restores_the_redone_source_not_the_latest_previous_source(
+    client: TestClient,
+) -> None:
+    document_id = _new_document(client)
+    assert _draw(client, document_id, SENTENCE).status_code == 200
+    first = _source(client, document_id)
+    assert first is not None and first.revision == 1
+    edited = _edit(client, document_id, EDIT, revision=1, digest=first.spec_digest)
+    assert edited.status_code == 200, edited.text
+    second = _source(client, document_id)
+    assert second is not None and second.revision == 2
+
+    undone = client.post(
+        f"/api/v2/documents/{document_id}/undo", params={"expected_revision": 2}
+    )
+    assert undone.status_code == 200, undone.text
+    redone = client.post(
+        f"/api/v2/documents/{document_id}/redo", params={"expected_revision": 3}
+    )
+    assert redone.status_code == 200, redone.text
+    assert redone.json()["revision"] == 4
+
+    restored = _source(client, document_id)
+    assert restored is not None
+    assert restored.revision == 4
+    assert restored.spec == second.spec
+    assert restored.spec_digest == second.spec_digest
+    assert restored.spec_digest != first.spec_digest
+
+
+def test_undo_to_sourceless_snapshot_returns_none_and_redo_recovers_source(
+    client: TestClient,
+) -> None:
+    document_id = _new_document(client)
+    assert _draw(client, document_id, SENTENCE).status_code == 200
+    first = _source(client, document_id)
+    assert first is not None and first.revision == 1
+
+    undone = client.post(
+        f"/api/v2/documents/{document_id}/undo", params={"expected_revision": 1}
+    )
+    assert undone.status_code == 200, undone.text
+    assert undone.json()["revision"] == 2
+    assert undone.json()["elements"] == []
+    assert _source(client, document_id) is None
+
+    unavailable = _edit(client, document_id, EDIT, revision=2, digest=first.spec_digest)
+    assert unavailable.status_code == 422, unavailable.text
+    assert unavailable.json()["detail"]["code"] == "semantic_source_unavailable"
+    assert client.app.state.service.get_document(document_id).revision == 2
+
+    redone = client.post(
+        f"/api/v2/documents/{document_id}/redo", params={"expected_revision": 2}
+    )
+    assert redone.status_code == 200, redone.text
+    assert redone.json()["revision"] == 3
+    recovered = _source(client, document_id)
+    assert recovered is not None
+    assert recovered.revision == 3
+    assert recovered.spec == first.spec
+    assert recovered.spec_digest == first.spec_digest

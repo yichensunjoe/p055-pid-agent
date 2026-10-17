@@ -171,6 +171,53 @@ def test_an_exact_port_id_is_always_a_legal_deterministic_selector(client: TestC
     assert response.json()["committed"] is True
 
 
+def test_a_selector_on_a_single_candidate_is_matched_and_marked_selected() -> None:
+    from agentcad.m7_endpoint_binding import bind_endpoint
+
+    fact = freeze_symbol_geometry(["safety_relief_valve"]).facts[0]
+    binding = bind_endpoint(
+        connection_id="cn_1",
+        role="source",
+        node_id="el_PSV_101",
+        fact=fact,
+        declared_port_id="",
+        port_selector_raw="泄放出口",
+    )
+    assert binding.port_id == "outlet"
+    assert binding.resolution == "selected"
+
+    inferred = bind_endpoint(
+        connection_id="cn_1",
+        role="source",
+        node_id="el_PSV_101",
+        fact=fact,
+        declared_port_id="",
+    )
+    assert inferred.port_id == "outlet"
+    assert inferred.resolution == "inferred_unique"
+
+
+def test_a_bad_selector_on_a_single_candidate_refuses_without_fallback() -> None:
+    from agentcad.m7_endpoint_binding import bind_endpoint
+
+    fact = freeze_symbol_geometry(["safety_relief_valve"]).facts[0]
+    with pytest.raises(PortBindingError) as raised:
+        bind_endpoint(
+            connection_id="cn_1",
+            role="source",
+            node_id="el_PSV_101",
+            fact=fact,
+            declared_port_id="",
+            port_selector_raw="不存在的管口",
+        )
+    exc = raised.value
+    assert exc.code == "port_ambiguity"
+    assert exc.record.reason == REASON_NO_MATCH
+    assert exc.record.selector.raw == "不存在的管口"
+    assert exc.candidates == ()
+    assert [candidate.port_id for candidate in exc.record.candidates] == ["outlet"]
+
+
 def test_a_selector_matching_several_stays_ambiguous_and_names_the_survivors(client: TestClient) -> None:
     """「接到 V-101 的进口」on cylinder_vessel matches top(顶部管口 is an in-port named
     管口? no -- 进口 matches 侧面进口 only... so use a genuinely shared token: V-101 的

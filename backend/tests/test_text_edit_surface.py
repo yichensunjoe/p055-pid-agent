@@ -129,6 +129,52 @@ def test_an_edit_commits_one_redraw_with_the_new_source_and_lineage(client: Test
     assert service.store.semantic_spec(document_id, 1).spec_digest == base.spec_digest
 
 
+def test_dev6_selector_remap_replay_commits_the_legal_edit(client: TestClient) -> None:
+    document_id = _new_document(client)
+    drawn = _draw(
+        client,
+        document_id,
+        "添加一台进料泵 P-101，添加一个精馏塔 T-101，把 P-101 接到 T-101 的原料进料口",
+    )
+    assert drawn.status_code == 200, drawn.text
+    base = _source(client, document_id)
+    assert base is not None and base.revision == 1
+    assert [connection.engineering_id for connection in base.spec.connections] == ["cn_1"]
+    assert base.spec.connections[0].target_port_id == "feed"
+
+    edited = _edit(
+        client,
+        document_id,
+        "添加一个冷凝器 E-101，把 T-101 的塔顶气相出口接到 E-101 的工艺入口",
+        revision=1,
+        digest=base.spec_digest,
+    )
+    assert edited.status_code == 200, edited.text
+    result = edited.json()
+    assert result["committed"] is True
+    assert result["revision"] == 2
+    assert result["completeness"] == "complete"
+    assert result["port_ambiguities"] == []
+
+    source = _source(client, document_id)
+    assert source is not None and source.revision == 2
+    assert [connection.engineering_id for connection in source.spec.connections] == [
+        "cn_1",
+        "cn_2",
+    ]
+    by_endpoints = {
+        (connection.source_engineering_id, connection.target_engineering_id): connection
+        for connection in source.spec.connections
+    }
+    overhead = by_endpoints[("el_T_101", "el_E_101")]
+    assert (overhead.engineering_id, overhead.source_port_id, overhead.target_port_id) == (
+        "cn_2",
+        "overhead",
+        "process_in",
+    )
+    assert client.app.state.service.get_document(document_id).revision == 2
+
+
 def test_redraw_reconciliation_failure_leaves_no_success_trace(
     client: TestClient, monkeypatch
 ) -> None:

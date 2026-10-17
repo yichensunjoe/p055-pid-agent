@@ -210,55 +210,18 @@ def bind_endpoint(
         for port in fact.ports
         if port.direction in allowed and port.medium != "instrument"
     )
-    if not candidates:
-        raise PortBindingError(
-            "no_compatible_port",
-            f"connection {connection_id!r} {role} names no port, and symbol "
-            f"{fact.symbol_key!r} has no port whose direction is in {list(allowed)}",
-            connection_id=connection_id,
-            role=role,
-        )
-    if len(candidates) > 1:
-        from .m7_port_selectors import (
-            REASON_MISSING_SELECTOR,
-            REASON_NO_MATCH,
-            REASON_STILL_AMBIGUOUS,
-            PortAmbiguityRecord,
-            candidate_hints,
-            parse_selector,
-            resolve_with_selector,
-        )
+    from .m7_port_selectors import (
+        REASON_MISSING_SELECTOR,
+        REASON_NO_MATCH,
+        REASON_STILL_AMBIGUOUS,
+        PortAmbiguityRecord,
+        candidate_hints,
+        parse_selector,
+        resolve_with_selector,
+    )
 
-        parsed = parse_selector(port_selector_raw)
-        if parsed is None:
-            # No selector in the sentence: the frozen hard refusal, byte-identical in
-            # code and message -- with the machine-readable receipt attached alongside.
-            raise PortBindingError(
-                "ambiguous_port_binding",
-                f"connection {connection_id!r} {role} names no port, and symbol "
-                f"{fact.symbol_key!r} offers {len(candidates)} compatible ports; a unique inference "
-                "is a derivation and this is not one",
-                connection_id=connection_id,
-                role=role,
-                candidates=candidates,
-                record=PortAmbiguityRecord(
-                    reason=REASON_MISSING_SELECTOR,
-                    source_requirement="",
-                    role=role,
-                    element_tag="",
-                    symbol_key=fact.symbol_key,
-                    selector=None,
-                    candidates=candidate_hints(
-                        ports=tuple(
-                            port
-                            for port in fact.ports
-                            if port.direction in allowed and port.medium != "instrument"
-                        ),
-                        width=fact.intrinsic_width,
-                        height=fact.intrinsic_height,
-                    ),
-                ),
-            )
+    parsed = parse_selector(port_selector_raw)
+    if parsed is not None:
         surviving, hints = resolve_with_selector(
             ports=fact.ports,
             allowed_directions=allowed,
@@ -296,6 +259,43 @@ def bind_endpoint(
                 symbol_key=fact.symbol_key,
                 selector=parsed,
                 candidates=hints,
+            ),
+        )
+    if not candidates:
+        raise PortBindingError(
+            "no_compatible_port",
+            f"connection {connection_id!r} {role} names no port, and symbol "
+            f"{fact.symbol_key!r} has no port whose direction is in {list(allowed)}",
+            connection_id=connection_id,
+            role=role,
+        )
+    if len(candidates) > 1:
+        # No selector in the sentence: the frozen hard refusal, byte-identical in
+        # code and message -- with the machine-readable receipt attached alongside.
+        raise PortBindingError(
+            "ambiguous_port_binding",
+            f"connection {connection_id!r} {role} names no port, and symbol "
+            f"{fact.symbol_key!r} offers {len(candidates)} compatible ports; a unique inference "
+            "is a derivation and this is not one",
+            connection_id=connection_id,
+            role=role,
+            candidates=candidates,
+            record=PortAmbiguityRecord(
+                reason=REASON_MISSING_SELECTOR,
+                source_requirement="",
+                role=role,
+                element_tag="",
+                symbol_key=fact.symbol_key,
+                selector=None,
+                candidates=candidate_hints(
+                    ports=tuple(
+                        port
+                        for port in fact.ports
+                        if port.direction in allowed and port.medium != "instrument"
+                    ),
+                    width=fact.intrinsic_width,
+                    height=fact.intrinsic_height,
+                ),
             ),
         )
     port = fact.port(candidates[0])

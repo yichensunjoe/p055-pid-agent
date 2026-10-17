@@ -166,6 +166,9 @@ def test_dev6_selector_remap_replay_commits_the_legal_edit(client: TestClient) -
         (connection.source_engineering_id, connection.target_engineering_id): connection
         for connection in source.spec.connections
     }
+    base_connection = by_endpoints[("el_P_101", "el_T_101")]
+    assert base_connection.engineering_id == "cn_1"
+    assert base_connection.target_port_id == "feed"
     overhead = by_endpoints[("el_T_101", "el_E_101")]
     assert (overhead.engineering_id, overhead.source_port_id, overhead.target_port_id) == (
         "cn_2",

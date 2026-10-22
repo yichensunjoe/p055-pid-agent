@@ -10,8 +10,11 @@ contract version the surface ran against.
 
 from __future__ import annotations
 
+from copy import deepcopy
+
 import pytest
 from fastapi.testclient import TestClient
+from nl_approval_helpers import nl_apply, nl_commit, nl_prepare, nl_resolve
 
 from agentcad import m7_layout_contract as contract
 from agentcad.config import Settings
@@ -64,10 +67,37 @@ def _new_document(client: TestClient, name: str = "NL 出图") -> str:
     return response.json()["id"]
 
 
-def _draw(client: TestClient, document_id: str, sentence: str, **overrides):
+def _draw_body(sentence: str, **overrides):
     body = {"sentence": sentence, "api_key": "test-key"}
     body.update(overrides)
-    return client.post(f"/api/v2/documents/{document_id}/agent/text-plan", json=body)
+    return body
+
+
+def _prepare_draw(client: TestClient, document_id: str, sentence: str, **overrides):
+    return nl_prepare(client, document_id, "text-plan", _draw_body(sentence, **overrides))
+
+
+def _apply_draw(
+    client: TestClient,
+    document_id: str,
+    sentence: str,
+    pending,
+    *,
+    approval_intent=None,
+    **overrides,
+):
+    return nl_apply(
+        client,
+        document_id,
+        "text-plan",
+        _draw_body(sentence, **overrides),
+        pending,
+        approval_intent=approval_intent,
+    )
+
+
+def _draw(client: TestClient, document_id: str, sentence: str, **overrides):
+    return nl_commit(client, document_id, "text-plan", _draw_body(sentence, **overrides))
 
 
 def _audit_records(client: TestClient, document_id: str):
@@ -422,3 +452,235 @@ def test_create_three_named_endpoints_is_422_instead_of_first_two_truncation(
         for record in _audit_records(client, document_id)
         if record.event_type == "revision.created"
     ]
+
+
+def test_draw_prepare_human_apply_and_replay_close_governance_exactly_once(
+    client: TestClient, monkeypatch
+) -> None:
+    document_id = _new_document(client)
+    prepared = _prepare_draw(client, document_id, SENTENCE)
+    assert prepared.status_code == 202, prepared.text
+    pending = prepared.json()
+    assert pending["committed"] is False
+    assert pending["revision"] is None
+    assert pending["approval_required"] is True
+    assert pending["session_id"] and pending["approval_id"]
+    intent = pending["approval_intent"]
+    assert intent["schema"] == "m7-nl-write-intent/1"
+    assert intent["workflow"] == "nl-text-plan"
+    assert intent["expected_revision"] == 0
+    assert intent["transaction"]["expected_revision"] == 0
+    assert intent["spec"] == pending["spec"]
+    assert intent["spec_digest"] == pending["spec_digest"]
+    assert intent["canonical_layout_digest"] == pending["canonical_layout_digest"]
+    assert intent["materialization_digest"] == pending["materialization_digest"]
+    assert "sentence" not in intent and "api_key" not in intent
+
+    service = client.app.state.service
+    store = service.store
+    assert service.get_document(document_id).revision == 0
+    assert store.latest_semantic_spec(document_id) is None
+    session = store.get_agent_session(pending["session_id"])
+    assert session.status == "active"
+    approval = store.get_tool_approval(pending["approval_id"])
+    assert approval.status == "pending"
+    assert approval.evidence["workflow"] == "nl-text-plan"
+    assert approval.evidence["expected_revision"] == 0
+    assert approval.evidence["spec_digest"] == pending["spec_digest"]
+    assert approval.evidence["canonical_layout_digest"] == pending["canonical_layout_digest"]
+    assert approval.evidence["materialization_digest"] == pending["materialization_digest"]
+    assert store.list_tool_calls(session.id) == []
+
+    nl_resolve(client, pending)
+
+    def forbidden_model_call(*_args, **_kwargs):
+        raise AssertionError("apply must rebuild the exact intent without TypeSafe")
+
+    monkeypatch.setattr(TypesafeClient, "judge", forbidden_model_call)
+    applied = _apply_draw(client, document_id, SENTENCE, pending)
+    assert applied.status_code == 200, applied.text
+    result = applied.json()
+    assert result["committed"] is True and result["revision"] == 1
+    assert result["approval_required"] is False
+    assert result["session_id"] == pending["session_id"]
+    assert result["approval_id"] == pending["approval_id"]
+    assert result["approval_intent"] == intent
+    assert result["spec"] == pending["spec"]
+    source = store.latest_semantic_spec(document_id)
+    assert source is not None and source.revision == 1
+    assert source.spec_digest == result["spec_digest"]
+
+    calls = store.list_tool_calls(session.id)
+    assert len(calls) == 1
+    assert calls[0].status == "completed" and calls[0].result_revision == 1
+    assert store.get_tool_approval(approval.id).status == "consumed"
+    closed = store.get_agent_session(session.id)
+    assert closed.status == "completed" and closed.end_revision == 1
+    completion_audits = [
+        item
+        for item in store.all_audit_records()
+        if item.event_type == "revision.created" and item.tool_call_id == calls[0].id
+    ]
+    assert len(completion_audits) == 1 and completion_audits[0].status == "applied"
+
+    replay = _apply_draw(client, document_id, SENTENCE, pending)
+    assert replay.status_code == 409, replay.text
+    assert service.get_document(document_id).revision == 1
+    assert store.latest_semantic_spec(document_id) == source
+    assert len(store.list_tool_calls(session.id)) == 1
+    assert len(
+        [
+            item
+            for item in store.all_audit_records()
+            if item.event_type == "revision.created" and item.tool_call_id == calls[0].id
+        ]
+    ) == 1
+
+
+@pytest.mark.parametrize("tampered_field", ["spec", "spec_digest", "transaction"])
+def test_draw_apply_rejects_tampered_exact_intent_without_a_write(
+    client: TestClient, tampered_field: str
+) -> None:
+    document_id = _new_document(client)
+    prepared = _prepare_draw(client, document_id, SENTENCE)
+    assert prepared.status_code == 202, prepared.text
+    pending = prepared.json()
+    nl_resolve(client, pending)
+    tampered = deepcopy(pending["approval_intent"])
+    if tampered_field == "spec":
+        tampered["spec"]["entities"][0]["tag"] = "X-999"
+    elif tampered_field == "spec_digest":
+        tampered["spec_digest"] = "0" * 64
+    else:
+        tampered["transaction"]["expected_revision"] = 99
+
+    response = _apply_draw(
+        client, document_id, SENTENCE, pending, approval_intent=tampered
+    )
+    assert response.status_code == 409, response.text
+    detail = response.json()["detail"]
+    assert detail.get("error", detail.get("code")) == "tool_intent_mismatch"
+    service = client.app.state.service
+    assert service.get_document(document_id).revision == 0
+    assert service.store.latest_semantic_spec(document_id) is None
+    assert not [
+        item for item in service.store.all_audit_records() if item.event_type == "revision.created"
+    ]
+
+
+def test_draw_dry_run_closes_without_approval_and_cannot_authorize_commit(
+    client: TestClient,
+) -> None:
+    document_id = _new_document(client)
+    response = _draw(client, document_id, SENTENCE, dry_run=True)
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["session_id"]
+    assert result["approval_id"] == ""
+    assert result["approval_required"] is False
+    assert result["approval_intent"] == {}
+    store = client.app.state.service.store
+    session = store.get_agent_session(result["session_id"])
+    assert session.status == "completed" and session.end_revision == 0
+    assert store.list_tool_approvals(session.id) == []
+    assert store.list_tool_calls(session.id) == []
+
+    refused = client.post(
+        f"/api/v2/agent/sessions/{session.id}/approvals",
+        json={
+            "tool_name": "draw_text_plan",
+            "document_id": document_id,
+            "intent": {"schema": "m7-nl-write-intent/1"},
+        },
+    )
+    assert refused.status_code == 409
+    assert client.app.state.service.get_document(document_id).revision == 0
+
+
+def test_draw_dry_run_failure_is_terminal_and_returns_its_session(client: TestClient) -> None:
+    document_id = _new_document(client)
+    response = _draw(client, document_id, "把所有的东西都连起来", dry_run=True)
+    assert response.status_code == 422, response.text
+    detail = response.json()["detail"]
+    assert detail["code"] == "typesafe_spec_no_device"
+    assert detail["session_id"]
+    store = client.app.state.service.store
+    session = store.get_agent_session(detail["session_id"])
+    assert session.status == "failed" and session.end_revision == 0
+    assert store.list_tool_approvals(session.id) == []
+    assert store.list_tool_calls(session.id) == []
+    assert client.app.state.service.get_document(document_id).revision == 0
+
+
+def _assert_draw_failed_closeout(client: TestClient, document_id: str, pending, response) -> None:
+    assert response.status_code == 409, response.text
+    service = client.app.state.service
+    store = service.store
+    assert service.get_document(document_id).revision == 0
+    assert [entry.action for entry in service.get_history(document_id)] == ["create"]
+    assert store.latest_semantic_spec(document_id) is None
+    calls = store.list_tool_calls(pending["session_id"])
+    assert len(calls) == 1 and calls[0].status == "failed"
+    assert store.get_tool_approval(pending["approval_id"]).status == "approved"
+    assert store.get_agent_session(pending["session_id"]).status == "failed"
+    audits = [
+        item
+        for item in store.all_audit_records()
+        if item.event_type == "revision.created" and item.tool_call_id == calls[0].id
+    ]
+    assert len(audits) == 1 and audits[0].status == "rejected"
+
+
+def test_draw_precommit_failure_has_one_failed_closeout_and_no_revision(
+    client: TestClient, monkeypatch
+) -> None:
+    from agentcad import m7_layout_materialization as materialization
+
+    document_id = _new_document(client)
+    prepared = _prepare_draw(client, document_id, SENTENCE)
+    assert prepared.status_code == 202, prepared.text
+    pending = prepared.json()
+    nl_resolve(client, pending)
+    monkeypatch.setattr(
+        materialization,
+        "materialization_matches_document",
+        lambda _layout, _document: ["injected precommit failure"],
+    )
+    response = _apply_draw(client, document_id, SENTENCE, pending)
+    _assert_draw_failed_closeout(client, document_id, pending, response)
+
+
+def test_draw_mid_commit_failure_has_one_failed_closeout_and_no_revision(
+    client: TestClient, monkeypatch
+) -> None:
+    from agentcad.store import StoreRevisionConflictError
+
+    document_id = _new_document(client)
+    prepared = _prepare_draw(client, document_id, SENTENCE)
+    assert prepared.status_code == 202, prepared.text
+    pending = prepared.json()
+    nl_resolve(client, pending)
+    store = client.app.state.service.store
+    real_write = store._write_tool_call  # noqa: SLF001 - fault-injection seam
+    writes = {"count": 0}
+
+    def failing_write(connection, tool_call):
+        writes["count"] += 1
+        if writes["count"] == 1:
+            raise StoreRevisionConflictError("injected HTTP mid-commit failure")
+        return real_write(connection, tool_call)
+
+    monkeypatch.setattr(store, "_write_tool_call", failing_write)
+    response = _apply_draw(client, document_id, SENTENCE, pending)
+    _assert_draw_failed_closeout(client, document_id, pending, response)
+
+
+@pytest.mark.parametrize("partial", ["approval_id", "approval_intent"])
+def test_draw_approval_id_and_intent_must_be_supplied_together(
+    client: TestClient, partial: str
+) -> None:
+    document_id = _new_document(client)
+    overrides = {partial: "approval-only" if partial == "approval_id" else {}}
+    response = _prepare_draw(client, document_id, SENTENCE, **overrides)
+    assert response.status_code == 422, response.text
+    assert client.app.state.service.get_document(document_id).revision == 0

@@ -8,9 +8,9 @@ from dataclasses import replace as dataclass_replace
 from time import perf_counter
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 from fastapi.responses import StreamingResponse
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from .agent_semantic import analyze_transaction
 from .agent_semantic_models import (
@@ -21,7 +21,6 @@ from .agent_semantic_models import (
     SemanticAgentPlanResult,
 )
 from .api_harness import _raise_harness_error
-from .audit_models import AuditContext
 from .auto_layout_canvas import derive_semantic_canvas
 from .auto_layout_geometry import (
     annotate_semantic_layout,
@@ -36,8 +35,13 @@ from .auto_layout_semantic import (
 )
 from .diagnostics import DiagnosticLogger
 from .flow_topology import build_agent_harness_context
-from .harness import AgentHarnessService
-from .harness_models import AgentSessionCreateRequest
+from .harness import (
+    AgentHarnessService,
+    HarnessError,
+    ToolApprovalNotFoundError,
+    ToolIntentMismatchError,
+)
+from .harness_models import AgentSessionCreateRequest, ToolApprovalCreateRequest
 from .llm import PlannerError
 from .m7_diagram_adapter import adapt
 from .m7_diagram_spec import load_diagram_spec
@@ -49,13 +53,18 @@ from .m7_layout_materialization import (
     MaterializationTargetNotEmptyError,
     apply_materialized_layout,
     materialize_canonical_layout,
+    materialized_transaction,
     provenance_version_values,
+    require_document_canvas,
+    require_empty_target,
 )
 from .m7_port_selectors import PORT_SELECTOR_CONTRACT_VERSION
 from .m7_redraw import (
     RedrawTargetDriftError,
     apply_redraw,
     rebuild_expected_materialization,
+    replace_transaction_operations,
+    require_replaceable_target,
 )
 from .m7_semantic_specs import (
     SemanticSourceUnavailableError,
@@ -68,6 +77,7 @@ from .m7_synthesis_models import build_not_evaluated_evidence, build_proposal_ev
 from .m7_text_edit import TypesafeSpecEditor
 from .m7_text_planner import TypesafeDiagramSpecPlanner
 from .models import AgentPlan, StrictModel, TransactionRequest, TransactionResult
+from .nl_execution import NLExecution
 from .permissive_semantic_compiler import (
     COMPILER_VERSION,
     PermissiveSemanticTransactionCompiler,
@@ -118,7 +128,18 @@ class TypesafeVerifyRequest(StrictModel):
     timeout_seconds: float | None = Field(default=None, gt=0)
 
 
-class TextPlanRequest(StrictModel):
+class _NLApprovalRequest(StrictModel):
+    approval_id: str | None = None
+    approval_intent: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def validate_approval_pair(self):
+        if (self.approval_id is None) != (self.approval_intent is None):
+            raise ValueError("approval_id and approval_intent must be provided together")
+        return self
+
+
+class TextPlanRequest(_NLApprovalRequest):
     """One sentence the natural-language surface draws.
 
     ``dry_run`` plans and finalizes the layout but never touches the document: preview is a
@@ -134,7 +155,7 @@ class TextPlanRequest(StrictModel):
     timeout_seconds: float | None = Field(default=None, gt=0)
 
 
-class TextEditRequest(StrictModel):
+class TextEditRequest(_NLApprovalRequest):
     """One sentence that edits the stored semantic source of an existing drawing.
 
     Both stale guards travel with the request: ``expected_revision`` is the revision the
@@ -159,8 +180,13 @@ class TextPlanResult(StrictModel):
 
     document_id: str
     committed: bool
-    #: The revision the governed writer committed; ``None`` on a dry run, so a caller can tell
-    #: "previewed" from "drawn" without trusting a status string.
+    session_id: str
+    approval_id: str
+    approval_required: bool
+    approval_intent: dict[str, Any]
+    #: The revision the governed writer committed; ``None`` on a dry run or pending prepare,
+    #: so a caller can distinguish "previewed" and "awaiting approval" from "drawn" without
+    #: trusting a status string.
     revision: int | None = None
     spec: dict[str, Any]
     #: "complete" | "partial" | "empty": whether the specification is the whole sentence. A
@@ -197,6 +223,393 @@ class TextPlanResult(StrictModel):
     #: score/passed/blocker_count/issue_codes/engine_version. Empty on dry-run and on
     #: refusals -- nothing was drawn, so there is nothing to score.
     quality: dict[str, Any] = Field(default_factory=dict)
+
+
+_NL_INTENT_SCHEMA = "m7-nl-write-intent/1"
+
+
+def _nl_receipt(planned) -> dict[str, Any]:
+    return {
+        "notes": list(planned.notes),
+        "skipped": list(planned.skipped),
+        "unknown_tags": list(planned.unknown_tags),
+        "completeness": planned.completeness,
+        "undelivered": list(planned.undelivered),
+        "catalog_gaps": [dict(gap) for gap in planned.catalog_gaps],
+        "model": planned.model,
+        "latency_ms": planned.latency_ms,
+        "question_count": planned.question_count,
+        "judgment_count": planned.judgment_count,
+    }
+
+
+def _nl_attach_receipt(harness: AgentHarnessService, session, planned):
+    """Persist cosmetic receipt data only; engineering state is rebuilt from the intent."""
+
+    updated = session.model_copy(
+        update={"metadata": {**session.metadata, "nl_receipt": _nl_receipt(planned)}}
+    )
+    harness.store.update_agent_session(updated)
+    return updated
+
+
+def _nl_prepare_governance(session) -> dict[str, Any]:
+    return {
+        "session_id": session.id,
+        "approval_id": "",
+        "approval_required": False,
+        "approval_intent": {},
+    }
+
+
+def _nl_fail_prepare_session(harness, service, document_id: str, session) -> None:
+    if session is None:
+        return
+    stored = harness.store.get_agent_session(session.id)
+    if stored is None or stored.status != "active":
+        return
+    current = service.get_document(document_id)
+    harness.transit_session(session.id, status="failed", end_revision=current.revision)
+
+
+def _raise_nl_prepare_error(
+    *,
+    exc: Exception,
+    harness: AgentHarnessService,
+    service: DocumentService,
+    document_id: str,
+    session,
+    dry_run: bool,
+    status_code: int | None = None,
+    detail: Any = None,
+):
+    _nl_fail_prepare_session(harness, service, document_id, session)
+    if isinstance(exc, HTTPException):
+        status_code = exc.status_code if status_code is None else status_code
+        detail = exc.detail if detail is None else detail
+    elif isinstance(exc, TypesafeError):
+        status_code = exc.status_code if status_code is None else status_code
+        detail = exc.detail() if detail is None else detail
+    elif isinstance(exc, DocumentNotFoundError):
+        status_code = 404 if status_code is None else status_code
+        detail = f"document not found: {exc.args[0]}" if detail is None else detail
+    elif isinstance(exc, (SemanticSourceVersionError, SemanticSourceUnavailableError)):
+        status_code = 422 if status_code is None else status_code
+        detail = {"code": exc.code, "message": str(exc)} if detail is None else detail
+    elif isinstance(exc, MaterializationTargetNotEmptyError):
+        status_code = 409 if status_code is None else status_code
+        detail = str(exc) if detail is None else detail
+    elif isinstance(exc, MaterializationCanvasError):
+        status_code = 422 if status_code is None else status_code
+        detail = str(exc) if detail is None else detail
+    elif isinstance(exc, (RedrawTargetDriftError, MaterializationError, RevisionConflictError)):
+        status_code = 409 if status_code is None else status_code
+        detail = str(exc) if detail is None else detail
+    elif isinstance(exc, HarnessError):
+        status_code = 409 if status_code is None else status_code
+        detail = (
+            {"error": exc.code, "message": str(exc), "retryable": False}
+            if detail is None
+            else detail
+        )
+    else:
+        status_code = 422 if status_code is None else status_code
+        detail = str(exc) if detail is None else detail
+
+    if session is not None and (dry_run or isinstance(detail, dict)):
+        if not isinstance(detail, dict):
+            detail = {"code": "nl_prepare_failed", "message": str(detail)}
+        detail = {**detail, "session_id": session.id}
+    raise HTTPException(status_code=status_code, detail=detail) from exc
+
+
+def _nl_intent_require(condition: bool, message: str) -> None:
+    if not condition:
+        raise ToolIntentMismatchError(message)
+
+
+def _nl_rebuild_layout(document_id: str, intent: dict[str, Any], workflow: str):
+    try:
+        _nl_intent_require(intent.get("schema") == _NL_INTENT_SCHEMA, "NL intent schema mismatch")
+        _nl_intent_require(intent.get("workflow") == workflow, "NL intent workflow mismatch")
+        spec = load_diagram_spec(intent.get("spec"))
+        _nl_intent_require(
+            intent.get("spec") == spec.model_dump(mode="json"),
+            "NL intent spec is not canonical",
+        )
+        _nl_intent_require(
+            intent.get("spec_digest") == spec_digest(spec),
+            "NL intent spec digest does not match its spec",
+        )
+        finalized = _finalize_spec_layout(spec)
+        _nl_intent_require(
+            intent.get("canonical_layout_digest") == finalized.canonical_layout_digest,
+            "NL intent canonical layout digest mismatch",
+        )
+        _nl_intent_require(
+            intent.get("layout_contract_version") == M7_LAYOUT_CONTRACT_VERSION,
+            "NL intent layout contract mismatch",
+        )
+        selector_version = intent.get("port_selector_contract_version", "")
+        _nl_intent_require(
+            selector_version in {"", PORT_SELECTOR_CONTRACT_VERSION},
+            "NL intent selector provenance mismatch",
+        )
+        rebuilt_selector_version = _selected_selector_version(finalized)
+        _nl_intent_require(
+            not rebuilt_selector_version or selector_version == rebuilt_selector_version,
+            "NL intent selector provenance mismatch",
+        )
+        layout = materialize_canonical_layout(finalized, document_id=document_id)
+        _nl_intent_require(
+            intent.get("materialization_digest") == layout.materialization_digest,
+            "NL intent materialization digest mismatch",
+        )
+        return spec, finalized, layout
+    except ToolIntentMismatchError:
+        raise
+    except Exception as exc:
+        raise ToolIntentMismatchError("NL intent cannot be rebuilt exactly") from exc
+
+
+def _nl_transaction(intent: dict[str, Any]) -> TransactionRequest:
+    try:
+        transaction = TransactionRequest.model_validate(intent.get("transaction"))
+        expected_revision = intent.get("expected_revision")
+        _nl_intent_require(
+            isinstance(expected_revision, int) and not isinstance(expected_revision, bool),
+            "NL intent revision is invalid",
+        )
+        _nl_intent_require(
+            transaction.expected_revision == expected_revision,
+            "NL intent transaction revision mismatch",
+        )
+        _nl_intent_require(
+            intent.get("transaction") == transaction.model_dump(mode="json"),
+            "NL intent transaction is not canonical",
+        )
+        return transaction
+    except ToolIntentMismatchError:
+        raise
+    except Exception as exc:
+        raise ToolIntentMismatchError("NL intent transaction is invalid") from exc
+
+
+def _nl_rebuild_draw_execution(document_id: str, intent: dict[str, Any]):
+    spec, finalized, layout = _nl_rebuild_layout(document_id, intent, "nl-text-plan")
+    transaction = _nl_transaction(intent)
+    expected = materialized_transaction(
+        layout,
+        expected_revision=transaction.expected_revision,
+        label=transaction.label,
+    )
+    _nl_intent_require(transaction == expected, "NL draw transaction does not match its layout")
+    return spec, finalized, layout, transaction
+
+
+def _nl_rebuild_edit_execution(
+    service: DocumentService,
+    document_id: str,
+    intent: dict[str, Any],
+    request: TextEditRequest,
+):
+    spec, finalized, layout = _nl_rebuild_layout(document_id, intent, "nl-text-edit")
+    transaction = _nl_transaction(intent)
+    expected_revision = transaction.expected_revision
+    _nl_intent_require(
+        request.expected_revision == expected_revision
+        and intent.get("edited_from_revision") == expected_revision,
+        "NL edit revision lineage mismatch",
+    )
+    _nl_intent_require(
+        request.base_spec_digest == intent.get("edited_from_spec_digest"),
+        "NL edit source digest lineage mismatch",
+    )
+    base_record = service.store.semantic_spec(document_id, expected_revision)
+    _nl_intent_require(base_record is not None, "NL edit source is unavailable")
+    _nl_intent_require(
+        base_record.revision == expected_revision
+        and base_record.spec_digest == intent.get("edited_from_spec_digest"),
+        "NL edit source does not match the approved lineage",
+    )
+    prior = rebuild_expected_materialization(base_record)
+    _nl_intent_require(
+        intent.get("replaced_from_materialization_digest") == prior.materialization_digest,
+        "NL edit replaced-materialization lineage mismatch",
+    )
+    expected = TransactionRequest(
+        operations=replace_transaction_operations(prior, layout),
+        expected_revision=expected_revision,
+        label=transaction.label,
+        source="system",
+    )
+    _nl_intent_require(transaction == expected, "NL edit transaction does not match its layout")
+    return spec, finalized, layout, transaction, prior
+
+
+def _apply_nl_request(
+    *,
+    service: DocumentService,
+    harness: AgentHarnessService,
+    diagnostics: DiagnosticLogger | None,
+    document_id: str,
+    request: TextPlanRequest | TextEditRequest,
+    workflow: str,
+    started: float,
+):
+    if request.dry_run:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "approval_with_dry_run", "message": "dry-run cannot apply approval"},
+        )
+    intent = request.approval_intent
+    try:
+        approval = harness.store.get_tool_approval(request.approval_id or "")
+        if approval is None:
+            raise ToolApprovalNotFoundError(f"tool approval not found: {request.approval_id}")
+        session = harness.get_session(approval.session_id)
+        if workflow == "nl-text-plan":
+            spec, finalized, layout, transaction = _nl_rebuild_draw_execution(
+                document_id, intent or {}
+            )
+            write = _nl_draw_write(service, layout, transaction, spec)
+            prior = None
+        else:
+            assert isinstance(request, TextEditRequest)
+            spec, finalized, layout, transaction, prior = _nl_rebuild_edit_execution(
+                service, document_id, intent or {}, request
+            )
+            write = _nl_edit_write(service, document_id, transaction, spec, prior, layout)
+        execution = NLExecution(
+            approval_intent=intent or {},
+            transaction=transaction,
+            write=write,
+        )
+        tool_name = "draw_text_plan" if workflow == "nl-text-plan" else "edit_text_plan"
+        authorized = harness.authorize(
+            session_id=session.id,
+            tool_name=tool_name,
+            document_id=document_id,
+            intent=intent or {},
+            approval_id=approval.id,
+            base_revision=transaction.expected_revision,
+        )
+        metadata = {
+            "workflow": workflow,
+            "layout_contract_version": M7_LAYOUT_CONTRACT_VERSION,
+        }
+        selector_version = (intent or {}).get("port_selector_contract_version", "")
+        if selector_version:
+            metadata["port_selector_contract_version"] = selector_version
+        result = harness.apply_authorized(
+            authorized,
+            document_id,
+            execution,
+            metadata=metadata,
+        )
+    except HarnessError as exc:
+        return _raise_harness_error(exc)
+    except DocumentNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=f"document not found: {exc.args[0]}") from exc
+    except MaterializationTargetNotEmptyError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except MaterializationCanvasError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except (RedrawTargetDriftError, MaterializationError, RevisionConflictError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except InvalidOperationError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    receipt = dict(session.metadata.get("nl_receipt") or {})
+    payload: dict[str, Any] = {
+        "document_id": document_id,
+        "committed": True,
+        "revision": result.document.revision,
+        "session_id": session.id,
+        "approval_id": approval.id,
+        "approval_required": False,
+        "approval_intent": intent or {},
+        "spec": spec.model_dump(mode="json"),
+        "spec_digest": spec_digest(spec),
+        "canonical_layout_digest": finalized.canonical_layout_digest,
+        "materialization_digest": layout.materialization_digest,
+        "quality": _quality_receipt(service, document_id),
+        "notes": [],
+        "skipped": [],
+        "unknown_tags": [],
+        "model": session.model,
+        "latency_ms": round((perf_counter() - started) * 1000, 2),
+        "question_count": 0,
+        "judgment_count": 0,
+        **receipt,
+    }
+    if workflow == "nl-text-edit":
+        payload.update(
+            {
+                "edited_from_revision": intent.get("edited_from_revision") if intent else None,
+                "edited_from_spec_digest": intent.get("edited_from_spec_digest", "") if intent else "",
+                "replaced_from_materialization_digest": (
+                    prior.materialization_digest if prior is not None else ""
+                ),
+            }
+        )
+    if diagnostics is not None:
+        diagnostics.emit(
+            "nl.text_plan.completed" if workflow == "nl-text-plan" else "nl.text_edit.completed",
+            document_id=document_id,
+            session_id=session.id,
+            duration_ms=round((perf_counter() - started) * 1000, 2),
+            committed=True,
+            revision=result.document.revision,
+            entity_count=len(spec.entities),
+            connection_count=len(spec.connections),
+            canonical_layout_digest=finalized.canonical_layout_digest,
+            materialization_digest=layout.materialization_digest,
+        )
+    return TextPlanResult(**payload)
+
+
+def _nl_draw_write(service, layout, transaction, spec):
+    record = build_spec_record(
+        spec,
+        document_id=layout.document_id,
+        revision=transaction.expected_revision,
+        chain_versions=provenance_version_values(),
+    )
+
+    def write(context, state):
+        return apply_materialized_layout(
+            service,
+            layout,
+            expected_revision=transaction.expected_revision,
+            audit=context,
+            label=transaction.label,
+            semantic_spec=record,
+            state=state,
+        )
+
+    return write
+
+
+def _nl_edit_write(service, document_id, transaction, spec, prior, layout):
+    base_record = service.store.semantic_spec(document_id, transaction.expected_revision)
+    _nl_intent_require(base_record is not None, "NL edit source is unavailable")
+
+    def write(context, state):
+        return apply_redraw(
+            service,
+            document_id=document_id,
+            expected_revision=transaction.expected_revision,
+            prior=prior,
+            new=layout,
+            new_spec=spec,
+            base_record=base_record,
+            audit=context,
+            label=transaction.label,
+            state=state,
+        )
+
+    return write
 
 
 def _port_selectors_map(planned) -> dict[tuple[str, str], str]:
@@ -773,14 +1186,22 @@ def create_semantic_agent_router(
         "/documents/{document_id}/agent/text-plan",
         response_model=TextPlanResult,
     )
-    def plan_text_drawing(document_id: str, request: TextPlanRequest):
-        """Draw from one sentence: judged planning, the frozen chain, the one governed write.
-
-        The target must be empty — the surface creates a drawing, it never overwrites one.
-        A refused preflight leaves the document byte-identical, revision included.
-        """
+    def plan_text_drawing(document_id: str, request: TextPlanRequest, http_response: Response):
+        """Prepare an exact NL draw intent, or apply it after a human resolves approval."""
 
         started = perf_counter()
+        if request.approval_id is not None:
+            return _apply_nl_request(
+                service=service,
+                harness=harness,
+                diagnostics=diagnostics,
+                document_id=document_id,
+                request=request,
+                workflow="nl-text-plan",
+                started=started,
+            )
+
+        session = None
         try:
             typesafe_config = resolve_typesafe_config(
                 api_key=request.api_key,
@@ -788,7 +1209,7 @@ def create_semantic_agent_router(
                 model=request.model,
                 timeout_seconds=request.timeout_seconds,
             )
-            service.get_document(document_id)  # 404 outside the write, no session for a ghost
+            service.get_document(document_id)
             session = harness.create_session(
                 AgentSessionCreateRequest(
                     document_id=document_id,
@@ -807,9 +1228,6 @@ def create_semantic_agent_router(
             )
             planned = planner.plan(request.sentence, typesafe_config=typesafe_config)
             if not request.dry_run and planned.completeness != "complete":
-                # The frozen synthesis rule: a partial result can never be reported as success.
-                # Preview may show what is missing; a commit must be the whole sentence, and a
-                # refused commit is a no-op -- this raise happens before any write is attempted.
                 raise HTTPException(
                     status_code=422,
                     detail={
@@ -831,25 +1249,61 @@ def create_semantic_agent_router(
             finalized = _finalize_spec_layout(planned.spec, port_selectors=selectors)
             selector_version = _selected_selector_version(finalized)
             if selectors:
-                # Ports a selector resolved become identity: rewrite the spec with the
-                # resolved ports and run the chain again so every digest -- and the
-                # stored source a later edit or redraw reads back -- names the same
-                # drawing. Pass two binds explicitly and cannot disagree with pass one.
                 planned = dataclass_replace(
                     planned, spec=_resolved_spec_with_ports(planned.spec, finalized)
                 )
                 finalized = _finalize_spec_layout(planned.spec)
             layout = materialize_canonical_layout(finalized, document_id=document_id)
-        except PortBindingError as exc:
-            if exc.record is None:
-                raise HTTPException(
-                    status_code=422,
-                    detail=f"这句话规划出的图纸引擎目前画不了：{exc}",
-                ) from exc
-            # M7-Q2: a multi-port endpoint the sentence did not name uniquely. The receipt
-            # names every compatible port and how to name each one; nothing is written.
-            receipt = _port_receipt(exc, planned)
+            payload: dict[str, Any] = {
+                "document_id": document_id,
+                "committed": False,
+                "revision": None,
+                "spec": planned.spec.model_dump(mode="json"),
+                "canonical_layout_digest": finalized.canonical_layout_digest,
+                "materialization_digest": layout.materialization_digest,
+                "spec_digest": spec_digest(planned.spec),
+                **_nl_receipt(planned),
+            }
+            current = service.get_document(document_id)
+            require_empty_target(current)
+            require_document_canvas(current, layout)
             if request.dry_run:
+                harness.complete_session(session.id, end_revision=current.revision)
+                return TextPlanResult(**payload, **_nl_prepare_governance(session))
+
+            transaction = materialized_transaction(
+                layout,
+                expected_revision=current.revision,
+                label=f"NL 出图：{request.sentence.strip()[:40]}",
+            )
+            intent = {
+                "schema": _NL_INTENT_SCHEMA,
+                "workflow": "nl-text-plan",
+                "expected_revision": current.revision,
+                "transaction": transaction.model_dump(mode="json"),
+                "spec": planned.spec.model_dump(mode="json"),
+                "spec_digest": spec_digest(planned.spec),
+                "canonical_layout_digest": finalized.canonical_layout_digest,
+                "materialization_digest": layout.materialization_digest,
+                "layout_contract_version": M7_LAYOUT_CONTRACT_VERSION,
+                "port_selector_contract_version": selector_version,
+            }
+            session = _nl_attach_receipt(harness, session, planned)
+            approval = harness.request_approval(
+                session.id,
+                ToolApprovalCreateRequest(
+                    tool_name="draw_text_plan",
+                    document_id=document_id,
+                    intent=intent,
+                    requested_by="web-user",
+                    reason="Review the exact NL draw transaction and layout digests before commit.",
+                ),
+            )
+        except PortBindingError as exc:
+            receipt = _port_receipt(exc, planned) if exc.record is not None else None
+            if request.dry_run and receipt is not None:
+                current = service.get_document(document_id)
+                harness.complete_session(session.id, end_revision=current.revision)
                 return TextPlanResult(
                     document_id=document_id,
                     committed=False,
@@ -857,22 +1311,14 @@ def create_semantic_agent_router(
                     spec=planned.spec.model_dump(mode="json"),
                     canonical_layout_digest="",
                     materialization_digest="",
-                    notes=list(planned.notes),
-                    skipped=list(planned.skipped),
-                    unknown_tags=list(planned.unknown_tags),
-                    completeness="partial",
-                    undelivered=list(planned.undelivered),
-                    catalog_gaps=[dict(gap) for gap in planned.catalog_gaps],
                     spec_digest=spec_digest(planned.spec),
                     port_ambiguities=[receipt],
-                    model=planned.model,
-                    latency_ms=planned.latency_ms,
-                    question_count=planned.question_count,
-                    judgment_count=planned.judgment_count,
+                    **{**_nl_receipt(planned), "completeness": "partial"},
+                    **_nl_prepare_governance(session),
                 )
-            raise HTTPException(
-                status_code=422,
-                detail={
+            detail: Any = f"这句话规划出的图纸引擎目前画不了：{exc}"
+            if receipt is not None:
+                detail = {
                     "code": "port_ambiguity",
                     "completeness": "partial",
                     "sentence": request.sentence.strip(),
@@ -881,108 +1327,52 @@ def create_semantic_agent_router(
                     "undelivered": list(planned.undelivered),
                     "catalog_gaps": [dict(gap) for gap in planned.catalog_gaps],
                     "port_ambiguities": [receipt],
-                },
-            ) from exc
-        except TypesafeError as exc:
-            raise HTTPException(status_code=exc.status_code, detail=exc.detail()) from exc
-        except DocumentNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=f"document not found: {exc.args[0]}") from exc
+                }
+            _raise_nl_prepare_error(
+                exc=exc,
+                harness=harness,
+                service=service,
+                document_id=document_id,
+                session=session,
+                dry_run=request.dry_run,
+                status_code=422,
+                detail=detail,
+            )
         except (SemanticTopologyIngressError, SymbolGeometryError) as exc:
-            # The sentence planned fine; the frozen chain refused the drawing (today that
-            # includes the connection-less drawing the router declines). A refusal about
-            # the sentence's shape is a client-visible 422, not an uncaught 500.
-            raise HTTPException(
+            _raise_nl_prepare_error(
+                exc=exc,
+                harness=harness,
+                service=service,
+                document_id=document_id,
+                session=session,
+                dry_run=request.dry_run,
                 status_code=422,
                 detail=f"这句话规划出的图纸引擎目前画不了：{exc}",
-            ) from exc
-
-        payload: dict[str, Any] = {
-            "document_id": document_id,
-            "committed": False,
-            "revision": None,
-            "spec": planned.spec.model_dump(mode="json"),
-            "canonical_layout_digest": finalized.canonical_layout_digest,
-            "materialization_digest": layout.materialization_digest,
-            "notes": list(planned.notes),
-            "skipped": list(planned.skipped),
-            "unknown_tags": list(planned.unknown_tags),
-            "completeness": planned.completeness,
-            "undelivered": list(planned.undelivered),
-            "catalog_gaps": [dict(gap) for gap in planned.catalog_gaps],
-            "spec_digest": spec_digest(planned.spec),
-            "model": planned.model,
-            "latency_ms": planned.latency_ms,
-            "question_count": planned.question_count,
-            "judgment_count": planned.judgment_count,
-        }
-        if request.dry_run:
-            return TextPlanResult(**payload)
-
-        # Read the revision at the last moment and let the writer refuse a raced target: the
-        # drawing that was verified belongs to this revision, and a conflict is terminal.
-        current = service.get_document(document_id)
-        # The semantic source is committed as this transaction's atomic companion: the
-        # store stamps the row with the committed revision, so nothing here predicts it.
-        semantic_record = build_spec_record(
-            planned.spec,
-            document_id=document_id,
-            revision=current.revision,
-            chain_versions=provenance_version_values(),
-        )
-        audit = AuditContext(
-            actor="web-user",
-            surface="rest",
-            tool_name="draw_text_plan",
-            session_id=session.id,
-            provider=typesafe_config.base_url,
-            model=typesafe_config.model,
-            validation_status="valid",
-            metadata={
-                "workflow": "nl-text-plan",
-                "sentence": request.sentence.strip(),
-                "layout_contract_version": M7_LAYOUT_CONTRACT_VERSION,
-            },
-        )
-        if selector_version:
-            audit.metadata["port_selector_contract_version"] = selector_version
-        try:
-            applied = apply_materialized_layout(
-                service,
-                layout,
-                expected_revision=current.revision,
-                audit=audit,
-                label=f"NL 出图：{request.sentence.strip()[:40]}",
-                semantic_spec=semantic_record,
             )
-        except MaterializationTargetNotEmptyError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-        except MaterializationCanvasError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        except MaterializationError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-
-        if diagnostics is not None:
-            diagnostics.emit(
-                "nl.text_plan.completed",
+        except (
+            HTTPException,
+            TypesafeError,
+            DocumentNotFoundError,
+            MaterializationError,
+            RevisionConflictError,
+            HarnessError,
+        ) as exc:
+            _raise_nl_prepare_error(
+                exc=exc,
+                harness=harness,
+                service=service,
                 document_id=document_id,
-                session_id=session.id,
-                duration_ms=round((perf_counter() - started) * 1000, 2),
-                committed=True,
-                revision=applied.document.revision,
-                entity_count=len(planned.spec.entities),
-                connection_count=len(planned.spec.connections),
-                question_count=planned.question_count,
-                judgment_count=planned.judgment_count,
-                canonical_layout_digest=finalized.canonical_layout_digest,
-                materialization_digest=layout.materialization_digest,
+                session=session,
+                dry_run=request.dry_run,
             )
+
+        http_response.status_code = 202
         return TextPlanResult(
-            **{
-                **payload,
-                "committed": True,
-                "revision": applied.document.revision,
-                "quality": _quality_receipt(service, document_id),
-            }
+            **payload,
+            session_id=session.id,
+            approval_id=approval.id,
+            approval_required=True,
+            approval_intent=intent,
         )
 
     # -- Natural-language edit: the second sentence edits the stored spec, the drawing is
@@ -992,16 +1382,22 @@ def create_semantic_agent_router(
         "/documents/{document_id}/agent/text-edit",
         response_model=TextPlanResult,
     )
-    def edit_text_drawing(document_id: str, request: TextEditRequest):
-        """Edit from one sentence: spec N -> spec N+1 -> deterministic redraw, atomically.
-
-        What the sentence edits is the current revision's companion semantic source, never
-        the drawing's pixels or a historical source row. The stale guards bind both
-        coordinates of the edit: the revision the caller saw and the digest of the source it
-        read -- either one moved, the edit is refused.
-        """
+    def edit_text_drawing(document_id: str, request: TextEditRequest, http_response: Response):
+        """Prepare an exact semantic-source redraw, or apply its approved intent."""
 
         started = perf_counter()
+        if request.approval_id is not None:
+            return _apply_nl_request(
+                service=service,
+                harness=harness,
+                diagnostics=diagnostics,
+                document_id=document_id,
+                request=request,
+                workflow="nl-text-edit",
+                started=started,
+            )
+
+        session = None
         try:
             typesafe_config = resolve_typesafe_config(
                 api_key=request.api_key,
@@ -1009,7 +1405,20 @@ def create_semantic_agent_router(
                 model=request.model,
                 timeout_seconds=request.timeout_seconds,
             )
-            service.get_document(document_id)  # 404 outside the write, no session for a ghost
+            service.get_document(document_id)
+            session = harness.create_session(
+                AgentSessionCreateRequest(
+                    document_id=document_id,
+                    actor="web-user",
+                    provider=typesafe_config.base_url,
+                    model=typesafe_config.model,
+                    metadata={
+                        "surface": "rest",
+                        "workflow": "nl-text-edit",
+                        "dry_run": request.dry_run,
+                    },
+                )
+            )
             record = service.store.latest_semantic_spec(document_id)
             if record is None:
                 raise HTTPException(
@@ -1043,27 +1452,7 @@ def create_semantic_agent_router(
                         "current_spec_digest": record.spec_digest,
                     },
                 )
-            # The caller's revision binds the whole edit: the very same value -- never a
-            # freshly-read "current" -- is what the writer is asked to commit against, and
-            # a document that moved since the caller's read is refused at the redraw gate
-            # as drift, before anything is written.
-            # Rebuilt from the stored source under the rules it records; a version mismatch is
-            # a migration, not something to recompute silently.
             prior_layout = rebuild_expected_materialization(record)
-
-            session = harness.create_session(
-                AgentSessionCreateRequest(
-                    document_id=document_id,
-                    actor="web-user",
-                    provider=typesafe_config.base_url,
-                    model=typesafe_config.model,
-                    metadata={
-                        "surface": "rest",
-                        "workflow": "nl-text-edit",
-                        "dry_run": request.dry_run,
-                    },
-                )
-            )
             editor = TypesafeSpecEditor(
                 service.symbols, confidence_floor=request.confidence_floor
             )
@@ -1097,14 +1486,63 @@ def create_semantic_agent_router(
                 )
                 finalized = _finalize_spec_layout(planned.spec)
             new_layout = materialize_canonical_layout(finalized, document_id=document_id)
-        except PortBindingError as exc:
-            if exc.record is None:
-                raise HTTPException(
-                    status_code=422,
-                    detail=f"这句话规划出的图纸引擎目前画不了：{exc}",
-                ) from exc
-            receipt = _port_receipt(exc, planned)
+            payload: dict[str, Any] = {
+                "document_id": document_id,
+                "committed": False,
+                "revision": None,
+                "spec": planned.spec.model_dump(mode="json"),
+                "canonical_layout_digest": finalized.canonical_layout_digest,
+                "materialization_digest": new_layout.materialization_digest,
+                "spec_digest": spec_digest(planned.spec),
+                "edited_from_revision": record.revision,
+                "edited_from_spec_digest": record.spec_digest,
+                "replaced_from_materialization_digest": prior_layout.materialization_digest,
+                **_nl_receipt(planned),
+            }
+            current = service.get_document(document_id)
+            require_replaceable_target(current, prior_layout, source_revision=record.revision)
+            require_document_canvas(current, new_layout)
             if request.dry_run:
+                harness.complete_session(session.id, end_revision=current.revision)
+                return TextPlanResult(**payload, **_nl_prepare_governance(session))
+
+            transaction = TransactionRequest(
+                operations=replace_transaction_operations(prior_layout, new_layout),
+                expected_revision=request.expected_revision,
+                label=f"NL 改图：{request.sentence.strip()[:40]}",
+                source="system",
+            )
+            intent = {
+                "schema": _NL_INTENT_SCHEMA,
+                "workflow": "nl-text-edit",
+                "expected_revision": request.expected_revision,
+                "transaction": transaction.model_dump(mode="json"),
+                "spec": planned.spec.model_dump(mode="json"),
+                "spec_digest": spec_digest(planned.spec),
+                "canonical_layout_digest": finalized.canonical_layout_digest,
+                "materialization_digest": new_layout.materialization_digest,
+                "layout_contract_version": M7_LAYOUT_CONTRACT_VERSION,
+                "port_selector_contract_version": selector_version,
+                "edited_from_revision": record.revision,
+                "edited_from_spec_digest": record.spec_digest,
+                "replaced_from_materialization_digest": prior_layout.materialization_digest,
+            }
+            session = _nl_attach_receipt(harness, session, planned)
+            approval = harness.request_approval(
+                session.id,
+                ToolApprovalCreateRequest(
+                    tool_name="edit_text_plan",
+                    document_id=document_id,
+                    intent=intent,
+                    requested_by="web-user",
+                    reason="Review the exact NL redraw, source lineage and layout digests before commit.",
+                ),
+            )
+        except PortBindingError as exc:
+            receipt = _port_receipt(exc, planned) if exc.record is not None else None
+            if request.dry_run and receipt is not None:
+                current = service.get_document(document_id)
+                harness.complete_session(session.id, end_revision=current.revision)
                 return TextPlanResult(
                     document_id=document_id,
                     committed=False,
@@ -1112,24 +1550,16 @@ def create_semantic_agent_router(
                     spec=planned.spec.model_dump(mode="json"),
                     canonical_layout_digest="",
                     materialization_digest="",
-                    notes=list(planned.notes),
-                    skipped=list(planned.skipped),
-                    unknown_tags=list(planned.unknown_tags),
-                    completeness="partial",
-                    undelivered=list(planned.undelivered),
-                    catalog_gaps=[dict(gap) for gap in planned.catalog_gaps],
                     spec_digest=spec_digest(planned.spec),
                     port_ambiguities=[receipt],
                     edited_from_revision=record.revision,
                     edited_from_spec_digest=record.spec_digest,
-                    model=planned.model,
-                    latency_ms=planned.latency_ms,
-                    question_count=planned.question_count,
-                    judgment_count=planned.judgment_count,
+                    **{**_nl_receipt(planned), "completeness": "partial"},
+                    **_nl_prepare_governance(session),
                 )
-            raise HTTPException(
-                status_code=422,
-                detail={
+            detail: Any = f"这句话规划出的图纸引擎目前画不了：{exc}"
+            if receipt is not None:
+                detail = {
                     "code": "port_ambiguity",
                     "completeness": "partial",
                     "sentence": request.sentence.strip(),
@@ -1138,107 +1568,55 @@ def create_semantic_agent_router(
                     "undelivered": list(planned.undelivered),
                     "catalog_gaps": [dict(gap) for gap in planned.catalog_gaps],
                     "port_ambiguities": [receipt],
-                },
-            ) from exc
-        except SemanticSourceVersionError as exc:
-            raise HTTPException(
+                }
+            _raise_nl_prepare_error(
+                exc=exc,
+                harness=harness,
+                service=service,
+                document_id=document_id,
+                session=session,
+                dry_run=request.dry_run,
                 status_code=422,
-                detail={"code": exc.code, "message": str(exc)},
-            ) from exc
-        except SemanticSourceUnavailableError as exc:
-            raise HTTPException(
-                status_code=422, detail={"code": exc.code, "message": str(exc)}
-            ) from exc
-        except TypesafeError as exc:
-            raise HTTPException(status_code=exc.status_code, detail=exc.detail()) from exc
-        except DocumentNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=f"document not found: {exc.args[0]}") from exc
+                detail=detail,
+            )
         except (SemanticTopologyIngressError, SymbolGeometryError) as exc:
-            raise HTTPException(
+            _raise_nl_prepare_error(
+                exc=exc,
+                harness=harness,
+                service=service,
+                document_id=document_id,
+                session=session,
+                dry_run=request.dry_run,
                 status_code=422,
                 detail=f"这句话规划出的图纸引擎目前画不了：{exc}",
-            ) from exc
-
-        payload: dict[str, Any] = {
-            "document_id": document_id,
-            "committed": False,
-            "revision": None,
-            "spec": planned.spec.model_dump(mode="json"),
-            "canonical_layout_digest": finalized.canonical_layout_digest,
-            "materialization_digest": new_layout.materialization_digest,
-            "notes": list(planned.notes),
-            "skipped": list(planned.skipped),
-            "unknown_tags": list(planned.unknown_tags),
-            "completeness": planned.completeness,
-            "undelivered": list(planned.undelivered),
-            "catalog_gaps": [dict(gap) for gap in planned.catalog_gaps],
-            "spec_digest": spec_digest(planned.spec),
-            "edited_from_revision": record.revision,
-            "edited_from_spec_digest": record.spec_digest,
-            "model": planned.model,
-            "latency_ms": planned.latency_ms,
-            "question_count": planned.question_count,
-            "judgment_count": planned.judgment_count,
-        }
-        if request.dry_run:
-            return TextPlanResult(**payload)
-
-        audit = AuditContext(
-            actor="web-user",
-            surface="rest",
-            tool_name="edit_text_plan",
-            session_id=session.id,
-            provider=typesafe_config.base_url,
-            model=typesafe_config.model,
-            validation_status="valid",
-            metadata={
-                "workflow": "nl-text-edit",
-                "sentence": request.sentence.strip(),
-                "layout_contract_version": M7_LAYOUT_CONTRACT_VERSION,
-            },
-        )
-        if selector_version:
-            audit.metadata["port_selector_contract_version"] = selector_version
-        try:
-            applied = apply_redraw(
-                service,
-                document_id=document_id,
-                expected_revision=request.expected_revision,
-                prior=prior_layout,
-                new=new_layout,
-                new_spec=planned.spec,
-                base_record=record,
-                audit=audit,
-                label=f"NL 改图：{request.sentence.strip()[:40]}",
             )
-        except RedrawTargetDriftError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-        except MaterializationCanvasError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
-        except MaterializationError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-
-        if diagnostics is not None:
-            diagnostics.emit(
-                "nl.text_edit.completed",
+        except (
+            HTTPException,
+            SemanticSourceVersionError,
+            SemanticSourceUnavailableError,
+            TypesafeError,
+            DocumentNotFoundError,
+            RedrawTargetDriftError,
+            MaterializationError,
+            RevisionConflictError,
+            HarnessError,
+        ) as exc:
+            _raise_nl_prepare_error(
+                exc=exc,
+                harness=harness,
+                service=service,
                 document_id=document_id,
-                session_id=session.id,
-                duration_ms=round((perf_counter() - started) * 1000, 2),
-                committed=True,
-                revision=applied.document.revision,
-                entity_count=len(planned.spec.entities),
-                connection_count=len(planned.spec.connections),
-                canonical_layout_digest=finalized.canonical_layout_digest,
-                materialization_digest=new_layout.materialization_digest,
+                session=session,
+                dry_run=request.dry_run,
             )
+
+        http_response.status_code = 202
         return TextPlanResult(
-            **{
-                **payload,
-                "committed": True,
-                "revision": applied.document.revision,
-                "replaced_from_materialization_digest": prior_layout.materialization_digest,
-                "quality": _quality_receipt(service, document_id),
-            }
+            **payload,
+            session_id=session.id,
+            approval_id=approval.id,
+            approval_required=True,
+            approval_intent=intent,
         )
 
     @router.post("/documents/{document_id}/agent/plan-v2-stream")

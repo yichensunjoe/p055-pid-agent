@@ -430,10 +430,11 @@ HTTP_SURFACE_BINDINGS: tuple[SurfaceBinding, ...] = (
         tool="draw_text_plan",
         audited=True,
         notes=(
-            "One sentence -> DiagramSpec -> the frozen deterministic chain -> the phase-3 "
-            "materializer's one governed write. Preflight refuses a non-empty target, so the "
-            "route can create a drawing but never overwrite one; dry_run previews without "
-            "writing. Verified by test_text_plan_surface.py."
+            "Prepare plans/finalizes/materializes/preflights, then returns 202 with an active "
+            "session and pending exact-intent approval but no engineering write. A human "
+            "resolves the existing approval endpoint; the same route rebuilds and verifies "
+            "the intent before NLExecution commits it. Dry-run closes its session without an "
+            "approval or tool call. Verified by test_text_plan_surface.py."
         ),
     ),
     _http(
@@ -443,12 +444,11 @@ HTTP_SURFACE_BINDINGS: tuple[SurfaceBinding, ...] = (
         tool="edit_text_plan",
         audited=True,
         notes=(
-            "One sentence edits the stored semantic spec (never the pixels), the frozen "
-            "chain recomputes the whole drawing, and one existing-writer transaction "
-            "replaces the prior materialization exactly. Stale revision or digest is "
-            "refused, foreign/human drift is refused before the write, and the new spec "
-            "row commits in the same transaction as the revision. Verified by "
-            "test_text_edit_surface.py."
+            "Prepare binds the current companion spec, redraw transaction, revision/digests "
+            "and edit lineage to a pending exact-intent approval without writing. After human "
+            "resolve, apply rebuilds and verifies that intent before NLExecution atomically "
+            "commits revision + companion + governance closeout. Dry-run closes its session "
+            "without an approval or tool call. Verified by test_text_edit_surface.py."
         ),
     ),
     # DI-1-D4: the stored NL source's presence/revision/spec_digest, so a reloaded client

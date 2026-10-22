@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import pytest
 from fastapi.testclient import TestClient
+from nl_approval_helpers import nl_commit
 
 from agentcad import m7_port_selectors
 from agentcad.config import Settings
@@ -69,9 +70,8 @@ def _new_document(client: TestClient) -> str:
 
 
 def _draw(client, document_id, sentence, **overrides):
-    body = {"sentence": sentence, "api_key": "test-key"}
-    body.update(overrides)
-    return client.post(f"/api/v2/documents/{document_id}/agent/text-plan", json=body)
+    body = {"sentence": sentence, "api_key": "test-key", **overrides}
+    return nl_commit(client, document_id, "text-plan", body)
 
 
 # ---------------------------------------------------------------------------------------------

@@ -12,12 +12,16 @@ import json
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+from nl_approval_helpers import nl_apply, nl_prepare, nl_resolve
 from test_m13_d4_executor import AS_OF, DEFAULT_PROJECT, Plane
+from test_text_plan_surface import SENTENCE as NL_SENTENCE
+from test_text_plan_surface import _JudgeStub as NLJudgeStub
 
 from agentcad.config import Settings
 from agentcad.main import create_app
 from agentcad.project_change_set import change_set_intent_hash
 from agentcad.project_readiness import ProjectReadinessService
+from agentcad.typesafe import TypesafeClient
 
 
 def _client(tmp_path: Path, name: str, plane: Plane, mode: str) -> TestClient:
@@ -289,3 +293,36 @@ def test_approval_request_requires_staged_row(tmp_path: Path) -> None:
     )
     assert conflict.status_code == 409
     assert conflict.json()["detail"]["code"] == "change_set_not_staged"
+
+
+def test_shared_nl_pending_human_resolve_and_exact_apply(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(TypesafeClient, "judge", NLJudgeStub())
+    settings = Settings(
+        database_path=tmp_path / "shared_nl.db",
+        cors_origins=["http://localhost:5173"],
+        frontend_dist=tmp_path / "dist",
+        deployment_mode="shared",
+        api_token="deployment-token",
+    )
+    headers = {"Authorization": "Bearer deployment-token"}
+    with TestClient(create_app(settings)) as client:
+        created = client.post("/api/v2/documents", json={"name": "shared NL"}, headers=headers)
+        assert created.status_code == 201, created.text
+        document_id = created.json()["id"]
+        body = {"sentence": NL_SENTENCE, "api_key": "test-key"}
+
+        prepared = nl_prepare(client, document_id, "text-plan", body, headers=headers)
+        assert prepared.status_code == 202, prepared.text
+        pending = prepared.json()
+        assert pending["approval_required"] is True
+        assert client.app.state.service.get_document(document_id).revision == 0
+
+        nl_resolve(client, pending, actor="王工", headers=headers)
+        applied = nl_apply(client, document_id, "text-plan", body, pending, headers=headers)
+        assert applied.status_code == 200, applied.text
+        assert applied.json()["committed"] is True
+        assert applied.json()["revision"] == 1
+        assert client.app.state.service.get_document(document_id).revision == 1
+        store = client.app.state.service.store
+        assert store.get_tool_approval(pending["approval_id"]).status == "consumed"
+        assert store.get_agent_session(pending["session_id"]).status == "completed"

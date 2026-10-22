@@ -676,7 +676,7 @@ def get_default_tool_registry() -> ToolRegistry:
                     "The committed revision, the planned specification, layout identities, "
                     "and the notes/skipped report."
                 ),
-                permission="allow",
+                permission="ask",
                 risk="engineering_change",
                 has_side_effect=True,
                 preview_supported=True,
@@ -704,7 +704,7 @@ def get_default_tool_registry() -> ToolRegistry:
                     "The committed revision, the full edited specification, layout "
                     "identities, redraw lineage, and the notes/skipped report."
                 ),
-                permission="allow",
+                permission="ask",
                 risk="engineering_change",
                 has_side_effect=True,
                 preview_supported=True,

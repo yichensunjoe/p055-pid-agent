@@ -219,6 +219,42 @@ On success:
 
 On a service failure the Tool Call becomes failed and the transaction remains governed by the existing atomic/revision rules.
 
+## 6A. Natural-language draw/edit exact-intent approval
+
+`POST /api/v2/documents/{document_id}/agent/text-plan` and `text-edit` use the same two-phase contract for local and shared deployments. Neither route auto-resolves its own approval.
+
+### Prepare
+
+With `dry_run=false` and no approval fields, the route plans, finalizes, materializes and preflights first, then creates an active session and a pending approval. It returns **202** with:
+
+- `committed=false`, `revision=null`, and `approval_required=true`;
+- `session_id`, `approval_id`, and the complete `approval_intent`;
+- the proposed spec and its revision/layout/materialization digests.
+
+The intent schema is `m7-nl-write-intent/1`. It contains the workflow, expected revision, full transaction, full spec/spec digest, layout/materialization provenance and selector version; edit intents also contain the source revision/spec digest and replaced-materialization lineage. It never contains the API key, and the original sentence is not accepted as a substitute for this exact identity. No document revision, history entry or semantic-source companion is written by prepare.
+
+Approval evidence adds the human-review fields: workflow, expected revision, spec/canonical-layout/materialization digests, and, for edit, source and replacement lineage. The operation types, touched elements and diff preview hash remain attached as well.
+
+### Human resolve and apply
+
+A human resolves the pending record through the existing endpoint:
+
+~~~text
+POST /api/v2/agent/approvals/{approval_id}/resolve
+~~~
+
+The client then calls the **same** draw/edit endpoint with the original request plus both `approval_id` and `approval_intent`. The two fields are required together. Apply does not resolve TypeSafe configuration or invoke a model/planner. It rebuilds the spec, canonical layout, materialization and transaction from the exact intent, verifies every digest and edit-lineage binding, authorizes that same intent, and executes the governed `NLExecution` writer.
+
+Success returns **200** with `committed=true`, the committed revision, the same session/approval/intent fields, and `approval_required=false`. Revision, semantic-source companion, applied audit, completed tool call, consumed approval and completed session close exactly once. Tampering with spec, digest, transaction, session, tool or document fails closed with `tool_intent_mismatch`; replaying a consumed approval or a terminal session cannot write another revision.
+
+Precommit and mid-commit writer failures leave no new revision or source companion and produce exactly one failed tool-call/session closeout with one rejected audit. Post-commit reconciliation keeps Task 5 behavior: the completed revision/approval/session closure remains intact and a separate failed validation diagnostic records the reconciliation problem.
+
+### Dry-run terminal semantics
+
+With `dry_run=true`, the route creates no approval and no tool call. A successful preview, including a 200 partial preview, completes its session and returns `session_id`, `approval_id=""`, `approval_required=false`, and `approval_intent={}`. Planning or preflight failure marks the session failed and includes `session_id` in the structured error detail. A completed or failed dry-run session is terminal and cannot subsequently authorize a commit.
+
+The browser NL client must retain the 202 pending response and explicitly apply only after human confirmation. A legacy one-step NL client that treats every 200 as an immediate commit is not compatible with this contract and must be migrated separately.
+
 ## 7. Browser behavior
 
 The browser no longer treats a valid Agent plan as authorization to modify engineering state.

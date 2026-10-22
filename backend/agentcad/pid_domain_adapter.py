@@ -179,7 +179,7 @@ class PidDomainAdapter:
                             element_id = operation.get("element_id")
                             if isinstance(element_id, str):
                                 touched.append(element_id)
-        return {
+        evidence = {
             "tool": definition.name,
             "tool_risk": definition.risk,
             "tool_permission": definition.permission,
@@ -187,6 +187,23 @@ class PidDomainAdapter:
             "touched_element_ids": touched[:100],
             "diff_preview_hash": diff_preview_hash,
         }
+        if isinstance(canonical_intent, dict) and canonical_intent.get("workflow") in {
+            "nl-text-plan",
+            "nl-text-edit",
+        }:
+            for key in (
+                "workflow",
+                "expected_revision",
+                "spec_digest",
+                "canonical_layout_digest",
+                "materialization_digest",
+                "edited_from_revision",
+                "edited_from_spec_digest",
+                "replaced_from_materialization_digest",
+            ):
+                if key in canonical_intent:
+                    evidence[key] = canonical_intent[key]
+        return evidence
 
     def rejection_evidence(
         self,

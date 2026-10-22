@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import pytest
 from fastapi.testclient import TestClient
+from nl_approval_helpers import nl_commit
 
 from agentcad.cad_dxf import read_dxf
 from agentcad.config import Settings
@@ -243,17 +244,21 @@ def test_the_q1_chain_draws_and_exports_dxf_end_to_end(client: TestClient) -> No
     with every symbol's geometry present."""
 
     document_id = client.post("/api/v2/documents", json={"name": "q1-requal"}).json()["id"]
-    drawn = client.post(
-        f"/api/v2/documents/{document_id}/agent/text-plan",
-        json={"sentence": SENTENCE, "api_key": "test-key"},
+    drawn = nl_commit(
+        client,
+        document_id,
+        "text-plan",
+        {"sentence": SENTENCE, "api_key": "test-key"},
     )
     assert drawn.status_code == 200, drawn.text
     first = drawn.json()
     assert first["revision"] == 1
 
-    edited = client.post(
-        f"/api/v2/documents/{document_id}/agent/text-edit",
-        json={
+    edited = nl_commit(
+        client,
+        document_id,
+        "text-edit",
+        {
             "sentence": EDIT,
             "expected_revision": 1,
             "base_spec_digest": first["spec_digest"],

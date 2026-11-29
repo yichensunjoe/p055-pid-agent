@@ -214,7 +214,7 @@ def test_check_valve_flow_conflict_combines_ports_connector_and_arrow(registry) 
     assert issues[0].severity == "error"
     assert issues[0].details["connector_flow_direction"] == "reverse"
     assert issues[0].details["port_flow_direction"] == "forward"
-    assert issues[0].details["arrow_tip_direction"] == "reverse"
+    assert issues[0].details["symbol_tip_direction"] == "toward_outlet"
 
 
 def test_check_valve_flow_conflict_allows_aligned_three_layer_direction(registry) -> None:
@@ -291,3 +291,32 @@ def test_process_profile_pattern_cannot_target_an_unrelated_rule() -> None:
     with pytest.raises(ProfileError) as raised:
         _profile_with("diagram-quality.NODE_OVERLAP", pattern=".*")
     assert raised.value.code == "profile_pattern_not_configurable"
+
+
+def test_check_valve_flow_conflict_reads_the_symbol_tip_geometry(tmp_path) -> None:
+    import json
+    from pathlib import Path
+
+    from agentcad.symbols import SymbolRegistry
+
+    source = json.loads(
+        (Path(__file__).parents[1] / "agentcad" / "data" / "standard_symbols.json").read_text()
+    )
+    valve = next(item for item in source["symbols"] if item["key"] == "check_valve")
+    valve = dict(valve)
+    valve["key"] = "reversed_check_valve"
+    valve["shapes"] = [dict(shape) for shape in valve["shapes"]]
+    triangle = next(shape for shape in valve["shapes"] if shape["type"] == "polyline")
+    triangle["points"] = [[58, 13], [40, 25], [58, 37]]
+    extension = tmp_path / "reversed.json"
+    extension.write_text(json.dumps({"symbols": [valve]}), encoding="utf-8")
+    registry = SymbolRegistry(search_paths=[extension])
+    document = _document([
+        _symbol("pump", "centrifugal_pump", "P-101", 0, 0),
+        _symbol("valve", "reversed_check_valve", "CV-101", 200, 0),
+        _connector("discharge", ("pump", "discharge"), ("valve", "in")),
+        _connector("outlet", ("valve", "out"), ("pump", "suction"), flow="forward"),
+    ])
+    issues, _ = _issues(document, registry, "CHECK_VALVE_FLOW_CONFLICT")
+    assert len(issues) == 1
+    assert issues[0].details["symbol_tip_direction"] == "opposite_outlet"

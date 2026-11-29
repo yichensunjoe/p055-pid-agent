@@ -272,13 +272,61 @@ def _pump_findings(graph: EngineeringGraph) -> list[ProcessFinding]:
     return findings
 
 
+def _symbol_tip_direction(element: Any, registry: SymbolRegistry) -> str:
+    """Read the closed triangular check-valve glyph, independently of flow metadata."""
+
+    try:
+        definition = registry.get(element.symbol_key)
+    except KeyError:
+        return "unknown"
+    triangles = [
+        shape
+        for shape in definition.shapes
+        if shape.get("type") == "polyline"
+        and shape.get("closed") is True
+        and len(shape.get("points", [])) == 3
+    ]
+    outlet = next((port for port in definition.ports if port.direction == "out"), None)
+    if not triangles or outlet is None:
+        return "unknown"
+    points = [tuple(map(float, point)) for point in triangles[0]["points"]]
+    sides = [
+        (index, (points[index][0] - points[(index + 1) % 3][0]) ** 2
+         + (points[index][1] - points[(index + 1) % 3][1]) ** 2)
+        for index in range(3)
+    ]
+    base_index = max(sides, key=lambda item: item[1])[0]
+    tip_index = (base_index + 2) % 3
+    base = points[base_index]
+    second_base = points[(base_index + 1) % 3]
+    tip = points[tip_index]
+    tip_vector = (tip[0] - (base[0] + second_base[0]) / 2, tip[1] - (base[1] + second_base[1]) / 2)
+    outlet_vector = (outlet.x - definition.width / 2, outlet.y - definition.height / 2)
+    dot = tip_vector[0] * outlet_vector[0] + tip_vector[1] * outlet_vector[1]
+    if abs(dot) <= 1e-9:
+        return "unknown"
+    return "toward_outlet" if dot > 0 else "opposite_outlet"
+
+
 def _check_valve_flow_findings(
     document: Document, graph: EngineeringGraph, registry: SymbolRegistry
 ) -> list[ProcessFinding]:
     findings: list[ProcessFinding] = []
     check_valves = [item for item in graph.objects if _is_check_valve(item)]
+    element_map = {item.id: item for item in document.elements}
     for valve in sorted(check_valves, key=lambda item: item.engineering_id):
         element_ids = set(valve.element_ids)
+        tip_directions = {
+            _symbol_tip_direction(element_map[element_id], registry)
+            for element_id in sorted(element_ids)
+            if element_id in element_map
+        }
+        symbol_tip_direction = (
+            "opposite_outlet" if "opposite_outlet" in tip_directions
+            else "toward_outlet" if "toward_outlet" in tip_directions
+            else "unknown"
+        )
+        symbol_reported = False
         for connector in document.elements:
             if connector.type != "connector" or connector.flow_direction not in {"forward", "reverse"}:
                 continue
@@ -290,25 +338,34 @@ def _check_valve_flow_findings(
             if not incident:
                 continue
             port_flow = infer_flow_direction(document, connector, registry)
-            if port_flow not in {"forward", "reverse"} or port_flow == connector.flow_direction:
+            flow_conflict = (
+                port_flow in {"forward", "reverse"} and port_flow != connector.flow_direction
+            )
+            if not flow_conflict and (symbol_tip_direction != "opposite_outlet" or symbol_reported):
                 continue
+            if not flow_conflict:
+                symbol_reported = True
             findings.append(
                 ProcessFinding(
                     code="CHECK_VALVE_FLOW_CONFLICT",
                     severity="error",
                     message=(
                         f"check valve {valve.tag or valve.engineering_id} connector {connector.id} "
-                        "has conflicting port, connector-flow and arrow-tip directions"
+                        "has conflicting port, connector-flow and symbol-tip directions"
                     ),
                     object_ids=[valve.engineering_id],
                     element_ids=sorted({*element_ids, connector.id}),
-                    expected=port_flow,
-                    actual=connector.flow_direction,
+                    expected=(
+                        port_flow if flow_conflict else "symbol tip toward the outlet port"
+                    ),
+                    actual=(
+                        connector.flow_direction if flow_conflict else symbol_tip_direction
+                    ),
                     suggested_repair="reverse the check-valve orientation or correct the connector flow direction",
                     details={
                         "port_flow_direction": port_flow,
                         "connector_flow_direction": connector.flow_direction,
-                        "arrow_tip_direction": connector.flow_direction,
+                        "symbol_tip_direction": symbol_tip_direction,
                     },
                 )
             )

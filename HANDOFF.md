@@ -8,7 +8,7 @@
 - **新规则**：`process-engineering` 新增 7 条规则（ISA 位号、回路测量变量一致性、容器压力测点、容器泄放保护、泵出口止回阀、止回阀三层方向冲突、管线号格式）。实现为 `process_validation.py` 纯函数，全部 Clean-Room，未复制 openpidl/LGPL 源码。
 - **M4 兼容**：既有 38 条规则默认 severity 与冻结 JSON 未改；7 条规则显式登记 `DECLARATION_EXTENSIONS`；新 validator 不进入冻结 built-in required validators；fixture 投影保持历史结论。profile 可升降 severity、配置 ISA/管线号正则，waiver 只标注不删除 finding。
 - **四面契约**：REST/MCP/CLI 共用 canonical validation engine，既有全量 payload 等价测试增加 process-engineering 断言；REST/MCP `inspect_validation_profile` 自动展示 7 条规则、pattern 与规则包指纹；UI 继续只消费 REST。
-- **验证**：专项 **20 passed**；M4/validation 相关 **116 passed**；quality-harness **8/8**；最终后端全量 **2193 passed / 0 failed**；ruff 通过；前端 **185 passed** 与双 build；隔离 E2E **88 passed + 1 skipped**；现场库精确 **147 图**。
+- **验证**：专项 **21 passed**（含真实符号三角形尖端负例）；M4/validation 相关 **116 passed**；quality-harness **8/8**；最终后端全量 **2194 passed / 0 failed**；ruff 通过；前端 **185 passed** 与双 build；隔离 E2E **88 passed + 1 skipped**；现场库精确 **147 图**。独立审查的第三层方向校验问题已修复：规则现读取止回阀 closed triangle 真实尖端与 outlet 端口向量，不再复述 connector 声明。
 - **下一步**：提交并推送 Phase 1A；停在 Phase 1A，待 Owner 确认后进入 Phase 1B（确定性制图最后一公里与统一工程图幅）。
 
 ## 上一状态（2026-11-29 —— Phase 0 项目区治理与单一 main 收口完成，已推送 origin/main@7247a0a）

@@ -6,7 +6,7 @@
 
 - 场景：Phase 1A 新增 process-engineering validator 与 7 条规则。直接加入规则目录会改变 M4 manifest、validators_run 与 quality-harness 审核快照；若默认加入 required_validators，还会改变历史 release policy。
 - 结论做法：规则逐条登记 `DECLARATION_EXTENSIONS`；新 validator 运行并发布 findings，但不进入冻结 built-in required validators；M4 fixture 投影只过滤新增 validator，不能误过滤已有 diagram-quality 的增量规则；quality-harness 的 EXPECTED_RULE_CATALOG 作为独立审核快照显式追加。profile 新 pattern 字段必须编译校验、限定可配置规则并进入 fingerprint。
-- 验证：专项 20、M4/validation 116、quality-harness 8、全量后端 2193 全绿，冻结 JSON 未改。
+- 验证：专项 21、M4/validation 116、quality-harness 8、全量后端 2194 全绿，冻结 JSON 未改；独立审查发现的三层方向问题已补真实符号尖端几何校验。
 - 适用场景：给既有确定性校验体系增加新规则族、扩展 profile 配置、维护冻结语义基线。
 
 ## 2026-11-29 · 全量测试也必须隔离现场库，陈旧 pyc 会伪装成源码缺陷（E001-流程图引擎）

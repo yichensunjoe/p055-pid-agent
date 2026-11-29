@@ -13,6 +13,14 @@ from agentcad.store import SQLiteDocumentStore
 from agentcad.symbols import SymbolRegistry
 
 
+@pytest.fixture(autouse=True)
+def managed_kimi_executable(monkeypatch):
+    monkeypatch.setattr(
+        "agentcad.kimi_cli_provider.shutil.which",
+        lambda name: "/usr/local/bin/kimi" if name == "kimi" else None,
+    )
+
+
 def provider():
     return ProviderConfig(
         base_url="https://api.kimi.com/coding/v1",

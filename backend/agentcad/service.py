@@ -217,6 +217,8 @@ class DocumentService:
         audit: AuditContext | None = None,
         provenance: dict[str, Any] | None = None,
         state: ProvenanceState | None = None,
+        document_id: str | None = None,
+        semantic_spec: SemanticSpecRecord | None = None,
     ) -> TransactionResult:
         """Create a document and apply a large operation set as ONE governed mutation.
 
@@ -239,10 +241,8 @@ class DocumentService:
         method exists to prevent.
         """
 
-        document = Document(
-            name=request.name,
-            canvas={"width": request.width, "height": request.height},
-            metadata=request.metadata,
+        document, working = self._stage_document_creation(
+            request, operations, document_id=document_id
         )
         context = audit or AuditContext(
             actor="system",
@@ -251,7 +251,6 @@ class DocumentService:
             label=label,
         )
         history_source = source or history_source_for_context(context, None)
-        working = self._stage_mutation(document, operations)
         bundle = self.audit.build_revision_provenance(
             before=document,
             after=working,
@@ -283,6 +282,7 @@ class DocumentService:
                 tool_call=final.tool_call,
                 approval=final.approval,
                 session=final.session,
+                semantic_spec=semantic_spec,
             )
         except StoreRevisionConflictError as exc:
             raise RevisionConflictError(str(exc)) from exc
@@ -291,6 +291,22 @@ class DocumentService:
             applied_operations=len(operations),
             label=label,
         )
+
+    def preview_document_creation(
+        self, request: CreateDocumentRequest, operations: Sequence[Any], *, document_id: str
+    ) -> Document:
+        return self._stage_document_creation(request, operations, document_id=document_id)[1]
+
+    def _stage_document_creation(
+        self, request: CreateDocumentRequest, operations: Sequence[Any], *, document_id: str | None
+    ) -> tuple[Document, Document]:
+        document = Document(
+            **({"id": document_id} if document_id is not None else {}),
+            name=request.name,
+            canvas={"width": request.width, "height": request.height},
+            metadata=request.metadata,
+        )
+        return document, self._stage_mutation(document, operations)
 
     def list_documents(self):
         return self.store.list()

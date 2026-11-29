@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import threading
 from dataclasses import dataclass
@@ -8,10 +9,21 @@ from dataclasses import replace as dataclass_replace
 from time import perf_counter
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Response
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, HTTPException, Query, Response
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import Field
 
+from .agent_drawing import (
+    DRAWING_AUDIT_KEY,
+    DRAWING_EXPORT_SCALE,
+    DRAWING_GUIDE_VERSION,
+    DRAWING_TOOL,
+    LEGACY_DRAWING_GUIDE_VERSION,
+    AgentDrawingRequest,
+    check_drawing_intent,
+    drawing_guide,
+)
+from .agent_drawing_sheet import build_agent_drawing_sheet
 from .agent_semantic import analyze_transaction
 from .agent_semantic_models import (
     AgentOperationIssue,
@@ -21,8 +33,10 @@ from .agent_semantic_models import (
     SemanticAgentPlanResult,
 )
 from .api_harness import _raise_harness_error
+from .audit_models import AuditContext
 from .auto_layout_canvas import derive_semantic_canvas
 from .auto_layout_geometry import (
+    align_inline_flow_ports,
     annotate_semantic_layout,
     materialize_semantic_layout,
     route_semantic_layout,
@@ -34,6 +48,7 @@ from .auto_layout_semantic import (
     plan_semantic_layout,
 )
 from .diagnostics import DiagnosticLogger
+from .drafting_engine import DraftingEngine
 from .flow_topology import build_agent_harness_context
 from .harness import (
     AgentHarnessService,
@@ -53,11 +68,13 @@ from .m7_layout_materialization import (
     MaterializationTargetNotEmptyError,
     PostCommitReconciliationError,
     apply_materialized_layout,
+    materialization_matches_document,
     materialize_canonical_layout,
     materialized_transaction,
     provenance_version_values,
     require_document_canvas,
     require_empty_target,
+    with_materialization_provenance,
 )
 from .m7_port_selectors import PORT_SELECTOR_CONTRACT_VERSION
 from .m7_redraw import (
@@ -83,7 +100,16 @@ from .m7_symbol_geometry import SymbolGeometryError, freeze_symbol_geometry
 from .m7_synthesis_models import build_not_evaluated_evidence, build_proposal_evidence
 from .m7_text_edit import TypesafeSpecEditor
 from .m7_text_planner import TypesafeDiagramSpecPlanner
-from .models import AgentPlan, StrictModel, TransactionRequest, TransactionResult
+from .models import (
+    AgentPlan,
+    ConnectorElement,
+    CreateDocumentRequest,
+    Document,
+    StrictModel,
+    TransactionRequest,
+    TransactionResult,
+    new_id,
+)
 from .nl_execution import NLExecution
 from .nl_surface_models import NlSourceResult, TextEditRequest, TextPlanRequest, TextPlanResult
 from .permissive_semantic_compiler import (
@@ -99,6 +125,7 @@ from .service import (
     InvalidOperationError,
     RevisionConflictError,
 )
+from .svg import render_svg
 from .tool_registry import get_default_tool_registry
 from .typesafe import (
     DEFAULT_CONFIDENCE_FLOOR,
@@ -708,7 +735,12 @@ def _selected_selector_version(finalized) -> str:
     return ""
 
 
-def _finalize_spec_layout(spec, *, port_selectors: dict[tuple[str, str], str] | None = None) -> Any:
+def _finalize_spec_layout(
+    spec,
+    *,
+    port_selectors: dict[tuple[str, str], str] | None = None,
+    align_inline_flow: bool = False,
+) -> Any:
     """The frozen deterministic chain, as the phase-2B/3 proofs run it: no coordinates in.
 
     Kept as one helper so the route reads as the pipeline it is; every stage is the proved
@@ -724,6 +756,8 @@ def _finalize_spec_layout(spec, *, port_selectors: dict[tuple[str, str], str] | 
     staged = plan_semantic_layout(topology)
     placed = place_semantic_layout(staged)
     materialized = materialize_semantic_layout(placed, snapshot, port_selectors=port_selectors)
+    if align_inline_flow:
+        materialized = align_inline_flow_ports(materialized, snapshot)
     routed = route_semantic_layout(materialized, snapshot)
     annotated = annotate_semantic_layout(
         routed,
@@ -852,6 +886,19 @@ def _raise_service_error(exc: Exception):
     if isinstance(exc, RevisionConflictError):
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+def _agent_drawing_quality(service: DocumentService, document: Document) -> dict[str, Any]:
+    report = DraftingEngine(service).report_document(document)
+    issues = [*report.gate.blockers, *report.gate.drawing_issues]
+    return {
+        "passed": report.gate.passed,
+        "score": report.score,
+        "issues": [
+            {"code": item.code, "message": item.message, "elements": item.element_ids}
+            for item in issues[:15]
+        ],
+    }
 
 
 def _quality_receipt_for_document(service: DocumentService, document) -> dict[str, Any]:
@@ -989,6 +1036,180 @@ def create_semantic_agent_router(
     def semantic_tool_schema():
         definition = get_default_tool_registry().require("plan_pid_agent_semantic_transaction")
         return definition.llm_tool_schema()
+
+    @router.get("/agent/drawing-guide")
+    def external_drawing_guide():
+        return drawing_guide()
+
+    @router.post("/agent/draw-spec", status_code=201)
+    def draw_diagram_spec(request: AgentDrawingRequest):
+        document_id = new_id("doc")
+        try:
+            if not request.name.strip():
+                raise ValueError("请输入图纸名称。")
+            spec = check_drawing_intent(request)
+            finalized = _finalize_spec_layout(spec, align_inline_flow=True)
+            resolved = _resolved_spec_with_ports(spec, finalized)
+            if resolved is not spec:
+                finalized = _finalize_spec_layout(resolved, align_inline_flow=True)
+            layout = materialize_canonical_layout(finalized, document_id=document_id)
+            sheet = build_agent_drawing_sheet(layout, resolved, request)
+            create = CreateDocumentRequest(
+                name=request.name.strip(), width=sheet.width, height=sheet.height
+            )
+            staged = service.preview_document_creation(
+                create, sheet.operations, document_id=document_id
+            )
+        except (ValueError, MaterializationError, InvalidOperationError) as exc:
+            raise HTTPException(
+                status_code=422, detail={"code": "invalid_drawing_spec", "message": str(exc)}
+            ) from exc
+
+        quality = _agent_drawing_quality(service, staged)
+        receipt = {
+            "spec_digest": spec_digest(resolved),
+            "canvas": {"width": sheet.width, "height": sheet.height},
+            "connection_count": len(resolved.connections),
+            "interface_count": len(request.interfaces),
+            "quality": quality,
+        }
+        if request.dry_run:
+            return JSONResponse({"committed": False, **receipt})
+        if not quality["passed"]:
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "drawing_quality_failed",
+                        "message": "图面预检未通过，请按检查意见调整或分幅。", **quality},
+            )
+        source = build_spec_record(
+            resolved, document_id=document_id, revision=0, chain_versions=provenance_version_values()
+        )
+        audit = with_materialization_provenance(
+            layout,
+            AuditContext(
+                actor="external-agent",
+                surface="rest",
+                tool_name=DRAWING_TOOL,
+                metadata={
+                    DRAWING_AUDIT_KEY: {
+                        "task_id": request.task_id,
+                        "guide_version": DRAWING_GUIDE_VERSION,
+                        "interfaces": [item.model_dump(mode="json") for item in request.interfaces],
+                        "pipe_notes": request.pipe_notes,
+                    }
+                },
+            ),
+        )
+        try:
+            result = service.create_document_with_operations(
+                create,
+                document_id=document_id,
+                operations=sheet.operations,
+                label="Agent 结构化制图",
+                source="system",
+                audit=audit,
+                semantic_spec=source,
+            )
+        except InvalidOperationError as exc:
+            raise HTTPException(
+                status_code=422, detail={"code": "invalid_drawing_layout", "message": str(exc)}
+            ) from exc
+        return {
+            "committed": True,
+            "document_id": document_id,
+            "revision": result.document.revision,
+            **receipt,
+        }
+
+    @router.get("/documents/{document_id}/agent/verified.svg")
+    def export_verified_agent_drawing(document_id: str, revision: int = Query(ge=0)):
+        try:
+            document = service.get_document(document_id)
+        except DocumentNotFoundError as exc:
+            raise HTTPException(status_code=404, detail="找不到该图纸。") from exc
+        if document.revision != revision:
+            raise HTTPException(status_code=409, detail="图纸版次已变更，请核对当前版。")
+        source = service.store.semantic_spec(document_id, revision)
+        audit = service.store.get_audit_record_for_revision(document_id, revision)
+        if source is None or audit is None or audit.tool_name != DRAWING_TOOL:
+            raise HTTPException(status_code=422, detail="本版缺少结构化制图记录，请重新编制。")
+        evidence = audit.evidence.get("metadata", {}).get(DRAWING_AUDIT_KEY, {})
+        guide_version = evidence.get("guide_version", LEGACY_DRAWING_GUIDE_VERSION)
+        if guide_version not in {DRAWING_GUIDE_VERSION, LEGACY_DRAWING_GUIDE_VERSION}:
+            raise HTTPException(status_code=422, detail="本版制图规则无法确认，请重新编制。")
+        full_sheet = guide_version == DRAWING_GUIDE_VERSION
+        try:
+            request = AgentDrawingRequest(
+                name=document.name,
+                task_id=evidence.get("task_id", ""),
+                interfaces=evidence.get("interfaces"),
+                pipe_notes=evidence.get("pipe_notes", {}),
+                spec=source.spec.model_dump(mode="json"),
+            )
+            spec = check_drawing_intent(request, full_sheet=full_sheet)
+            layout = materialize_canonical_layout(
+                _finalize_spec_layout(spec, align_inline_flow=True), document_id=document_id
+            )
+            if full_sheet:
+                sheet = build_agent_drawing_sheet(layout, spec, request)
+                expected_document = service.preview_document_creation(
+                    CreateDocumentRequest(name=document.name, width=sheet.width, height=sheet.height),
+                    sheet.operations, document_id=document_id,
+                )
+                mismatch = (
+                    expected_document.elements != document.elements
+                    or expected_document.canvas != document.canvas
+                    or expected_document.layers != document.layers
+                    or expected_document.systems != document.systems
+                )
+                expected_elements = expected_document.elements
+            else:
+                mismatch = bool(materialization_matches_document(layout, document))
+                expected_elements = [getattr(op, "element", None) for op in layout.operations]
+        except (ValueError, MaterializationError, InvalidOperationError) as exc:
+            raise HTTPException(
+                status_code=422, detail={"code": "drawing_source_mismatch", "message": str(exc)}
+            ) from exc
+        expected = {
+            item.id: (item.source, item.target)
+            for item in expected_elements
+            if isinstance(item, ConnectorElement)
+        }
+        actual = {
+            item.id: (item.source, item.target)
+            for item in document.elements
+            if isinstance(item, ConnectorElement)
+        }
+        if expected != actual or mismatch:
+            raise HTTPException(status_code=422, detail="本版图纸与已登记的符号、连接或标注不符。")
+        quality = _agent_drawing_quality(service, document)
+        if not quality["passed"]:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "drawing_quality_failed",
+                    "message": "图面检查未通过，请按位置处理意见。",
+                    **quality,
+                },
+            )
+        # The layout unit is 12 px for annotations. Export at 18 CSS px
+        # while retaining the established symbol proportions and clearances.
+        content = render_svg(document, service.symbols, viewport_scale=DRAWING_EXPORT_SCALE).encode(
+            "utf-8"
+        )
+        return Response(
+            content,
+            media_type="image/svg+xml",
+            headers={
+                "X-PID-Drawing-Task": evidence["task_id"],
+                "X-PID-Drawing-Revision": str(revision),
+                "X-PID-Drawing-Guide": guide_version,
+                "X-PID-Drawing-Spec-SHA256": source.spec_digest,
+                "X-PID-Drawing-SHA256": hashlib.sha256(content).hexdigest(),
+                "X-PID-Drawing-Score": str(quality["score"]),
+                "X-PID-Drawing-Connections": str(len(actual)),
+            },
+        )
 
     @router.get("/documents/{document_id}/agent/harness-context")
     def agent_harness_context(document_id: str):

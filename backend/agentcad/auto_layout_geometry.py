@@ -614,6 +614,58 @@ def _outward_normal(
     }[side]
 
 
+def align_inline_flow_ports(
+    plan: SemanticLayoutPlan, snapshot: SymbolGeometrySnapshot
+) -> SemanticLayoutPlan:
+    """Align a single chain with compatible opposing ports before routing."""
+    if len(plan.systems_in_reading_order) != 1 or len(plan.connections) != len(plan.placement) - 1:
+        return plan
+    horizontal = plan.intent.primary_flow_direction == "left_to_right"
+    normal = (1, 0) if horizontal else (0, 1)
+    opposing = (-normal[0], -normal[1])
+    axis = 0 if horizontal else 1
+    cross_axis = 1 - axis
+    position = "y" if horizontal else "x"
+    rects = _rects_from_rows(plan.placement)
+    facts = {fact.symbol_key: fact for fact in snapshot.facts}
+    bindings = binding_index(plan.endpoint_bindings)
+    sources: set[str] = set()
+    targets: set[str] = set()
+    offsets: dict[str, float] = {}
+    centers: list[float] = []
+    for edge in plan.connections:
+        source = bindings[(edge.connection_id, "source")]
+        target = bindings[(edge.connection_id, "target")]
+        if source.node_id in sources or target.node_id in targets:
+            return plan
+        sources.add(source.node_id)
+        targets.add(target.node_id)
+        anchors = []
+        for end, expected_normal in ((source, normal), (target, opposing)):
+            rect = rects[end.node_id]
+            fact = facts[end.symbol_key]
+            if _outward_normal(rect, fact, end.port_id) != expected_normal:
+                return plan
+            anchor = _instance_anchor(rect, fact, end.port_id)
+            offset = _quantize(anchor[cross_axis] - getattr(rect, position))
+            if offsets.setdefault(end.node_id, offset) != offset:
+                return plan
+            centers.append(anchor[cross_axis])
+            anchors.append(anchor[axis])
+        if anchors[0] >= anchors[1]:
+            return plan
+    if offsets.keys() != rects.keys() or not centers:
+        return plan
+    center = max(centers)
+    aligned = tuple(
+        {**row, position: _quantize(center - offsets[row["engineering_id"]])}
+        for row in plan.placement
+    )
+    if overlap_problems(aligned):
+        return plan
+    return replace(plan, placement=aligned)
+
+
 def _align_horizontal_endpoint_ports(
     plan: SemanticLayoutPlan,
     rows: Sequence[dict[str, Any]],

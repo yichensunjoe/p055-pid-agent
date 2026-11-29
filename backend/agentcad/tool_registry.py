@@ -712,6 +712,20 @@ def get_default_tool_registry() -> ToolRegistry:
                 tags=["drafting", "layout", "draft-edit"],
             ),
             ToolDefinition(
+                name="draw_diagram_spec",
+                description="Compile an external agent's equipment, interfaces and port connections into one new draft.",
+                input_schema=_object_schema("Name, task id, DiagramSpec, declared interfaces and optional dry run."),
+                output_schema=_object_schema("Canvas, semantic digest and, after commit, the drawing revision."),
+                permission="allow",
+                risk="engineering_change",
+                has_side_effect=True,
+                preview_supported=True,
+                idempotency="non_idempotent",
+                audit_event="tool.draw_diagram_spec",
+                surfaces=["rest"],
+                tags=["draw", "semantic", "engineering-change"],
+            ),
+            ToolDefinition(
                 name="draw_text_plan",
                 description=(
                     "Draw one new P&ID from a single natural-language sentence: code reads the "

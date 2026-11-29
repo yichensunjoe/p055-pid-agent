@@ -439,6 +439,17 @@ HTTP_SURFACE_BINDINGS: tuple[SurfaceBinding, ...] = (
     ),
     _http(
         "POST",
+        "/api/v2/agent/draw-spec",
+        "engineering_write",
+        tool="draw_diagram_spec",
+        audited=True,
+        notes=(
+            "Creates a new draft and its semantic source in one governed transaction. "
+            "Geometry comes from the engine and existing drawings are untouched."
+        ),
+    ),
+    _http(
+        "POST",
         "/api/v2/documents/{document_id}/agent/text-edit",
         "engineering_write",
         tool="edit_text_plan",

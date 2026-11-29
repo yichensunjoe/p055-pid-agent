@@ -457,13 +457,15 @@ def render_svg(
     document: Document,
     registry: SymbolRegistry,
     bounds: ExportBounds | None = None,
+    *,
+    viewport_scale: float = 1,
 ) -> str:
     export_bounds = bounds or ExportBounds(0, 0, document.canvas.width, document.canvas.height)
     content, rendered_count = _render_svg_content(document, registry, export_bounds)
     return (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{export_bounds.width}" '
-        f'height="{export_bounds.height}" '
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{export_bounds.width * viewport_scale}" '
+        f'height="{export_bounds.height * viewport_scale}" '
         f'viewBox="{export_bounds.x} {export_bounds.y} {export_bounds.width} {export_bounds.height}" '
         f'font-family="{SVG_FONT_FAMILY}" data-document-id="{escape(document.id, quote=True)}" data-revision="{document.revision}" '
         f'data-rendered-elements="{rendered_count}">{content}</svg>'

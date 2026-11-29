@@ -16,7 +16,7 @@ P&ID-Agent 是一款轻量、专注于工艺流程图的浏览器 P&ID 软件。
 
 本仓库的长期 canonical 目标、不可变工程原则、Agent Harness 架构、P&ID Semantic IR、Tool Registry、权限审批、工程校验、交付门槛、里程碑和未来模型重规划规则，统一见 [`PROJECT_CHARTER.md`](PROJECT_CHARTER.md)。
 
-后续研发允许随着模型能力升级持续优化实现路线，但最终目标保持不变：让 AI 通过受控工程工具交付可验证、可审计、可进入正式工程审查和施工阶段交付流程的结构化 P&ID，而不是只生成“像 P&ID 的图片”。
+后续研发允许随着模型能力升级持续优化实现路线，但最终目标保持不变：让 AI 通过受控工程工具交付可验证、可审计、可进入正式工程审查和施工阶段交付流程的结构化 P&ID，而不是只生成“像 P&ID 的图片”。当前 AI-first 执行任务、停止清单、质量门和优先级见 [`docs/tasks.md`](docs/tasks.md)。
 
 ## Status
 
@@ -31,7 +31,7 @@ WIP / Alpha — 核心文档引擎、浏览器编辑器、REST/Python/MCP 接入
 
 ## 产品目标
 
-- 工程人员可以像使用轻量流程图工具一样自由放置设备、阀门、仪表和文字；
+- 用户提供工艺说明、项目标准和参考资料后，AI 能完成设备、阀门、仪表、连接与标注；工程师主要负责审查和局部修正；
 - 工艺管线连接到明确的设备端口或连接节点，而不是退化为无意义线段；
 - Agent 可以读取最新设备、位号、端口、管线、分支和汇合拓扑；
 - Agent 的修改经过 JSON Schema 和原子事务验证，并且可撤销；
@@ -79,7 +79,7 @@ WIP / Alpha — 核心文档引擎、浏览器编辑器、REST/Python/MCP 接入
 - Python Client；
 - MCP stdio Server；
 - 适用于 OpenAI API、Ollama、LM Studio 及其他 OpenAI-compatible 服务；
-- 模型只生成结构化事务，不能绕过服务层直接写数据库。
+- 复杂制图优先生成无绝对坐标的 `DiagramSpec` / 语义操作，由确定性系统编译为受控事务；模型不能绕过服务层直接写数据库。
 
 ## Quick Start
 
@@ -132,10 +132,10 @@ export PID_AGENT_LLM_API_KEY="optional-api-key"
 规划流程：
 
 1. 后端读取最新文档、revision 和语义场景摘要；
-2. 将单位图例目录与事务 JSON Schema 提供给模型；
-3. 模型只返回结构化事务；
-4. 后端重新验证图例 key、端口、连接节点、图层和 revision；
-5. 整个事务一次成功，或完全不写入。
+2. 将单位图例、项目规则和语义 schema 提供给模型；
+3. 复杂制图由模型返回无绝对坐标的 `DiagramSpec` / 语义操作，确定性编译、布局与路由生成受控事务；低层 `TransactionRequest` 仅用于受治理的兼容与高级客户端；
+4. 后端重新验证图例 key、端口、连接节点、图层、revision 和需求完成状态；
+5. 整个事务一次成功，或完全不写入；Agent 再根据校验与图面证据局部修复。
 
 ## Commands
 
@@ -392,15 +392,16 @@ Playwright 安装、headed 模式、视觉基线更新和 trace 查看方式见 
 系统提示词、确定性端口路由、跨线桥和 95 分图面质量门禁见
 [`docs/pid-drafting-quality.md`](docs/pid-drafting-quality.md)。
 
-## 近期路线
+## 当前执行路线
 
-1. 完善属性编辑、图层和系统显隐；
-2. 增加管线折点增删、自动整理和跨线表达；
-3. 增加流向箭头、介质、管径、颜色和线型面板；
-4. 让 Agent 按自然语言执行局部移动、替换、删除和重新连接；
-5. 导入单位图例及历史图纸知识；
-6. 自动布局、避让和大型图纸性能优化；
-7. 批量问题修复、项目级规则配置和企业报表模板。
+AI-first 的完整任务、停止清单和质量门统一见 [`docs/tasks.md`](docs/tasks.md)，不再以人工编辑器功能数量作为路线主线：
+
+1. **Wave 1 — 可信度阻断项**：集成分叉基线，闭合原子性、需求完整性、selector、approval/session 和 undo/redo；
+2. **Wave 2 — 单条 AI 纵切**：工艺说明 → AI 成图 → 第二句局部修改 → 自动验收修复 → 导出；
+3. **Wave 3 — 图面与交付质量**：扩大 frozen corpus，提升布局、自动修复、跨文档一致性和导出 readback；
+4. **Wave 4 — 真实工程试点**：完成真实审查闭环与 Charter M9，再评估通用 AgentCAD 平台化。
+
+Wave 0 的 OpenCAD 主界面与主验收撤离已完成；可选适配源码保留，但不再进行人工编辑功能对齐或 P6d 式扩展。
 
 ## Notes
 

@@ -1,6 +1,39 @@
-# HANDOFF — P055-PID-Agent-main worktree
+# HANDOFF — P055-PID-Agent
 
-## 当前状态（2026-11-20 —— 当前本地仪表语义下 Kimi C6 复验完成，C7 待真实工程试点）
+> 交接文档：每次开新会话先读本文件。更新规则见 `AGENTS.md`「HANDOFF 交接规则」。
+
+## 当前状态（2026-11-29 —— Phase 0 项目区治理与单一 main 收口）
+
+- **收口目标**：主目录 `E001-流程图引擎` 成为唯一 main 工作树；m7-nl-remediation 的 A0–D5/Kimi C6 成果已分三笔提交并合并，DSH 外部制图 `13a73ab`+`e9e2966` 已精确移植，未带入退役 OpenCAD 代码。
+- **现场数据**：8000 服务已停；`data/pid-agent.db` 已用 sqlite3 `.backup` 备份至 `data/backups/pid-agent-pre-main-v11-20261129.db`，备份校验 v11、integrity ok、147 张文档。原库尚未迁移，待离线 v11→v17 演练与全量验收。
+- **验证现状**：DSH `test_agent_drawing.py` 15/15，harness permissions/layout contract/service/svg/materialization 与 surface 闸门共 342 项通过；完整全量验收、离线迁移演练、现场重启与 push 在后续 Step 0.5–0.8 执行。
+- **下一步**：完成 worktree/分支清理、主目录切 main、离线迁移演练、全量 ruff/pytest/前端/E2E、重启 147 图现场服务，最后推送 origin/main。
+
+## 2026-11-29 · 外部 P&ID 语料下载与 CAD-AI 版图调研
+
+- Owner 要求：批量下载 P&ID 图纸教引擎读图 + 评估 ArchCAD 等 GitHub 项目对「harness 直出工程级 CAD」的帮助。全程调研用 agent-reach（gh/HF API/Jina），报告在 `reports/external-pid-corpus-cad-ai-landscape.md`。
+- 语料落 `research_examples/external-pid-corpus/`（M6 治理：第三方原料不进 golden corpus）：Wikimedia 85 文件（含 SVG 矢量，LICENSES.tsv 逐文件记许可证）、PIDQA（CC0，6.4 万问答）、digitize-pid-yolo（500 张合成扫描图+YOLO 标注，git 通道）；openpidl/Programmatic_PID 作参考实现克隆。
+- gdown 拉 Google Drive 目录两次失败（目录树遍历极慢且静默 0 落盘）——教训已记 REUSE_AND_PITFALL_LOG；数据改走 GitHub 镜像通道。
+- 评估结论：ArchCAD 数据集 gated+CC-BY-NC+建筑域→只能借鉴方法（五模态对齐/DPSS）；最有移植价值的是 openpidl（ISA 5.1 校验清单对拍 + DEXPI 导出）；text-to-CAD 明星项目全是机械 3D，代码不可搬但「契约驱动」理念与 Charter 一致。建议动作 5 条见报告 §4。
+
+## 2026-11-21 · 完整流程图标注与预检
+
+- 外部制图现行指南为 `e001-flow-drawing/2`。设备名、短编号、实际端口、管线说明和 OPC 对端须齐备。仪表须通过真实端口连到设备或管线。图纸由 E001 排布图名、名称、图例、接口及对应管线的说明。
+- 试画只在内存预检。在已有工艺文件、审核和校签规则下核验同一张新图，既有 v1 原始 SVG 仍可按旧版导出，隔离复验字节一致。
+- 合成图验证 4 根真实线，其中测点接到三通支路。E001 画布、原尺寸 Chrome 检查和 DSH 送审通过。已在现场零租约时启用；当时 116 张原图及图纸库核对一致。
+
+## 2026-11-20 · 外部 Agent 制图与端口直连
+
+- E001 提供唯一的[外部 Agent 制图指南](docs/agent-drawing-guide.md)。结构化入口核对 OPC、符号和端口关系，使用确定性布局和走线，并按指定版次核验后导出。
+- 新入口先按真实端口配齐可直连的单链，再走正交路由。以入口 OPC、罐体和出口 OPC 的合成图验证，两个连接均为两个端点且共用同一水平线。
+- E001 已在现场通过 DSH 启动入口重新加载。合成检查通过，51 张现有图纸及 SQLite 逻辑内容一致。DSH 端独立校核照常排队，A03 保持原断点。
+- 后端 1579 项通过，旧工作记录的凭据扫描仍有一处报错。前端构建、隔离浏览器画布和 E001 → DSH 交图验证通过。后续仍由设计人员和独立 QC 核对真实工程内容。
+
+## 2026-11-19 · DSH 制图启动入口修复
+
+DSH 自动启动使用本目录的 `.venv/bin/pid-agent`。旧入口的解释器与可编辑源码映射都指向已失效的 P055 路径。使用本目录 Python 重新安装 `pid-agent` 可编辑包，实际加载 `backend/agentcad`，其余依赖版本一致。用 DSH 的同一启动入口在临时端口和 SQLite 中验证文档列表、合成图纸创建和 SVG 导出，均成功。冒烟进程已退出。
+
+## 上一状态（2026-11-20 —— 当前本地仪表语义下 Kimi C6 复验完成，C7 待真实工程试点）
 
 - **当前正式资格**：K2.8 Preview 使用 `kimi-for-coding`、`thinking_level=max`，通过受管 Kimi CLI 在当前引擎语义下完成真实最小 completion 与全部规划/重规划；最终报告 `reports/model-matrix-kimi-k28-preview.json` 为 **18/18、repetitions=3、failed=0、blocked=0、pass_rate=1、convergence_rate=1、accepted=true**。三个复杂整图均经 1 次重规划通过，图面 **98/97/97** 且质量问题为 0。
 - **用户修正已固化**：`instrument_tap` 固定输出本地 PI/TI/FI 指示仪，显式 pressure/temperature/flow transmitter 会按测量类型归一化，不能产生右侧信号线或悬空 signal 端口；`V101/V102` 确认为模型选择的 `separator_vessel`（立式分离/缓冲容器），不是阀门。修正图在 `reports/kimi-k28-complex-local-instruments/`，47 图元、拓扑通过、图面 97.5、质量问题为 0，PNG 已实际打开核对。

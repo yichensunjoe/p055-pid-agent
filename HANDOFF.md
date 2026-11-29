@@ -2,12 +2,14 @@
 
 > 交接文档：每次开新会话先读本文件。更新规则见 `AGENTS.md`「HANDOFF 交接规则」。
 
-## 当前状态（2026-11-29 —— Phase 0 项目区治理与单一 main 收口）
+## 当前状态（2026-11-29 —— Phase 0 项目区治理与单一 main 收口完成，待最终 push）
 
-- **收口目标**：主目录 `E001-流程图引擎` 成为唯一 main 工作树；m7-nl-remediation 的 A0–D5/Kimi C6 成果已分三笔提交并合并，DSH 外部制图 `13a73ab`+`e9e2966` 已精确移植，未带入退役 OpenCAD 代码。
-- **现场数据**：8000 服务已停；`data/pid-agent.db` 已用 sqlite3 `.backup` 备份至 `data/backups/pid-agent-pre-main-v11-20261129.db`，备份校验 v11、integrity ok、147 张文档。原库尚未迁移，待离线 v11→v17 演练与全量验收。
-- **验证现状**：DSH `test_agent_drawing.py` 15/15，harness permissions/layout contract/service/svg/materialization 与 surface 闸门共 342 项通过；完整全量验收、离线迁移演练、现场重启与 push 在后续 Step 0.5–0.8 执行。
-- **下一步**：完成 worktree/分支清理、主目录切 main、离线迁移演练、全量 ruff/pytest/前端/E2E、重启 147 图现场服务，最后推送 origin/main。
+- **唯一真相源**：`E001-流程图引擎` 已是唯一 main 工作树；`E001-流程图引擎-main/-m7-nl-remediation/-q1r` 与 4 个 prunable worktree 已移除，48 个非 main 本地分支已删除；archive tag `archive/m7-semantic-first-synthesis-20261129`、`archive/r51-handoff-20261129` 保留旧历史。
+- **成果并入**：m7-nl-remediation 的 A0–D5/Kimi C6 分三笔提交并合并；DSH `13a73ab`+`e9e2966` 已移植为 `3295349`（含 agent_drawing/sheet、draw-spec、drawing-guide、verified.svg）；26+ 份历史报告、AI-first 文档、外部语料调研与总实施方案已并入 `bb7683c`。未带入退役 OpenCAD 代码。
+- **数据与迁移**：原 147 图库已备份至 `data/backups/pid-agent-pre-main-v11-20261129.db`；备份副本离线 v11→v17 演练通过（147 docs、integrity ok、FK 0、registry 147），现场原库随后由服务自动升级至 v17。
+- **验收**：ruff 通过；后端全量 **2171 passed / 0 failed**；前端 **185 passed** 与 production/E2E build 通过；隔离 8011/4174 Playwright **88 passed + 1 skipped**；DSH 测试 15/15。首跑 3 个失败由陈旧 pyc 与旧 SDD key 文本导致，清理后全量复跑全绿。
+- **现场**：8000 服务已重启；v17、integrity ok、147 图；`drawing-guide` 返回 `e001-flow-drawing/2`；历史图 `doc_c96c0521fa91` SVG 导出 200 且 XML 有效。两张测试 Grid 残留已按 expected_revision=0 受控删除。
+- **下一步**：独立审查通过后 `git push origin main`；随后待 Owner 确认再进入 Phase 1A，严禁提前启动 Phase 1–5。
 
 ## 2026-11-29 · 外部 P&ID 语料下载与 CAD-AI 版图调研
 

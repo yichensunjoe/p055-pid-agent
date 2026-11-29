@@ -239,3 +239,11 @@ def test_verified_export_refuses_a_raw_or_superseded_revision(client):
     assert changed.status_code == 200, changed.text
     assert client.get(f"/api/v2/documents/{doc}/agent/verified.svg?revision={revision}").status_code == 409
     assert client.get(f"/api/v2/documents/{doc}/agent/verified.svg?revision={revision + 1}").status_code == 422
+
+
+def test_sheet_text_measurement_uses_shared_annotation_width() -> None:
+    from agentcad.agent_drawing_sheet import _width
+    from agentcad.annotation_layout import annotation_text_width
+
+    for value in ("IA", "滞留盘管", "P-101 A/B", "尾气处理系统流程简图 第3幅"):
+        assert _width(value, 12.0) == annotation_text_width(value, 12.0)

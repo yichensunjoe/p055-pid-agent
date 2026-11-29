@@ -2,7 +2,6 @@
 
 from dataclasses import dataclass
 from math import hypot
-from unicodedata import east_asian_width
 
 from .agent_drawing import AgentDrawingRequest
 from .annotation_layout import (
@@ -10,6 +9,7 @@ from .annotation_layout import (
     _connector_intersects_rect,
     _parent_candidates,
     _rects_overlap,
+    annotation_text_width,
     symbol_bounds,
 )
 from .m7_diagram_spec import DiagramSpec
@@ -38,7 +38,7 @@ class AgentDrawingSheet:
 
 
 def _width(value: str, font: float) -> float:
-    return max(font, sum(1.05 if east_asian_width(char) in {"W", "F"} else 0.75 for char in value) * font)
+    return annotation_text_width(value, font)
 
 
 def _bounds(text: TextElement) -> Rect:

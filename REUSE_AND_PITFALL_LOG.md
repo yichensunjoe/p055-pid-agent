@@ -2,6 +2,13 @@
 
 > 按问题关键词检索，不默认通读、非每轮必写、不双写。只记录会复发且已有验证结论的问题，优先固化为测试或代码；跨项目共享仅写短摘要和来源链接。历史条目与“待同步”字样为当时记录，不产生当前同步义务。
 
+## 2026-11-29 · 全量测试也必须隔离现场库，陈旧 pyc 会伪装成源码缺陷（E001-流程图引擎）
+
+- 场景：Phase 0 全量 pytest 首跑 3 失败：两个 corpus identity 因陈旧 `backend/tests/__pycache__` 内嵌已迁移旧路径，`inspect.getsource` 读不到函数源码；凭据扫描命中旧 `.superpowers` SDD 进度文本。现场库另被 `test_surface_contract.py` 的 `create_app()` 默认数据库路径写入两张 Grid r0。
+- 结论做法：仓库迁移后先清测试 `__pycache__` 再判断代码缺陷；凭据命中文件移出仓库且不阅读密钥。任何创建真实 FastAPI app 的测试都必须显式使用临时 SQLite；默认 `PID_AGENT_DATABASE_PATH` 指向现场时，普通 `TestClient(create_app())` 会真实落库。残留测试文档通过受控 DELETE + expected_revision 清除，并复核文档数与 integrity。
+- 验证：3 个失败清理后转绿，全量复跑 2171 passed；现场恢复 147 图、v17、integrity ok。
+- 适用场景：仓库路径迁移、全量测试、SQLite 现场保护、凭据卫生。
+
 ## 2026-11-29 · 多 worktree 收口要先备份现场库，再分组提交与精确移植（E001-流程图引擎）
 
 - 场景：主目录停留在旧分支且带 DSH 现场与 147 图库，另一 worktree 有 A0–D5 大量未提交成果，main 又在第三棵工作树。直接切分支会丢文档/语料或覆盖现场。

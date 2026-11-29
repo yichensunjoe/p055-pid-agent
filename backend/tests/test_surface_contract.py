@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from agentcad.config import Settings
 from agentcad.main import create_app
 from agentcad.surface_contract import (
     AUDITED_CATEGORIES,
@@ -31,8 +32,11 @@ MUTATING_METHODS = {"post", "put", "patch", "delete"}
 
 
 @pytest.fixture(scope="module")
-def app():
-    return create_app()
+def app(tmp_path_factory):
+    database_path = tmp_path_factory.mktemp("surface-contract") / "contract.sqlite"
+    return create_app(
+        Settings(database_path=database_path, frontend_dist=database_path.parent, cors_origins=[])
+    )
 
 
 def _live_mutating_routes(app) -> set[tuple[str, str]]:
@@ -308,3 +312,10 @@ def test_cable_read_only_surface_frozen() -> None:
         binding.category == "read" and not binding.has_side_effect and not binding.audited
         for binding in cable
     )
+
+
+def test_app_uses_temporary_database_not_the_live_project_database(app, tmp_path_factory) -> None:
+    database_path = app.state.settings.database_path
+    live_path = Path(__file__).resolve().parents[2] / "data" / "pid-agent.db"
+    assert database_path != live_path
+    assert database_path.is_relative_to(tmp_path_factory.getbasetemp())

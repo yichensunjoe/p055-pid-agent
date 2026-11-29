@@ -2,6 +2,13 @@
 
 > 按问题关键词检索，不默认通读、非每轮必写、不双写。只记录会复发且已有验证结论的问题，优先固化为测试或代码；跨项目共享仅写短摘要和来源链接。历史条目与“待同步”字样为当时记录，不产生当前同步义务。
 
+## 2026-11-29 · 新增 validator 要走显式 M4 增量，不改冻结 release 前提（E001-流程图引擎）
+
+- 场景：Phase 1A 新增 process-engineering validator 与 7 条规则。直接加入规则目录会改变 M4 manifest、validators_run 与 quality-harness 审核快照；若默认加入 required_validators，还会改变历史 release policy。
+- 结论做法：规则逐条登记 `DECLARATION_EXTENSIONS`；新 validator 运行并发布 findings，但不进入冻结 built-in required validators；M4 fixture 投影只过滤新增 validator，不能误过滤已有 diagram-quality 的增量规则；quality-harness 的 EXPECTED_RULE_CATALOG 作为独立审核快照显式追加。profile 新 pattern 字段必须编译校验、限定可配置规则并进入 fingerprint。
+- 验证：专项 20、M4/validation 116、quality-harness 8、全量后端 2193 全绿，冻结 JSON 未改。
+- 适用场景：给既有确定性校验体系增加新规则族、扩展 profile 配置、维护冻结语义基线。
+
 ## 2026-11-29 · 全量测试也必须隔离现场库，陈旧 pyc 会伪装成源码缺陷（E001-流程图引擎）
 
 - 场景：Phase 0 全量 pytest 首跑 3 失败：两个 corpus identity 因陈旧 `backend/tests/__pycache__` 内嵌已迁移旧路径，`inspect.getsource` 读不到函数源码；凭据扫描命中旧 `.superpowers` SDD 进度文本。现场库另被 `test_surface_contract.py` 的 `create_app()` 默认数据库路径写入两张 Grid r0。

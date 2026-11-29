@@ -2,7 +2,16 @@
 
 > 交接文档：每次开新会话先读本文件。更新规则见 `AGENTS.md`「HANDOFF 交接规则」。
 
-## 当前状态（2026-11-29 —— Phase 0 项目区治理与单一 main 收口完成，已推送 origin/main@7247a0a）
+## 当前状态（2026-11-29 —— Phase 1A Clean-Room ISA-5.1 与工艺工程校验规则包完成）
+
+- **Phase 0 与收尾**：Phase 0 最终推送 `32bfa77`；测试现场库隔离 `4a444b9`、4 张 Linux 视觉基线 `842748b`、Kimi CLI 单测 hermetic 修复 `159d38d` 已分别推送，远端 CI run `46272614424` **4/4 全绿**。
+- **新规则**：`process-engineering` 新增 7 条规则（ISA 位号、回路测量变量一致性、容器压力测点、容器泄放保护、泵出口止回阀、止回阀三层方向冲突、管线号格式）。实现为 `process_validation.py` 纯函数，全部 Clean-Room，未复制 openpidl/LGPL 源码。
+- **M4 兼容**：既有 38 条规则默认 severity 与冻结 JSON 未改；7 条规则显式登记 `DECLARATION_EXTENSIONS`；新 validator 不进入冻结 built-in required validators；fixture 投影保持历史结论。profile 可升降 severity、配置 ISA/管线号正则，waiver 只标注不删除 finding。
+- **四面契约**：REST/MCP/CLI 共用 canonical validation engine，既有全量 payload 等价测试增加 process-engineering 断言；REST/MCP `inspect_validation_profile` 自动展示 7 条规则、pattern 与规则包指纹；UI 继续只消费 REST。
+- **验证**：专项 **20 passed**；M4/validation 相关 **116 passed**；quality-harness **8/8**；最终后端全量 **2193 passed / 0 failed**；ruff 通过；前端 **185 passed** 与双 build；隔离 E2E **88 passed + 1 skipped**；现场库精确 **147 图**。
+- **下一步**：提交并推送 Phase 1A；停在 Phase 1A，待 Owner 确认后进入 Phase 1B（确定性制图最后一公里与统一工程图幅）。
+
+## 上一状态（2026-11-29 —— Phase 0 项目区治理与单一 main 收口完成，已推送 origin/main@7247a0a）
 
 - **唯一真相源**：`E001-流程图引擎` 已是唯一 main 工作树；`E001-流程图引擎-main/-m7-nl-remediation/-q1r` 与 4 个 prunable worktree 已移除，48 个非 main 本地分支已删除；archive tag `archive/m7-semantic-first-synthesis-20261129`、`archive/r51-handoff-20261129` 保留旧历史。
 - **成果并入**：m7-nl-remediation 的 A0–D5/Kimi C6 分三笔提交并合并；DSH `13a73ab`+`e9e2966` 已移植为 `3295349`（含 agent_drawing/sheet、draw-spec、drawing-guide、verified.svg）；26+ 份历史报告、AI-first 文档、外部语料调研与总实施方案已并入 `bb7683c`。未带入退役 OpenCAD 代码。

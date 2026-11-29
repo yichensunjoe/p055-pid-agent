@@ -169,6 +169,7 @@ def test_rest_cli_and_mcp_publish_the_same_canonical_payload(
         assert issue["rule_source"] == "built-in"
         assert issue["waiver_status"] == "not_waived"
         assert set(rest["validators_skipped"]) == set()
+        assert "process-engineering" in rest["validators_run"]
         assert rest["counts"]["total"] == len(rest["issues"])
         # Canonical UTC on every surface: one instant, one spelling (R3 P0-2).
         assert rest["evaluated_at"] in {_AS_OF.isoformat(), "2026-09-19T12:00:00Z"}

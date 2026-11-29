@@ -136,6 +136,7 @@ def create_validation_router(service: DocumentService) -> APIRouter:
                     "enabled": rule.enabled,
                     "severity": rule.severity,
                     "threshold": rule.threshold,
+                    "pattern": rule.pattern,
                     "rule_source": rule.rule_source,
                 }
                 for rule in sorted(profile.rules.values(), key=lambda item: item.rule_id)

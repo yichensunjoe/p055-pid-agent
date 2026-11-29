@@ -85,6 +85,13 @@ def test_the_profile_route_reports_the_resolved_rule_bundle(client: TestClient) 
     assert payload["engine_version"]
     assert all(rule["rule_source"] == "built-in" for rule in payload["rules"])
     assert "diagram-quality.QUALITY_SCORE_BELOW_TARGET" in {rule["rule_id"] for rule in payload["rules"]}
+    process_rules = {
+        rule["rule_id"]: rule
+        for rule in payload["rules"]
+        if rule["validator_id"] == "process-engineering"
+    }
+    assert len(process_rules) == 7
+    assert process_rules["process-engineering.CHECK_VALVE_FLOW_CONFLICT"]["severity"] == "error"
     # The one configurable number is visible, with its default, before anyone argues
     # about a finding.
     threshold_rule = next(
@@ -115,6 +122,7 @@ def test_validation_is_a_read_and_the_result_is_bound(client: TestClient) -> Non
         "diagram-quality",
         "engineering-graph",
         "engineering-report",
+        "process-engineering",
     ]
     issue = next(item for item in result["issues"] if item["code"] == "TAG_DUPLICATE")
     assert issue["severity"] == "error"

@@ -1904,6 +1904,13 @@ EXPECTED_RULE_CATALOG: tuple[str, ...] = (
     "engineering-report.SYMBOL_REQUIRED_PORT_UNCONNECTED",
     "engineering-report.TAG_DUPLICATE",
     "engineering-report.TAG_MISSING",
+    "process-engineering.CHECK_VALVE_FLOW_CONFLICT",
+    "process-engineering.INSTRUMENT_LOOP_INCONSISTENT",
+    "process-engineering.ISA_INSTRUMENT_TAG_FORMAT",
+    "process-engineering.LINE_NUMBER_FORMAT_INVALID",
+    "process-engineering.PUMP_DISCHARGE_MISSING_CHECK_VALVE",
+    "process-engineering.VESSEL_MISSING_PRESSURE_INSTRUMENT",
+    "process-engineering.VESSEL_MISSING_RELIEF_PROTECTION",
 )
 
 #: Field names that would turn readiness evidence into an approval. None of them may

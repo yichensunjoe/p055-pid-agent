@@ -33,6 +33,11 @@ from .drafting_geometry import drafting_content_hash
 from .engineering_ir import EngineeringGraph, build_engineering_graph
 from .engineering_reports import EngineeringReport, build_engineering_report
 from .models import Document
+from .process_validation import (
+    DEFAULT_ISA_INSTRUMENT_TAG_PATTERN,
+    DEFAULT_LINE_NUMBER_PATTERN,
+    collect_process_findings,
+)
 from .service import DocumentService
 from .symbols import SymbolRegistry
 from .validation_models import (
@@ -284,6 +289,40 @@ def _collect_engineering_report(
     ]
 
 
+def _collect_process_engineering(
+    context: ValidationContext, profile: EffectiveProfile
+) -> list[RawIssue]:
+    tag_rule = profile.rules.get("process-engineering.ISA_INSTRUMENT_TAG_FORMAT")
+    line_rule = profile.rules.get("process-engineering.LINE_NUMBER_FORMAT_INVALID")
+    findings = collect_process_findings(
+        context.document,
+        context.graph(),
+        context.registry,
+        instrument_tag_pattern=(
+            (tag_rule.pattern if tag_rule is not None else None)
+            or DEFAULT_ISA_INSTRUMENT_TAG_PATTERN
+        ),
+        line_number_pattern=(
+            (line_rule.pattern if line_rule is not None else None)
+            or DEFAULT_LINE_NUMBER_PATTERN
+        ),
+    )
+    return [
+        RawIssue(
+            code=finding.code,
+            severity=finding.severity,
+            message=finding.message,
+            object_ids=list(finding.object_ids),
+            element_ids=list(finding.element_ids),
+            expected=finding.expected,
+            actual=finding.actual,
+            suggested_repair=finding.suggested_repair,
+            details=dict(finding.details),
+        )
+        for finding in findings
+    ]
+
+
 #: The registry. Ordered by id so ``validators_run`` reads the same way twice.
 VALIDATORS: tuple[ValidatorDefinition, ...] = tuple(
     sorted(
@@ -308,6 +347,13 @@ VALIDATORS: tuple[ValidatorDefinition, ...] = tuple(
                 title="Engineering report rules (tags, lines, ports, endpoints)",
                 requires=("engineering_report",),
                 collect=_collect_engineering_report,
+            ),
+            ValidatorDefinition(
+                validator_id="process-engineering",
+                version="1",
+                title="Process engineering rules (ISA-5.1, loops, vessel and pump protection)",
+                requires=("engineering_graph",),
+                collect=_collect_process_engineering,
             ),
         ),
         key=lambda definition: definition.validator_id,

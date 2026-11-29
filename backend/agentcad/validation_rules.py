@@ -97,6 +97,21 @@ ENGINEERING_REPORT_RULES: tuple[RuleSpec, ...] = tuple(
     )
 )
 
+PROCESS_ENGINEERING_RULES: tuple[RuleSpec, ...] = tuple(
+    _rules(
+        "process-engineering",
+        [
+            ("ISA_INSTRUMENT_TAG_FORMAT", "warning"),
+            ("INSTRUMENT_LOOP_INCONSISTENT", "warning"),
+            ("VESSEL_MISSING_PRESSURE_INSTRUMENT", "info"),
+            ("VESSEL_MISSING_RELIEF_PROTECTION", "info"),
+            ("PUMP_DISCHARGE_MISSING_CHECK_VALVE", "info"),
+            ("CHECK_VALVE_FLOW_CONFLICT", "error"),
+            ("LINE_NUMBER_FORMAT_INVALID", "info"),
+        ],
+    )
+)
+
 DIAGRAM_QUALITY_RULES: tuple[RuleSpec, ...] = tuple(
     _rules(
         "diagram-quality",
@@ -126,6 +141,7 @@ RULE_CATALOG: tuple[RuleSpec, ...] = (
     *DIAGRAM_QUALITY_RULES,
     *ENGINEERING_GRAPH_RULES,
     *ENGINEERING_REPORT_RULES,
+    *PROCESS_ENGINEERING_RULES,
 )
 
 RULES_BY_ID: dict[str, RuleSpec] = {rule.rule_id: rule for rule in RULE_CATALOG}
@@ -138,6 +154,22 @@ VALIDATOR_IDS: tuple[str, ...] = tuple(
 RULE_THRESHOLDS: dict[str, float] = {
     "diagram-quality.QUALITY_SCORE_BELOW_TARGET": DEFAULT_QUALITY_SCORE_THRESHOLD,
 }
+
+#: Rules whose text pattern can be restated by a project profile.
+PATTERN_CONFIGURABLE_RULES: frozenset[str] = frozenset(
+    {
+        "process-engineering.ISA_INSTRUMENT_TAG_FORMAT",
+        "process-engineering.LINE_NUMBER_FORMAT_INVALID",
+    }
+)
+
+#: The M4 built-in release gate. Additive validators run and publish findings without
+#: silently becoming new required evidence in the frozen release policy.
+BUILT_IN_REQUIRED_VALIDATORS: tuple[str, ...] = (
+    "diagram-quality",
+    "engineering-graph",
+    "engineering-report",
+)
 
 
 def rule_id_for(validator_id: str, code: str) -> str:

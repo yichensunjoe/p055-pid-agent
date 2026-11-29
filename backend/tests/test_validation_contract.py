@@ -292,6 +292,7 @@ def test_validation_binds_revision_content_and_rule_bundle(
         "diagram-quality",
         "engineering-graph",
         "engineering-report",
+        "process-engineering",
     ]
     assert result.validator_versions["diagram-quality"] == "1"
 

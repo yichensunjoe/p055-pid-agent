@@ -67,8 +67,61 @@ DECLARATION_EXTENSIONS: dict[str, dict[str, Any]] = {
         "code": "ANNOTATION_OUT_OF_BOUNDS",
         "default_severity": "error",
         "threshold": None,
-    }
+    },
+    "process-engineering.ISA_INSTRUMENT_TAG_FORMAT": {
+        "rule_id": "process-engineering.ISA_INSTRUMENT_TAG_FORMAT",
+        "validator_id": "process-engineering",
+        "code": "ISA_INSTRUMENT_TAG_FORMAT",
+        "default_severity": "warning",
+        "threshold": None,
+    },
+    "process-engineering.INSTRUMENT_LOOP_INCONSISTENT": {
+        "rule_id": "process-engineering.INSTRUMENT_LOOP_INCONSISTENT",
+        "validator_id": "process-engineering",
+        "code": "INSTRUMENT_LOOP_INCONSISTENT",
+        "default_severity": "warning",
+        "threshold": None,
+    },
+    "process-engineering.VESSEL_MISSING_PRESSURE_INSTRUMENT": {
+        "rule_id": "process-engineering.VESSEL_MISSING_PRESSURE_INSTRUMENT",
+        "validator_id": "process-engineering",
+        "code": "VESSEL_MISSING_PRESSURE_INSTRUMENT",
+        "default_severity": "info",
+        "threshold": None,
+    },
+    "process-engineering.VESSEL_MISSING_RELIEF_PROTECTION": {
+        "rule_id": "process-engineering.VESSEL_MISSING_RELIEF_PROTECTION",
+        "validator_id": "process-engineering",
+        "code": "VESSEL_MISSING_RELIEF_PROTECTION",
+        "default_severity": "info",
+        "threshold": None,
+    },
+    "process-engineering.PUMP_DISCHARGE_MISSING_CHECK_VALVE": {
+        "rule_id": "process-engineering.PUMP_DISCHARGE_MISSING_CHECK_VALVE",
+        "validator_id": "process-engineering",
+        "code": "PUMP_DISCHARGE_MISSING_CHECK_VALVE",
+        "default_severity": "info",
+        "threshold": None,
+    },
+    "process-engineering.CHECK_VALVE_FLOW_CONFLICT": {
+        "rule_id": "process-engineering.CHECK_VALVE_FLOW_CONFLICT",
+        "validator_id": "process-engineering",
+        "code": "CHECK_VALVE_FLOW_CONFLICT",
+        "default_severity": "error",
+        "threshold": None,
+    },
+    "process-engineering.LINE_NUMBER_FORMAT_INVALID": {
+        "rule_id": "process-engineering.LINE_NUMBER_FORMAT_INVALID",
+        "validator_id": "process-engineering",
+        "code": "LINE_NUMBER_FORMAT_INVALID",
+        "default_severity": "info",
+        "threshold": None,
+    },
 }
+
+#: Validators introduced only by additive declarations. Existing validators with an
+#: additive rule (for example diagram-quality) remain part of the frozen projections.
+DECLARATION_EXTENSION_VALIDATORS: frozenset[str] = frozenset({"process-engineering"})
 
 
 # -- the fixture corpus ------------------------------------------------------ #
@@ -298,19 +351,28 @@ def fixture_projection(service: DocumentService, registry: SymbolRegistry) -> li
                     tuple(sorted(issue.object_ids)),
                 )
                 for issue in result.issues
+                if issue.validator_id not in DECLARATION_EXTENSION_VALIDATORS
             }
         )
         messages: dict[str, list[str]] = {}
         for issue in result.issues:
+            if issue.validator_id in DECLARATION_EXTENSION_VALIDATORS:
+                continue
             messages.setdefault(issue_key(issue), []).append(issue.message)
         projection.append(
             {
                 "fixture_id": fixture_id,
                 "title": title,
                 "polished": polished,
-                "validators_run": sorted(result.validators_run),
+                "validators_run": sorted(
+                    set(result.validators_run) - DECLARATION_EXTENSION_VALIDATORS
+                ),
                 "validators_skipped": sorted(
-                    {record.validator_id for record in result.validators_skipped}
+                    {
+                        record.validator_id
+                        for record in result.validators_skipped
+                        if record.validator_id not in DECLARATION_EXTENSION_VALIDATORS
+                    }
                 ),
                 "tag_source": tag_sources(validated),
                 "issues": [
@@ -426,6 +488,14 @@ def _without_declaration_extensions(manifest: dict[str, Any]) -> dict[str, Any]:
             for rule_id in projected[field_name]
             if rule_id not in DECLARATION_EXTENSIONS
         ]
+    projected["validator_ids"] = [
+        item for item in projected["validator_ids"] if item not in DECLARATION_EXTENSION_VALIDATORS
+    ]
+    projected["validator_versions"] = {
+        key: value
+        for key, value in projected["validator_versions"].items()
+        if key not in DECLARATION_EXTENSION_VALIDATORS
+    }
     thresholds = projected["thresholds"]["rule_thresholds"]
     for rule_id in DECLARATION_EXTENSIONS:
         thresholds.pop(rule_id, None)

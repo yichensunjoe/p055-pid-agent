@@ -36,6 +36,7 @@ import hashlib
 import json
 import math
 import os
+import re
 from pathlib import Path
 from typing import Any, Literal
 
@@ -51,7 +52,14 @@ from .validation_models import (
     ValidationSeverity,
     Waiver,
 )
-from .validation_rules import RULE_CATALOG, RULE_THRESHOLDS, RULES_BY_ID, VALIDATOR_IDS
+from .validation_rules import (
+    BUILT_IN_REQUIRED_VALIDATORS,
+    PATTERN_CONFIGURABLE_RULES,
+    RULE_CATALOG,
+    RULE_THRESHOLDS,
+    RULES_BY_ID,
+    VALIDATOR_IDS,
+)
 
 PROFILE_PATH_ENV = "PID_AGENT_VALIDATION_PROFILE"
 PROFILE_SCHEMA = "pid-agent.validation-profile"
@@ -79,6 +87,8 @@ class RuleOverride(ContractModel):
     #: Rejected if not finite: NaN and Infinity are not thresholds, they are bugs that
     #: would silently disable (NaN compares false against everything) a release gate.
     threshold: float | None = Field(default=None, allow_inf_nan=False)
+    #: Text pattern for the explicitly pattern-configurable rules.
+    pattern: str | None = None
 
 
 class ProfileLayer(ContractModel):
@@ -113,6 +123,7 @@ class EffectiveRule(ContractModel):
     enabled: bool
     severity: ValidationSeverity
     threshold: float | None = None
+    pattern: str | None = None
     rule_source: str
     registered: bool = True
 
@@ -148,6 +159,7 @@ class EffectiveProfile(ContractModel):
                     "enabled": rule.enabled,
                     "severity": rule.severity,
                     "threshold": rule.threshold,
+                    "pattern": rule.pattern,
                     "rule_source": rule.rule_source,
                 }
                 for rule in sorted(self.rules.values(), key=lambda item: item.rule_id)
@@ -321,6 +333,19 @@ def resolve_profile(profile: ValidationProfile, *, source: str = "") -> Effectiv
                             f"{target} has no numeric threshold to configure",
                         )
                     _check_threshold_domain(target, override.threshold)
+                if override.pattern is not None:
+                    if target not in PATTERN_CONFIGURABLE_RULES:
+                        raise ProfileError(
+                            "profile_pattern_not_configurable",
+                            f"{target} has no text pattern to configure",
+                        )
+                    try:
+                        re.compile(override.pattern)
+                    except re.error as exc:
+                        raise ProfileError(
+                            "profile_pattern_invalid",
+                            f"the pattern for {target} is not a valid regular expression: {exc}",
+                        ) from exc
                 rules[target] = current.model_copy(
                     update={
                         "enabled": (
@@ -332,6 +357,7 @@ def resolve_profile(profile: ValidationProfile, *, source: str = "") -> Effectiv
                             if override.threshold is not None
                             else current.threshold
                         ),
+                        "pattern": override.pattern or current.pattern,
                         "rule_source": f"{layer.layer}:{layer.source}",
                     }
                 )
@@ -360,7 +386,7 @@ def built_in_profile() -> ValidationProfile:
         profile_id=BUILT_IN_PROFILE_ID,
         profile_version=BUILT_IN_PROFILE_VERSION,
         release_policy=ReleasePolicy(
-            required_validators=sorted(VALIDATOR_IDS),
+            required_validators=sorted(BUILT_IN_REQUIRED_VALIDATORS),
         ),
     )
 

@@ -169,6 +169,7 @@ const HARD_METRIC_LABELS: Array<[keyof DraftingSnapshot, string, number]> = [
   ["duplicate_label_count", "重复标注", 0],
   ["out_of_bounds_symbols", "越界设备", 0],
   ["out_of_bounds_connector_points", "越界管线点", 0],
+  ["out_of_bounds_annotation_count", "越界标注", 0],
   ["reserved_region_intrusions", "侵入预留区域", 0],
   ["dangling_junction_count", "悬空连接节点", 0],
   ["error_issue_count", "错误问题数", 0],

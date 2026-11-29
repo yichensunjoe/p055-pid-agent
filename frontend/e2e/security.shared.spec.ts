@@ -351,6 +351,244 @@ test("shared deployment runs the full governed change-set chain with a human app
   cleanup.close();
 });
 
+// M7 Task 7: the governed natural-language write surface rides the same shared-mode token
+// boundary. Anonymous prepare/resolve/apply probes are rejected before any governance row
+// exists; with a token, prepare -> 202 pending -> explicit HUMAN resolve -> exact-intent
+// apply commits one revision, and the current-source read follows it.
+test("shared deployment runs the governed NL write chain with a human approval", async ({
+  request,
+}) => {
+  // The selector names the vessel's side outlet: the model-free binder then resolves the
+  // source port exactly, the way the ambiguity receipt tells the engineer to write it.
+  const sentence = "添加一个缓冲罐 V-101，添加一台容积式泵 P-101，把 V-101 的侧面出口接到 P-101";
+  const created = await request.post(`${API}/documents`, {
+    headers: authorization,
+    data: { name: "shared-nl-approval" },
+  });
+  expect(created.ok()).toBeTruthy();
+  const document = (await created.json()) as { id: string };
+  const surface = `${API}/documents/${document.id}/agent/text-plan`;
+  const provider = {
+    // TypeSafe appends its own /v1/systemone path to the base URL.
+    base_url: "http://127.0.0.1:8999",
+    model: "test-model",
+    api_key: "shared-e2e-key",
+  };
+
+  const anonymousPrepare = await request.post(surface, { data: { sentence, ...provider } });
+  expect(anonymousPrepare.status()).toBe(401);
+
+  const prepared = await request.post(surface, { headers: authorization, data: { sentence, ...provider } });
+  expect(prepared.status(), await prepared.text()).toBe(202);
+  const pending = await prepared.json();
+  expect(pending.committed).toBe(false);
+  expect(pending.revision).toBeNull();
+  expect(pending.approval_required).toBe(true);
+  expect(pending.approval_id).toBeTruthy();
+  expect(pending.approval_intent?.schema).toBe("m7-nl-write-intent/1");
+
+  const anonymousResolve = await request.post(
+    `${API}/agent/approvals/${pending.approval_id}/resolve`,
+    { data: { approved: true, actor: "匿名者", note: "must not work" } },
+  );
+  expect(anonymousResolve.status()).toBe(401);
+
+  const resolve = await request.post(
+    `${API}/agent/approvals/${pending.approval_id}/resolve`,
+    {
+      headers: authorization,
+      data: { approved: true, actor: "共享复核人", note: "shared-mode NL human decision" },
+    },
+  );
+  expect(resolve.status()).toBe(200);
+  expect((await resolve.json()).status).toBe("approved");
+
+  const applyBody = {
+    sentence,
+    ...provider,
+    approval_id: pending.approval_id,
+    approval_intent: pending.approval_intent,
+  };
+  const anonymousApply = await request.post(surface, { data: applyBody });
+  expect(anonymousApply.status()).toBe(401);
+
+  const applied = await request.post(surface, { headers: authorization, data: applyBody });
+  expect(applied.status()).toBe(200);
+  const result = await applied.json();
+  expect(result.committed).toBe(true);
+  expect(result.revision).toBe(1);
+  expect(result.approval_required).toBe(false);
+
+  const current = await request.get(`${API}/documents/${document.id}`, { headers: authorization });
+  expect((await current.json()).revision).toBe(1);
+  const source = await request.get(`${API}/documents/${document.id}/nl-source`, {
+    headers: authorization,
+  });
+  const sourceBody = await source.json();
+  expect(sourceBody.available).toBe(true);
+  expect(sourceBody.revision).toBe(1);
+  expect(sourceBody.spec_digest).toBe(result.spec_digest);
+});
+
+test("real browser NL draw edit undo and redo uses the real shared backend", async ({
+  page,
+  request,
+}) => {
+  const created = await request.post(`${API}/documents`, {
+    headers: authorization,
+    data: { name: "shared-browser-nl-lifecycle" },
+  });
+  expect(created.ok()).toBeTruthy();
+  const document = (await created.json()) as { id: string };
+  const expectCanvasMatches = async (body: { elements: Array<{ id: string; properties?: { tag?: string } }> }) => {
+    expect(body.elements.length).toBeGreaterThan(0);
+    await expect(page.getByTestId("editor-canvas")).toHaveAttribute(
+      "data-rendered-elements",
+      String(body.elements.length),
+    );
+    for (const element of body.elements) {
+      await expect(page.locator(`[data-element-id="${element.id}"]`)).toHaveCount(1);
+    }
+  };
+
+  await page.goto("/");
+  await page.locator(".service-access-settings").getByText("共享部署访问令牌").click();
+  await page.getByTestId("service-token-input").fill(TOKEN);
+  await page.getByTestId("service-token-apply").click();
+  await page.locator(`.document-open[data-document-id="${document.id}"]`).click();
+  await page.waitForFunction(() => Boolean(window.__PID_AGENT_E2E__?.snapshot().document));
+
+  await page.getByRole("tab", { name: "Agent" }).click();
+  await page.locator(".agent-provider-settings").getByText(/模型服务与高级设置/).click();
+  await expect(page.locator(".typesafe-settings")).toBeVisible();
+  await page.getByLabel("TypeSafe 判读服务地址").fill("http://127.0.0.1:8999");
+  await page.getByLabel("TypeSafe 判读模型").fill("test-model");
+  await page.getByLabel("TypeSafe Key").fill("shared-e2e-key");
+
+  const sentence = "添加一个缓冲罐 V-101，添加一台容积式泵 P-101，把 V-101 的侧面出口接到 P-101";
+  await page.getByRole("textbox", { name: "自然语言一句话出图" }).fill(sentence);
+  await page.getByRole("button", { name: "生成图纸" }).click();
+  await expect(page.locator(".nl-approval")).toBeVisible();
+  const pendingDiff = page.locator(".nl-approval .nl-semantic-diff");
+  await expect(pendingDiff).toContainText("新增设备 V-101");
+  await expect(pendingDiff).toContainText("新增设备 P-101");
+  await expect(pendingDiff).toContainText("新增管线");
+  const quality = page.locator(".nl-approval .nl-quality-evidence");
+  await expect(quality).toBeVisible();
+  await expect(quality).toContainText("图面检查");
+  await expect(quality).toContainText("r1");
+  await expect(quality).toContainText("不等于正式批准");
+  await expect(page.getByTestId("agent-ghost-preview")).toBeVisible();
+  await expect(page.getByTestId("agent-preview-badge")).toContainText("待审批自然语言预览");
+  await expect(page.locator(".sync-badge")).not.toContainText("已同步至 r1");
+  await page.getByRole("button", { name: "确认写入" }).click();
+  await expect(page.locator(".nl-draw-result")).toContainText("已画入 r1");
+  await expect(page.getByTestId("agent-ghost-preview")).toHaveCount(0);
+  await expect(page.locator(".nl-draw-result .nl-semantic-diff")).toContainText("新增设备 V-101");
+  const drawnLedger = page.locator(".nl-draw-result .nl-requirements");
+  await expect(drawnLedger.locator("summary")).toContainText("已兑现 3");
+  await drawnLedger.locator("summary").click();
+  await expect(drawnLedger).toContainText("V-101");
+  await expect(drawnLedger).toContainText("P-101");
+  await expect(drawnLedger).toContainText("el_V_101");
+  await expect(drawnLedger).toContainText("el_P_101");
+  await expect(page.locator(".nl-source-badge")).toContainText("语义源 r1");
+  await expect(page.locator(".sync-badge")).toContainText("已同步至 r1");
+  const drawn = await request.get(`${API}/documents/${document.id}`, { headers: authorization });
+  const drawnBody = await drawn.json();
+  expect(drawnBody.revision).toBe(1);
+  await expectCanvasMatches(drawnBody);
+
+  await page.getByRole("textbox", { name: "自然语言一句话出图" }).fill(
+    "再添加一个缓冲罐 V-102，把 V-102 的侧面出口接到 V-101 的侧面进口",
+  );
+  await page.getByRole("button", { name: "改图", exact: true }).click();
+  await expect(page.locator(".nl-approval")).toBeVisible();
+  await page.getByRole("button", { name: "确认写入" }).click();
+  await expect(page.locator(".nl-draw-result")).toContainText("已画入 r2");
+  const editedLedger = page.locator(".nl-draw-result .nl-requirements");
+  await editedLedger.locator("summary").click();
+  await expect(editedLedger).toContainText("再添加一个缓冲罐 V-102");
+  await expect(editedLedger).toContainText("已兑现");
+  await expect(editedLedger).toContainText("el_V_102");
+  await expect(page.locator(".nl-source-badge")).toContainText("语义源 r2");
+  const edited = await request.get(`${API}/documents/${document.id}`, { headers: authorization });
+  const editedBody = await edited.json();
+  expect(editedBody.revision).toBe(2);
+  await expectCanvasMatches(editedBody);
+  const v102 = editedBody.elements.find((element) => element.properties?.tag === "V-102");
+  expect(v102).toBeTruthy();
+  await expect(page.locator(`[data-element-id="${v102.id}"]`)).toHaveCount(1);
+
+  await page.getByRole("button", { name: "撤销" }).click();
+  await expect(page.locator(".nl-source-badge")).toContainText("语义源 r3");
+  const undone = await request.get(`${API}/documents/${document.id}`, { headers: authorization });
+  const undoneBody = await undone.json();
+  expect(undoneBody.revision).toBe(3);
+  await expectCanvasMatches(undoneBody);
+  expect(undoneBody.elements.some((element) => element.properties?.tag === "V-102")).toBe(false);
+  await expect(page.locator(`[data-element-id="${v102.id}"]`)).toHaveCount(0);
+
+  await page.getByRole("button", { name: "重做" }).click();
+  await expect(page.locator(".nl-source-badge")).toContainText("语义源 r4");
+  const redone = await request.get(`${API}/documents/${document.id}`, { headers: authorization });
+  const redoneBody = await redone.json();
+  expect(redoneBody.revision).toBe(4);
+  await expectCanvasMatches(redoneBody);
+  await expect(page.locator(`[data-element-id="${v102.id}"]`)).toHaveCount(1);
+});
+
+test("real browser recovers an NL commit when its apply response is lost", async ({ page, request }) => {
+  const created = await request.post(`${API}/documents`, {
+    headers: authorization,
+    data: { name: "shared-browser-nl-commit-readback" },
+  });
+  expect(created.ok()).toBeTruthy();
+  const document = (await created.json()) as { id: string };
+  let committed: { revision?: number; spec_digest?: string } | null = null;
+  await page.route(`**/documents/${document.id}/agent/text-plan`, async (route) => {
+    const body = route.request().postDataJSON() as { approval_id?: string };
+    if (!body.approval_id) {
+      await route.fallback();
+      return;
+    }
+    const response = await route.fetch();
+    expect(response.status()).toBe(200);
+    committed = await response.json();
+    await route.abort();
+  });
+
+  await page.goto("/");
+  await page.locator(".service-access-settings").getByText("共享部署访问令牌").click();
+  await page.getByTestId("service-token-input").fill(TOKEN);
+  await page.getByTestId("service-token-apply").click();
+  await page.locator(`.document-open[data-document-id="${document.id}"]`).click();
+  await page.waitForFunction(() => Boolean(window.__PID_AGENT_E2E__?.snapshot().document));
+  await page.getByRole("tab", { name: "Agent" }).click();
+  await page.locator(".agent-provider-settings").getByText(/模型服务与高级设置/).click();
+  await page.getByLabel("TypeSafe 判读服务地址").fill("http://127.0.0.1:8999");
+  await page.getByLabel("TypeSafe 判读模型").fill("test-model");
+  await page.getByLabel("TypeSafe Key").fill("shared-e2e-key");
+
+  await page.getByRole("textbox", { name: "自然语言一句话出图" }).fill(
+    "添加一个缓冲罐 V-101，添加一台容积式泵 P-101，把 V-101 的侧面出口接到 P-101",
+  );
+  await page.getByRole("button", { name: "生成图纸" }).click();
+  await expect(page.locator(".nl-approval")).toBeVisible();
+  await page.getByRole("button", { name: "确认写入" }).click();
+
+  await expect(page.locator(".nl-draw-result")).toContainText("已画入 r1");
+  await expect(page.locator(".nl-draw-result")).toContainText("响应中断");
+  await expect(page.locator(".nl-approval")).toHaveCount(0);
+  await expect(page.locator(".nl-source-badge")).toContainText("语义源 r1");
+  await expect(page.locator(".sync-badge")).toContainText("已同步至 r1");
+  expect(committed).not.toBeNull();
+  const current = await request.get(`${API}/documents/${document.id}`, { headers: authorization });
+  expect((await current.json()).revision).toBe(committed?.revision);
+  const source = await request.get(`${API}/documents/${document.id}/nl-source`, { headers: authorization });
+  expect((await source.json()).spec_digest).toBe(committed?.spec_digest);
+});
+
 // M6-2B-D3: the review queue surface sits behind the same shared-mode boundary.
 // Without the token both the read routes and the decision route are 401; with it the
 // (empty) queue reads fine, and a decision against a nonexistent candidate is a clean

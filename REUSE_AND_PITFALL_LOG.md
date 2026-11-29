@@ -2,6 +2,322 @@
 
 > 按问题关键词检索，不默认通读、非每轮必写、不双写。只记录会复发且已有验证结论的问题，优先固化为测试或代码；跨项目共享仅写短摘要和来源链接。历史条目与“待同步”字样为当时记录，不产生当前同步义务。
 
+## 2026-11-20 · 模型矩阵要把结果断言与 provider 瞬时故障纳入有界修复闭环（P055-PID-Agent）
+
+**场景**：本地仪表语义首轮复验 17/18：复杂图第 2 轮事务合法、图面 97 且无质量问题，但提交后的场景拓扑断言失败；旧矩阵直接判 failed，没有继续 replan。次轮前 12 个场景全过，第 3 轮 6 个场景约 3 秒内全部 `provider_connection_failed`，而最小 Kimi 调用随后成功，确认是瞬时连接/限流而非登录态失效。
+**结论做法**：矩阵候选必须先在内存 staging 上运行场景拓扑与图面断言，通过后才写 revision；失败作为 `topology_assertion_failed / drafting_quality_assertion_failed` 反馈给同一 planner，继续消耗有界 replan。可重试的 provider 连接故障用 `--provider-retries` 做少量自动重试，不计入模型 replan；非可重试错误仍 fail/blocked。
+**验证**：两个新回归先 RED 后 GREEN；最终当前语义真实矩阵 **18/18、三轮、accepted=true**，复杂图面 **98/97/97** 且零质量问题。完整后端 2156、前端 185、浏览器 88+1、shared 9/9、secrets、ruff、build、diff-check 通过；17/18 与 blocked 历史报告均保留。
+**适用场景**：真实模型验收矩阵、长时间 LLM benchmark、结果断言型验收。不能用“事务已合法”代替最终场景验收，也不能让一次瞬时网络抖动吞掉剩余轮次。
+
+## 2026-11-16 · 工艺取压/测温支路不要默认画成带信号线的变送器（P055-PID-Agent）
+
+**场景**：用户复核 Kimi 复杂图时指出，PT/TE 支路不应出现右侧带信号线的 transmitter 图例；图里的 `V101/V102` 是模型选择的 `separator_vessel`（立式分离/缓冲容器），不是阀门。此前 `instrument_tap` 允许模型显式传入 `temperature_transmitter` 或气路压力变送器，导致工艺支路被画成变送器。
+**结论做法**：`instrument_tap` 的输出语义固定为本地指示仪（PI/TI/FI），只有 `process` 连接；显式传入 pressure/temperature/flow transmitter 时按测量类型归一化为对应 indicator。transmitter 定义仍可为既有图纸兼容或显式源拓扑附件保留，但不能作为 `instrument_tap` 输出，不能靠提示词约束模型自觉避让。
+**验证**：压力、温度、流量三组显式 transmitter 回归先 RED 后 GREEN；关联 53 项通过。同一 Kimi 成功计划重放后，四个仪表均为本地圆圈，右侧信号线消失，拓扑通过、图面 97.5、质量问题为 0；修正图见 `reports/kimi-k28-complex-local-instruments/`。
+**适用场景**：PT/TE/FT 引压或测温支路、Agent 自动出图、仪表图例选择与目录兼容边界。不要把“本地指示”和“带信号线变送器”混为同一输出。
+
+## 2026-11-16 · 真实模型矩阵的 fixture 与布局修复都要用真实计划验收（P055-PID-Agent）
+
+**场景**：本地复杂矩阵 helper 私自创建 OPC peer，使 mock 全过而真实模型只有一张空图，首轮 Kimi 复杂整图三轮全部失败；提示还未完整列出断言要求的固定 ID。另一次整图自动重排虽能分离简单重叠，却把仪表支管排出画布。
+**结论做法**：矩阵必须在规划前提供真实 peer、相反方向 OPC、唯一 connection_id 和完整固定 ID，不能靠测试 helper 补隐式上下文。布局只复用既有局部 DraftingEngine，并保留模型重规划；不能用整图重排或放宽校验换取通过。
+**验证**：两个新回归先 RED 后 GREEN；复杂单场景先经 1 次重规划通过，最终真实矩阵 18/18、三轮、accepted=true，复杂图面 97.5/97/97.5 且零质量问题。完整后端 2151、前端 185、浏览器 88+1、shared 9/9 通过；局部 replace 的两轮 94 分标注重叠警告仍如实保留。
+**适用场景**：模型 benchmark、跨图 OPC、自动布局及修复验收。报告 `reports/model-matrix-kimi-k28-preview.json`，首轮失败证据单独保留，不覆盖历史结论。
+
+## 2026-11-15 · 图例归一化不能抹掉阀门与设备的相对尺寸（P055-PID-Agent）
+
+**场景**：从 DWG 提取部件时，如果每个块都按最长边 120 单位归一化，阀门会被放大到与吸附床、过滤器同宽。即使拓扑、端口和文字都正确，图面仍不像工程 P&ID。
+**结论做法**：先对照源图实际比例，再分别规定主要设备与阀体的默认尺寸；当前主要设备最长边 120，阀体最长边 60。归一化必须同时作用于矢量形状、宽高和端口，不能只缩外框；圆弧余量按真实几何记录，不能用旧尺寸除以二凑数。
+**适用场景**：单位图例提取、阀体/仪表与主设备混排、目录版本升级。以紧凑尺寸回归和实际布局回归双重验证，再让真实自然语言出图确认，不能只修改预览缩放。
+
+## 2026-11-16 · Kimi 受管登录可以复用，但矩阵必须证明真实调用路径（P055-PID-Agent）
+
+**场景**：环境里没有 `KIMI_API_KEY`，但本机已有 Kimi 受管登录。直接把 `--model kimi-for-coding` 传给 CLI 会报未配置别名；只读取 `/models` 也不能证明可以生成。另一个易错点是只替换最小探针，真正的矩阵场景仍走旧 HTTP planner。
+**结论做法**：K2.8 Preview 的外部模型 ID 是 `kimi-for-coding`，Kimi CLI 完整别名是 `kimi-code/kimi-for-coding`。复用 CLI 的受管凭据，明确登记 `provider_backend="kimi_cli"`，并把 planner factory 注入每个场景；最小 completion 与正式规划都不能绕回默认 HTTP 客户端。用 `KIMI_MODEL_THINKING_EFFORT=max` 控制思考强度，同时把 `thinking_level="max"` 写入报告。
+**适用场景**：没有独立 API Key 但已有受管登录的模型验收。不要输出或复制受管密钥，也不要把 CLI 的进程退出码、模型列表或本地 mock 当成真实生成资格。官方配置依据：https://www.kimi.com/code/docs/en/kimi-code-cli/configuration/env-vars.html 与 https://www.kimi.com/code/docs/en/ 。
+
+## 2026-11-15 · 原生 P&ID 修复要同时守住语义、端口方向与写入幂等（P055-PID-Agent）
+
+**场景**：仅补全设备名和源拓扑后，真实预览仍出现原连接被误报未兑现、直线重复端点、长名称标注重叠和 PNG 中文方框。简单加 direct-L 还会违反端口外法线，不能把“拐点少”当成正确。
+**结论做法**：布局/材料化共享 name+tag 文本派生；参考拓扑按精确 key、源 SHA 和真实端口展开，选择别名恢复规范名，重复实例使用唯一 GEN 位号。需求账本沿最终图记录实际路径，不能用 ID 前缀伪造兑现。DN 是绑定连接器的可见文字并进入最终覆盖检查。
+**踩坑点**：① direct-L 必须同时通过障碍与 `_normal_mismatches`，连续无分支链先对齐，内部曲面接点保留必要折线；② 标注被任何对象挡住都应尝试侧/上候选，不只是被管线挡住；③ writer 对约 `1e-13` 端口残差要按 `1e-9` 判定，避免重复点；④ Cairo 的字体回退要按宿主首选真实中文字体，不能只看字体列表。
+**验证**：同一原句真实 TypeSafe 生成 `doc_480af737d22f` r1，33 图元、9 需求 fulfilled；SVG/PNG 目检无重叠，后端 2142、前端 185、浏览器 88+1、shared 9/9、图例质量门 9/9（144 个可见图例）通过。未知介质、管线号、其他管径与边界仍明确保留 warning，不冒充正式工程批准。
+
+## 2026-11-15 · 图面 100 分不能替代 P&ID 的名称、拓扑与管线组织验收（P055-PID-Agent）
+
+**场景**：真实模型能选出源图图例并生成无文字重叠的图纸，但设备 `label` 全空，只剩位号；四条连接均两次转向。进一步对照原 DWG 发现氧捕集床到粒子过滤器之间漏掉滞留盘管，形成错误直连，设备间阀门、PT、DN50 也缺失。技术测试的 gate=100 不能证明原图工程关系正确。
+**结论做法**：完整设备名和位号必须同时可见或能直接追溯，不能为了少重叠而删掉。主流向要简洁，直角转折仅在必要接管、分支、避障或跨页时使用；应优先调整宏观设备位置/公共走廊，而不是逐条制造 Z 形连接。验收必须分别检查原图拓扑、可见信息、管线属性与路径形态，不能用单一图面分数代替。
+**依据**：ISO 10628-1 §4.4.2 要求设备功能/类型、标识和管道信息；§5.3.3-5.3.4 规定主方向及连接/非连接交叉。PIP PIC001 §4.2.3.6 明确要求 `Minimize dog legged lines`，其附录示例也保留设备/管线标注。多份真实图例与原 DWG 都表明，直角转折可以存在，但重复无必要折行不是工程风格。
+
+## 2026-11-15 · 自然语言选端口要用真实几何，预览代理也要隔离（P055-PID-Agent）
+
+**场景**：真实 TypeSafe 能从 DWG 提取的专用名称正确选择 5 个图例，但仅写“把 A 接到 B”会因多个 bidirectional 端口拒绝；补写“右侧接左侧”仍可能被拒绝，因为弧形罐两侧接点按最近边计算属于 `interior`，不是 `left/right`。另一个独立环境问题是预览代理默认指向旧的 8000，而不是本次隔离后端。
+**结论做法**：把端口歧义当成有效校验而非模型失败，先检查 revision 未增长，再按 `port_side` 和候选 ID 精确修改自然语言。曲线边缘接点优先用真实 `connection_*`，不要默认方位词总能覆盖。最终预览通过、本地测试审批后生成 r1；图面 100 分与工程属性警告分开报告。启动 UI 前同时验证后端和代理返回同一空图库，不能只查进程端口。
+**适用场景**：自然语言连接、曲面设备端口、多个兼容端口和隔离验收环境。真实模型判读成功不等于无需端口选择，图面通过也不等于管线属性与边界已经完整。
+
+## 2026-11-14 · SVG 圆弧圆心公式的 Y 项符号要同时覆盖采样与包围盒（P055-PID-Agent）
+
+**场景**：从 DWG 的 Y 向上坐标转到 SVG 的 Y 向下坐标时，风机大圆弧先出现越界、再出现弧向错误。共享 `symbol_paths.arc_center_parameters` 与 `arc_extent_corners` 的 `centre_y` 都把 `cos(rotation) * coefficient * ry * x1 / rx` 的符号写成了加号；既有半圆用例因系数为零没有暴露它。
+**结论做法**：按 SVG F.6.5 将两处该项改为减号；回归用四种 large/sweep 组合检查圆心到两端点等距，再用真实风机源弧核对圆心、半径和主弧方向。曲线目录按完整曲线包络等比归一化，并保留明确的 0.001 局部单位余量，不靠裁剪或放大容差藏住越界。
+**适用场景**：新增 SVG `A` 弧段、DXF 路径采样、几何冻结和导出 readback。仅检查 XML 合法或实体数不为零，不能证明弧形画对。
+
+## 2026-11-14 · DWG 图例要按源装配提取，专用名称不能抢占通用选型（P055-PID-Agent）
+
+**场景**：整图既有命名块，也有未封块设备和阀门；按标签距离抓图形会混入长管线、仪表、箭头或半个阀体。目录扩大后，通用“塔/仪表”还会误中专用图例，破坏原有缺失回执与端口选择。
+**结论做法**：块从原始局部定义提取，非块部件按闭合轮廓和明确实体句柄选择；闭合 polygon 必须补算末点到首点的隐式边。完整装配保留阀体、阀杆/执行器与填充，碎片不单独入册；文字、位号和外部管线由文档独立管理。每项记录源 SHA、geometry handles 和逐端口证据，未证明方向保持双向。专用目录以 `match_terms` 显式选择，不隐藏图例，也不新增隐式别名。
+**适用场景**：单位 DWG/DXF 图例迁移、参考图部件复用和目录扩容。最终气路目录含 46 类命名设备、9 类原始块和 3 类完整装配；相关 207 项回归、完整后端 2125 项及真实浏览器 88+1 通过，证据见 HANDOFF 与图例文档。
+
+## 2026-11-14 · 模型验收必须把最小 completion 与 corpus 绑定（P055-PID-Agent）
+
+**场景**：`/models` 返回模型存在，不代表当前账号能调用它生成。另一个易漏点是测试里 monkeypatch `plan` 通过场景，就把“模型可替换”当成已证明；实际上报告没有记录每个候选模型是否完成过最小生成。
+
+**结论做法**：矩阵开始先复用既有 `test_provider` 做最小 completion，再将结果写入 typed `minimum_completion`；preflight 失败则不运行场景。每个候选重复同一 corpus，拓扑、图面与修复结论逐项验收。本地 mock/替身只证明接口和可替换性，外部真实模型的正式资格必须在目标 provider 上单独验证，不能用测试替身冒充真实能力。
+
+**适用场景**：模型连接测试、模型升级/替换、候选矩阵及生成能力门禁。真实最小 completion、模型列表、规划 monkeypatch、最终场景通过是四类不同证据，缺一不可混用。
+
+## 2026-11-14 · 派生索引的 freshness 必须包含目录上下文（P055-PID-Agent）
+
+**场景**：图纸 revision 和 `document_content_hash` 不变，只表示图元 JSON 没变；图例定义、端口和目录规则仍可能变化。项目索引原先只核对文档 hash 与 builder，换目录后旧图仍会被标为 `verified_fresh`。
+
+**结论做法**：在 `EngineeringGraph` 与 `ProjectIndexEntry` 中加入 `symbol_registry_fingerprint`，并复用现有 `graph_json` 持久化，不新增数据库列。cheap listing 同时比较 revision 与已存目录指纹，verified 再核对文档 hash/builder；目录变化返回 `symbol_registry_changed`，显式 rebuild 重写派生缓存。缺指纹旧行同样拒绝冒充 verified_fresh，工程文档 revision 不变。
+
+**适用场景**：任何依赖外部 catalog、规则包、单位图例或字体资源的派生缓存。文档 hash 只能证明文档没变，不能证明生成结果所依赖的环境没变；旧数据缺证据时必须降级为 stale，而不是默认兼容成功。
+
+## 2026-11-14 · 图例迁移要显式声明，不能把旧 key 静默别名到新语义（P055-PID-Agent）
+
+**场景**：目录升级后旧图纸仍引用已移除的 key。让 `registry.get(old)` 悄悄返回相似图例，会同时篡改历史图面与端口语义；本项目已有 `pressure_transmitter` 必须保持缺失的回归，因此不能通过内置猜测映射来“修复兼容”。
+
+**结论做法**：新图例在 `metadata.migrations` 中声明旧 key 与 `port_mapping`，加载时拒绝重复/仍活跃来源和不存在目标端口。`migration_for` 只返回只读迁移证据，`get/exists` 不把它当别名。实际升级复用既有 `replace_symbol`，用真实历史文档验证端口重映射、连接 ID、属性和 undo/redo；后加载覆盖层不隐式继承旧迁移声明。
+
+**适用场景**：单位图例升级、端口改名、历史项目迁移。只有明确声明的兼容关系才可执行；缺失、隐藏、可迁移是三种不同事实，不能混为一谈。
+
+## 2026-11-14 · 报表关联工程对象要按图元映射身份，不能从 tag 反推（P055-PID-Agent）
+
+**场景**：设备表、管线表和仪表索引已经由文档确定性生成，项目图也有稳定 `engineering_id`，但报表行只有 element ID 和 tag。重复 tag 或改名后，消费者无法可靠地把报表行与项目对象、trace 和跨文档查询关联起来。
+
+**结论做法**：报表生成时构建同一 `EngineeringGraph`，预先按 `object.element_ids` 建立图元到对象映射，再给设备/管线/仪表行补充 `engineering_id` 和 `identity_basis`；JSON 与 CSV 使用同一字段，CSV 原列不动、身份列追加。管线 element ID 是单段图元，工程 ID 可属于多段聚合管线。覆盖重复 tag、隐藏图元、declared ID 改名稳定性、visible/all scope 和 UI 按工程 ID 筛选，不写文档或数据库。
+
+**适用场景**：已有报表/列表需要与语义图或项目查询关联时。不要新建第二套设备表身份，也不要用位号作为 join key；声明的外部 ID 与最终代理 `engineering_id` 也应区分，后者由工程图统一生成。
+
+## 2026-11-14 · 冻结核心语料时，不能靠修改 benchmark AST 绕过新校验（P055-PID-Agent）
+
+**场景**：给语义编译增加断引用拒绝后，F3 故意构造非法图的 fixture 不能编译。为让它通过而在 `repair_benchmark._apply_semantic` 加低层 fallback/normalization，即使行为接近，也因该函数 AST 参与 M5 核心语料身份计算而使 `core_corpus_digest` 漂移；继续堆 normalization 只会得到另一个新 digest。
+
+**结论做法**：先跑冻结 identity 失败用例，再只恢复该函数原实现，不接受新 digest、不改冻结证据。`SafeDelete(detach)` 的生产语义保持既有契约，canonical read-only validation 仍报告 dangling；若以后要禁止，需独立 Design Gate 与显式 corpus 版本迁移。恢复后定向 110 项及完整后端通过，冻结 corpus 文件 SHA-256 保持 `5a2450d9…93742`。
+
+**适用场景**：核心 benchmark 的源代码本身参与身份、负例基线需要非法输入、收紧写路径规则时。不能用绕过校验的 fixture 改写历史身份，也不能把 corpus 兼容工作误当成放宽生产校验的理由。
+
+## 2026-11-14 · OPC 不能只验 target 字段，多个候选要用显式连接身份消歧（P055-PID-Agent）
+
+**场景**：`target_document_id` 非空不代表目标文档存在或有反向 OPC；同向对端也不能连接。多个互相声明的同向候选若标签为空，仅靠 service 无法区分，伪造标签会掩盖真正的连接身份。
+
+**结论做法**：语义编译复用 `project_index`，以本次候选文档和实时 target 文档计算，不用陈旧缓存；分别返回 target 缺失、目标不存在、未解析和歧义的 stable code，并携带真实 element/object IDs，失败不写 revision。合法两端使用相反方向和相互 target；多候选时仅接受双方相同且唯一的 `properties.connection_id` 消歧，service 仍只作交叉检查。符号 catalog 和修复建议同步说明这一输入契约。
+
+**适用场景**：跨页管线、多个同向 OPC、空标签或重命名后的连接解析，以及把项目级校验接入写前编译。必须同时有非法拒绝与合法双向配对回归，不能只验证空 target。
+
+## 2026-11-14 · 写路径拦截重复位号时，负例基线不能靠放宽校验续命（P055-PID-Agent）
+
+**场景**：语义编译接入 canonical `TAG_DUPLICATE` 后，8 个 M4/tag resolver 测试失败。它们不是生产回归，而是故意需要重复位号图纸来验证 canonical 能找到问题；直接让编译通过会重新制造错误，删掉负例又会失去语义漂移保护。
+
+**结论做法**：正常 fixture 继续走语义编译；只有 intentional duplicate-tag negative oracle 使用低层 compiler + 同一 annotation polish + governed apply，保持图纸内容和 frozen conclusions，不 hand-edit 持久化状态，也不放宽生产 `TAG_DUPLICATE` 拒绝。回归同时断言 compile/MCP 的 stable code、全部重复 element IDs 和 revision 不变，完整后端 2089 通过。
+
+**适用场景**：给校验器本身构造非法输入、保护历史语义基线、区分“生产必须拒绝”和“测试必须能验证拒绝”。不能把 validator 的负例需求误当成生产写路径需求。
+
+## 2026-11-14 · 对话框不能用延迟 focus 抢走正在填写的字段（P055-PID-Agent）
+
+**场景**：放置对话框挂载 50ms 后强制 `labelInputRef.focus()/select()`。快速连续填写时，Playwright trace 显示 locator 已解析到压力/材质字段，但定时器在中途把焦点抢回位号，导致位号变成 PN16/FC/304，目标属性为空。单次重跑或加 console.log 会改变时序而“假修复”。
+
+**结论做法**：去掉延迟定时器，改为输入框挂载时 `autoFocus`，并在 `onFocus` 时 select。这样焦点只由挂载和用户操作决定，不会在其他字段输入中 asynchronously 抢焦点。原断言不变，连续 32 次原用例和完整浏览器 84+1、shared 9/9 均通过；诊断 hook 与临时日志全部移除。
+
+**适用场景**：任何带自动聚焦的对话框、快速自动填充、偶发“一个字段的值跑到另一个字段”的问题。先查 trace 中焦点变化，不要改 React state 或 FormData 来掩盖。
+
+## 2026-11-14 · 主工艺 OPC 要验有向路径，utility-only 不能误报（P055-PID-Agent）
+
+**场景**：IN 和 OUT 各自有一条管，不代表主工艺连通；两条互不相连的工艺链也可能 schema 合法。反向检查又会把完整的 cooling-air OPC 链误报为主工艺断裂。
+
+**结论做法**：在最终 Document 上按 flow direction 遍历 process-compatible、非仪表连接，要求每个 OPC IN 到达某个 OUT、每个 OUT 能从某个 IN 到达；直接缺边为 `system_boundary_invalid`，路径不通为 `system_boundary_incomplete`。utility-only OPC 排除在主工艺规则之外，断链或删除关键边不能提交。MCP compile 同样返回路径证据，避免只验证对象存在。
+
+**适用场景**：主工艺进出口、跨页连接、独立公用工程链及多系统并存。不能用边界度数、视觉左右位置或 cooling_air 文案代替有向拓扑验收。
+
+## 2026-11-14 · 连接度要验收最终真实端点，不能数装配里的全部管线（P055-PID-Agent）
+
+**场景**：`instrument_tap` 的合法装配有四条相关管线，但 junction 的度数为 3，因为根阀到仪表的后段不接触 junction。若按全部装配管线数或对象存在就验收，后续 operation 删除 `junction → root_valve` 支管仍可能 schema/transaction 合法，却把度数降为 2。
+
+**结论做法**：复用同一 `RequirementLedgerEntry`，在语义编译的最终内存 Document 上只统计 `element_id == junction_id && port_id == "node"` 的真实端点。`connection_degree` 回执携带期望/实际度数和实际连接 IDs；不足时 `connection_degree_mismatch`、assessment invalid、事务不返回可写 transaction，并确认 revision 不变。MCP compile 同样验证响应，避免只在内部 helper 有证据。
+
+**适用场景**：仪表取压、分支/汇合及任何“高层操作合法，但后续操作破坏其工程前置条件”的事务。对象存在、schema 合法和特定连接度满足是三件不同的事，不能用 generic drafting 检查替代用户要求验收。
+
+## 2026-11-14 · utility 要按真实端口、介质和 OPC 方向成链验收（P055-PID-Agent）
+
+**场景**：冷凝器的工艺入口/出口与 `utility_in` / `utility_out` 是不同工程边界。仅有 cooling-air 字段或一条公用工程连接，不能证明介质类型正确，也不能证明 `OPC IN → utility_in → 设备 → utility_out → OPC OUT` 已闭合；但不能反过来要求所有含 utility 端口的设备都必须接管。
+
+**结论做法**：读取符号注册表，只在设备同时具有 in/out utility 端口且 spec 至少使用其中一个时生成 `kind="utility"` 要求。逐边核验端口角色、真实 off-page 图例方向和非空非 process/instrument 介质；完整时 `utility_connected`，缺侧、错边界、缺介质、错介质分别返回稳定非完成码和真实对象证据。回归覆盖完整、缺回流、IN/OUT 边界混用、空介质、process 介质及真实第二句编辑；不把该切片扩大成连接度或主工艺边界已完成。
+
+**适用场景**：冷凝器、换热器和其他双介质设备的 utility 验收。边界方向由图例和端口角色决定，不能从 cooling_air 文案或视觉左右位置猜。
+
+## 2026-11-14 · required_loop 必须验闭合边，不能只保留声明（P055-PID-Agent）
+
+**场景**：既有 `loop_cover_gas` 声明了 `el_ar_tank → el_purifier → el_recycle` 的 required loop，spec/adapter/layout 都完整保留它，但连接只有前向链，缺少 `el_recycle → el_ar_tank`。只验证 schema 和 loop 字段存在会把未闭环图纸误认为满足要求。
+
+**结论做法**：需求账本按声明顺序检查相邻边，并额外检查最后一个节点回到第一个节点的闭合边；缺失时输出 `undelivered / loop_not_closed` 和具体 `missing_edges`，闭环时输出 `fulfilled / loop_closed` 及真实 connection IDs。用原断环 fixture 先证明没有 loop 回执，再只补一条回流边验证通过；另用真实 `TypesafeSpecEditor` 第二句编辑证明 spec 保留后回执仍有效。C1 其余 utility、连接度和系统边界对账不因此自动完成。
+
+**适用场景**：回流、循环、覆盖气等显式 required-loop 语义，以及“声明被保留”与“要求被兑现”需要分开验收的场景。不要把拓扑中有环或节点都存在当成指定有序回路已闭合。
+
+## 2026-11-14 · 直线插阀要以真实端口居中，并封住二次路由改写（P055-PID-Agent）
+
+**场景**：在 P-101A 出口管段插入闸阀时，图例外框高 50、端口却在局部 y=30，按外框中心放阀会让两段管线各偏 5 像素；共享 connector normalization 又会把这两段斜线改成多余绕行，掩盖插入器的几何错误。
+
+**结论做法**：先按候选旋转计算真实 in/out 端口，再平移图例使端口中点与原管段中点重合；同时用点积检查端口进出方向、叉积排除斜线。编译后的两段直线只对由 `InlineSymbolOperation` 推导出的新 connector ID 保留，不能用调用方 metadata 开通绕过路由的通道。成功回归逐项证明未涉及对象不变，锁定、斜线和过短管段均拒绝且零写入；真实 stdio 另验证精确审批、r2、session 完成与审计链。
+
+**适用场景**：任何 inline 设备插入、端口不在图例几何中心的符号，以及“局部编译结果又被通用 normalizer 改写”的多层事务。不要修改测试去迎合错误的绕行，也不要按外框猜端口。
+
+## 2026-11-14 · permission=ask 的工具不能用事后记录代替原子审批（P055-PID-Agent）
+
+**场景**：MCP `repair_finding` 注册为 `permission="ask"`，实际却绕过 Harness 直接 `service.apply_transaction`，没有 session/approval 也能修复并产生 r4。仅补参数或在写入后补完成记录不能解决原子性与重放问题。
+
+**结论做法**：给 orchestrator 增加可选 `RepairWrite` 注入点，REST/CLI/内部默认行为不变；MCP apply 先按 finding intent 做 `harness.authorize`，最终那一笔写入通过 `harness.apply_authorized` 原子提交并消费审批。preview 不传审批且零写入；没有开始写入的失败/异常要关闭 tool-call，重放必须拒绝。保留 M5 的 post-validation 和 undo/redo 证明，同时分别断言修复提交 r2 与证明后 r4。
+
+**适用场景**：受治理的非标准写流程接入、避免“metadata 说 ask、实现却直接写”、需要保留既有 oracle/证明链的权限整改。
+
+## 2026-11-14 · MCP 写工具的 session 与真实事务结果必须进入 typed schema（P055-PID-Agent）
+
+**场景**：`apply_deterministic_drafting` 已支持可选 session 和真实写入，但 registry 输入只有 document/request，输出仅声明任意 object。调用方无法从 schema 知道如何关联会话，也无法可靠消费 applied/preview/result。
+
+**结论做法**：为 apply 单独扩展现有输入类型，加入可选 session_id；新增 `DraftingApplyResult(applied, preview, result: TransactionResult | None)`，MCP 仍走原 Harness/service，返回前用该模型规范化，空结果保持省略。回归必须真实制造文字重叠、应用修复并读取 r2，而不是只比较 schema 文本；stdio 另验证工具发现、session 绑定、真实应用和审计链。同型契约也用于 `apply_auto_layout`，并以真实节点去重叠、r2 和结果模型解析验证。
+
+**适用场景**：写工具的跨表面契约、已有可选参数补登记、把泛型 object 响应收敛为可消费的真实结果模型。
+
+## 2026-11-14 · 相向仪表引线要留宏观走廊，不能删端口 stub 换少折点（P055-PID-Agent）
+
+**场景**：S4 的液位计位于缓冲罐上方，罐 `tap_level` 向右、液位计 `lower` 向左。现有摆放需要四折线；单纯删中间点会让中段穿过仪表或从错误一侧进入端口，不能用 warning 阈值掩盖。
+
+**结论做法**：对已经由 governed resolver 解析的相向水平 attachment 端口，在材料化阶段仅移动仪表，使其目标端口位于宿主外侧两个 `ROUTE_STUB_LENGTH` 的位置，给原路由器留下两折线路径。端口选择与拓扑不变；若移动后任何节点重叠则整体放弃。回归同时走真实材料化/提交/质量检查及障碍负例；S4 达 99.75、无图面 issue，顶部取压的 S3 保持 100。
+
+**适用场景**：仪表取压、侧向引线和任何“少折点”与“正确进出口”冲突的布局问题。先调整宏观位置，不能在写图阶段绕过校验。
+
+## 2026-11-14 · 回流环的后继 rank 必须扣除整个环的跨度（P055-PID-Agent）
+
+**场景**：S6 的 T-101/E-101 是两节点回流环，后继 V-102 却被分到与环内 T-101 相同的 rank、另一个 lane；真实尺寸触发 reflow 后，V-102 落到塔下，侧线采出管出现四折点绕行。只修路由候选无法消除宏观排名冲突。
+
+**结论做法**：在 condensation DAG 上计算 rank 时，后继增量不是固定 1，而是前驱强连通分量的节点数；环内仍按确定顺序占连续 rank，后继从整个环之后开始。用 S6 的真实四节点拓扑先红后绿，随后完整三步出图验证端口/四连接不变、无图面 issue、分数 99.75。布局规则版本升为 `deterministic-layout-rules/4`，双新进程比较 digest、结果和最终元素完全一致。
+
+**适用场景**：带回路的有向图分层、SCC 压缩后的布局、宏观位置缺陷被路由 warning 间接暴露的场景。不要把 warning 阈值调大来掩盖排名冲突。
+
+## 2026-11-14 · 外部 Agent 重连后必须读当前语义源，而不是猜 revision/digest（P055-PID-Agent）
+
+**场景**：MCP 已有自然语言出图/改图，但只有上一次提交响应携带 `edit_text_plan` 需要的 `expected_revision` 与 `base_spec_digest`；换进程或丢失旧响应后，Agent 无法可靠准备第二句修改。
+
+**结论做法**：将 REST `nl-source` 的响应提取到共享 typed model，MCP 新增只读 `get_nl_source` 并调用同一 handler；同步登记 registry 与 surface contract。空源明确 `available=false`，历史记录不得替代当前源。回归覆盖真实出图、新建 MCP server、读取坐标、准备下一编辑，以及读取前后文档/历史/审计不变；真实 stdio 双进程流程同样验证。
+
+**适用场景**：跨进程恢复编辑、带源版本 guard 的 API、多表面只读能力补齐，以及避免模型用猜测值发起改图。
+
+## 2026-11-14 · 端口朝向不能用回流折线的端点总位移代替实际路由（P055-PID-Agent）
+
+**场景**：冻结 S6 的 T-101 塔顶出口向上、E-101 左侧入口从左侧进入，流向和首末段都正确；旧 `PORT_FACING_MISMATCH` 却因两端水平位移向左，误要求冷凝器使用右端口，导致质量分数降至 91.25。
+
+**结论做法**：端口 direction 与 connector flow_direction 继续按工程语义验收；`PORT_EXIT_MISMATCH` 检查实际首末段；`PORT_FACING_MISMATCH` 仅用于水平直线的相向端口，不再把有真实折线的回流路径按端点总位移误判。用真实几何写先红后绿回归，同时保留同向水平端口的错误负例；冻结 S6 三步提交后四条连接完整、质量 99.25、门禁通过。不要靠删除质量规则或调低阈值解决。
+
+**适用场景**：回流/循环拓扑、混合横竖端口、任何用粗粒度几何启发式判断具体端口路由的质量规则。
+
+## 2026-11-14 · 待审批质量检查必须读同一事务的 after，而不是旧文档（P055-PID-Agent）
+
+**场景**：NL 质量回执原本只在提交后计算，待审批时为空；若直接调用现有 `_quality_receipt`，又会误读尚未提交的当前文档，把旧图或空图当作待审批结果。
+
+**结论做法**：将既有 semantic-diff preview 提取为 `preview_transaction_evidence`，同一内存事务同时返回 diff 与 after Document；非 dry 的 pending 响应对该 after 运行 `DraftingEngine.report_document`，质量回执带目标 revision、分数、gate 和 blocker codes。dry-run 既有空质量行为不变，提交后仍读真实 revision。前端只把结果称为自动图面检查证据，并明确不等于正式批准；真实 shared 流程验证 pending 展示与后续 undo/redo。
+
+**适用场景**：审批前校验、任何 shadow/after 状态评估、预览与提交证据一致性，以及禁止“旧 revision 冒充新结果”的界面。
+
+## 2026-11-14 · 画布启动竞态、预览连接与表单旧状态要用 trace 分开定位（P055-PID-Agent）
+
+**场景**：完整浏览器套件偶发切图被启动读取覆盖、属性位号变成压力/材料值；新增影响范围在图例未加载时又丢端点。单用例通过不能排除竞态，不能只靠重跑收尾。
+
+**结论做法**：① `loadWorkspace` 的过期响应只更新 documents/symbols/project settings，不覆盖用户已选 document；② before/after 影响分析逐个版本遍历连接，不能用 after Map 覆盖导致既有端点消失；③ 放置表单为控件设置 `name`，确认/跳过通过 `FormData` 读当前 DOM，避免提交依赖旧 React state，空新字段仍省略、初始字段可清空。调试日志移除后，属性用例重复 8 次、完整浏览器 84+1、shared 9/9 均通过。
+
+**适用场景**：启动/切图竞态、预览 before/after 合并、表单异步输入与任何“单用例绿但全量偶发红”的问题。
+
+## 2026-11-13 · MCP 文件导出要绑定真实字节与源 revision（P055-PID-Agent）
+
+**场景**：外部 Agent 能出图但 MCP 没有 PDF/DXF 导出；若简单返回“成功”或另写文件路径，既无法验证交付物，也扩大文件系统副作用。并发改图时，导出后重读 revision 还可能把旧字节贴成新版本。
+
+**结论做法**：复用 REST 的 PDF/DXF handler，响应增加 `X-PID-Agent-Revision`，MCP 从生成该字节的同一响应读取 revision；返回 `content_base64`、SHA-256、字节数、文件名和 page/entity/layer 等元数据，不接收输出路径。真实 MCP 会话同时验证 PDF 解码、DXF 与 REST 字节一致、错误码和零工程写入，另用 stdio 新进程验证 PDF readback。项目 ZIP 沿用同一信封，但必须显式提供完整成员 pins 和带时区的 evaluation 时间，并在返回前调用独立 `verify_project_package`；stale pin 或构建中漂移必须拒绝。
+
+**适用场景**：所有二进制导出、跨表面交付、文件身份与 revision 绑定，以及避免工具任意写路径的设计。
+
+## 2026-11-13 · MCP 新工具要同时登记 registry、surface contract 并走真实 stdio（P055-PID-Agent）
+
+**场景**：高层 NL 出图/改图已在 REST 完整实现，但 registry 只有 `surfaces=["rest"]`，MCP 没有同名工具。仅补一个同名函数容易复制规划逻辑，或遗漏 `surface_contract.py` 的声明测试。
+
+**结论做法**：请求/响应模型抽到单一模块，registry 使用包含 `document_id + request` 的真实 schema；MCP 调用同一个路由处理函数，只转换 HTTP 传输细节，session 明确写入 `surface=mcp`。除直接函数回归外，用新进程 stdio + 本机 System One mock 验收 dry-run 零写、人工测试审批、r1 出图、r2 改图与审计链；不要把 `.fn()` 通过等同于协议可用。
+
+**适用场景**：REST/MCP/CLI 多表面能力补齐、审批型工具接入和传输层错误转换。
+
+## 2026-11-13 · NL 待审批视觉预览要复用 ghost，并先补齐真实事务操作（P055-PID-Agent）
+
+**场景**：NL 回执已有 semantic diff，但画布只显示旧图；既有 Agent ghost 模拟器又不认识 NL 实际使用的 `clear_document`、系统删除/重建，不能直接接线假装支持。
+
+**结论做法**：在纯内存模拟器里实现 clear 和系统集合变更，让新增对象的 system 引用按操作顺序解析；保留原始元素和 after 状态以生成 added/deleted/updated。App 只把当前文档匹配的待审批 exact transaction 投到画布，确认/拒绝/切图后撤下。浏览器验收同时断言 ghost 可见且真实文档尚未进入 r1。
+
+**适用场景**：审批前视觉预览、事务模拟、整份替换 writer 的展示，以及新增操作类型进入既有画布机制时的兼容性工作。
+
+## 2026-11-13 · 审批摘要复用既有 diff 引擎，不能再造一套操作翻译（P055-PID-Agent）
+
+**场景**：NL 审批已有位号、digest、需求账本，却看不到实际新增/删除/修改；若直接翻译低层 operations，整份 redraw 会把未涉及对象伪装成新增，且 M7 位号在 `properties.tag` 而非旧 `label` 字段。
+
+**结论做法**：准备阶段用既有 `preview_transaction_semantic_diff` 对真实 transaction 做零写入 diff；提交后用实际 revision history 生成 diff。显示名补读 `properties.tag`，前端只做动作/类型的人话翻译。该证据不进入 approval intent，也不另起模型判断。验收同时覆盖创建、第二句改图、提交后展示，明确未修改对象不被报成新增。
+
+**适用场景**：审批、语义差异、整份替换 writer、审查台可视化，以及任何需要避免“操作日志冒充工程变更”的功能。
+
+## 2026-11-13 · 跨端文字宽度不能只靠两套“差不多”的字符范围（P055-PID-Agent）
+
+**场景**：后端用 Python `unicodedata.east_asian_width()`，前端曾用手写 CJK 正则；`⌚`、emoji 与新增 Unicode 区段会被前端低估，导致选择框、碰撞估算和实际 SVG 文字不一致。
+
+**结论做法**：从当前 Python Unicode 15.0.0 提取 W/F 的 121 个闭区间，前端用二分查找逐码位判断；JS `Array.from()` 保证按码点而不是 UTF-16 半 surrogate 计数。除失败示例外，跑一次全 1,114,112 码位对拍，确认 0 差异。若几何模块同时被 Vite 与 Node 原生测试消费，不要为这一个导入修改全局 TS 配置：Vite 的 TS 规则与 Node ESM 后缀要求可能不同，内聚纯规则比绕过配置更干净。
+
+**适用场景**：文字测量、SVG 选择框、跨语言规则复现，以及“样例通过但字符表不同”的验收。
+
+## 2026-11-13 · 聚合质量错误要带对象定位，才能进入局部修复（P055-PID-Agent）
+
+**场景**：`ANNOTATION_OUT_OF_BOUNDS` 已能发现文字裁切，但最初只报告总数，`element_ids=[]`；通用修复器既不知道该移动谁，也没有对应 handler，无法形成闭环。
+
+**结论做法**：检测层用同一 `text_bounds` 规则返回实际越界文字 ID；planner 增加单对象处理器，按画布溢出量做网格对齐位移，另一段文字不动。文字范围大于画布时明确拒绝。回归必须走真实 canonical validation→request→planner→oracle→单次 apply→undo/redo，而不是只测一个移动函数。若只是新增 handler，不注册冻结 benchmark operator，也不把能力直接写成 coverage 提升。
+
+**适用场景**：所有聚合质量指标转为可定位问题、issue-driven repair，以及新增规则后连接既有修复/审批链的任务。
+
+## 2026-11-13 · 写入响应丢失不是“未提交”，必须按身份回读恢复（P055-PID-Agent）
+
+**场景**：NL 审批后的 apply 已由后端提交 r1，但浏览器收不到响应；原前端只识别结构化 postcommit 错误，普通 `TypeError: Failed to fetch` 会直接清除 pending 并显示失败，容易诱导重复操作。
+
+**结论做法**：对非 HTTP 响应错误回读文档和当前 semantic source，仅当文档 revision 恰好等于批准时的 `expected_revision + 1`，且 source revision 与 `spec_digest` 同时匹配时才恢复已提交状态。恢复结果沿用 prepare 的真实内容并明确注明“响应中断”；任何不匹配或回读失败都报告结果未知，不重放审批。浏览器回归用 `route.fetch()` 取得真实提交后用 `route.abort()` 丢弃响应，不能仅靠 mock 一个成功响应冒充该场景。
+
+**适用场景**：所有非幂等写入、审批后 apply、网络超时与响应丢失；也适用于导出/删除等需要区分“未发生”和“结果未知”的交互。
+
+## 2026-11-13 · 派生引线必须先于标注路由，回退规则必须与最终校验一致（P055-PID-Agent）
+
+**场景**：A6 S3 的泵出口压力/温度仪表引线原本在材料化时才生成简单折线，标注布局看不到它们，导致竖线穿字；把引线提前后，又暴露路由回退允许中间段穿过泵体、最终画布却拒绝的同图两规则问题。
+
+**结论做法**：resolved attachment 在几何阶段生成 `tap_<instrument_eid>` 并写入 `plan.routing`，标注与材料化都消费这唯一路径；写入器只做精确端口回绑，缺失路径必须拒绝。路由回退只允许首段离开 source、末段进入 target，不能为得到候选而放宽中间段碰撞规则。用真实 A6 提交和质量报告验收，不能只验证辅助函数。
+
+**适用场景**：由语义关系派生连接器、标注避线、多阶段几何管线，以及任何“生成器宽松、最终校验严格”的体系。
+
+## 2026-11-13 · 端口对齐必须保留源精度，并在移动后复查碰撞（P055-PID-Agent）
+
+**场景**：A6 S1 的罐出口与泵吸入口同顶边但不同高，路由产生 12 单位微段；第一次对齐后，归一化端口舍入又与写入器精确锚点相差 0.00001，继续形成微段和出口方向错误。
+
+**结论做法**：在材料化阶段按真实相向水平端口对齐，而不是路由事后补短折线；归一化比例保留源精度，最终图纸坐标仍按 quantum 量化。每次移动后重新做节点重叠检查，会撞其它设备时放弃对齐，不能用局部美化制造新碰撞。布局规则与符号几何身份分别升版。
+
+**适用场景**：端口驱动布局、浮点归一化、精确端口回绑与任何会移动既有设备的修复算法。
+
+## 2026-11-13 · 长文本重叠要统一测量/换行/落图，并验证真实渲染矩形（P055-PID-Agent）
+
+**场景**：用户 SVG 中长中文标签互相覆盖、底部注释被裁切。第一版只修 polish 后，独立复核仍发现重复换行、引线累积、drafting/M7 未换行和垂直越界。
+
+**结论做法**：
+1. 用 Unicode 宽字符和多行高度做确定性测量；polish、drafting、M7 与材料化共享同一换行规则，并将换行宽度写入对象 metadata，避免移动后重算导致不幂等。
+2. 引线按 `text_element_id` 复用/更新/删除；布局提供画布内候选，无法消除的越界必须成为质量错误，不能只罚分后仍交付。
+3. 浏览器验收必须走真实 preview→apply，并用实际 `getBoundingClientRect()` 检查两两重叠与画布边界；只数 `tspan` 不能证明缺陷消失。
+4. 普通 production build 不含 E2E 桥，跑浏览器套件前先 `npm run build:e2e`。后端夹具的字号/符号尺寸必须与浏览器输入一致，否则可能测到另一条碰撞路径。
+
+**适用场景**：所有图面文字、导入文字边界、布局回归与“修改后再次整理”的幂等验收。
+
 ## 2026-10-12 · 并发测试两类系统性 flake：读时序泄漏与负方码集不全（P055-PID-Agent）
 
 **场景**：DI-1-D3 的 CI 先后抓住两个 D3/D4 时代并发测试的间歇失败（本地复现率 20–23%）：review 的 confirm/reassign 竞争（assert 2==1 双落）与 m6 apply 的双 apply 竞争（负方错误码断言失败）。

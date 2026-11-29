@@ -31,6 +31,7 @@ function operationText(operation: HistoryOperationSummary): string {
   if (operation.op === "add_layer" || operation.op === "add_system") return `${operation.op === "add_layer" ? "新增图层" : "新增系统"} ${operation.name ?? operation.entity_id ?? ""}`;
   if (operation.op === "update_layer" || operation.op === "update_system") return `${operation.op === "update_layer" ? "修改图层" : "修改系统"} ${operation.entity_id ?? ""}：${operation.patch_fields?.join(", ") || "无字段"}`;
   if (operation.op === "delete_layer" || operation.op === "delete_system") return `${operation.op === "delete_layer" ? "删除图层" : "删除系统"} ${operation.entity_id ?? ""}`;
+  if (operation.op === "checkpoint") return "创建检查点";
   return "清空文档";
 }
 
@@ -58,6 +59,8 @@ export function HistoryPanel() {
   const document = useWorkspace((state) => state.document);
   const undo = useWorkspace((state) => state.undo);
   const redo = useWorkspace((state) => state.redo);
+  const transact = useWorkspace((state) => state.transact);
+  const isMutating = useWorkspace((state) => state.isMutating);
   const setSelection = useWorkspace((state) => state.setSelection);
   const clearSelection = useWorkspace((state) => state.clearSelection);
   const [entries, setEntries] = useState<HistoryEntry[]>([]);
@@ -87,6 +90,7 @@ export function HistoryPanel() {
   return (
     <div className="history-panel">
       <div className="history-actions">
+        <button type="button" disabled={isMutating} onClick={() => void transact([{ op: "checkpoint" }], `检查点 r${document.revision + 1}`)}>创建检查点</button>
         <button onClick={() => void undo()}>撤销</button>
         <button onClick={() => void redo()}>重做</button>
         <button onClick={() => void refresh()} disabled={loading}>{loading ? "刷新中…" : "刷新"}</button>

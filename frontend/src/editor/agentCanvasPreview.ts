@@ -98,7 +98,11 @@ function defaultStyle() {
   return { stroke: "#111827", fill: "none", stroke_width: 1.5, opacity: 1, dash: [] as number[] };
 }
 
-function materializeAddedElement(raw: Operation & { op: "add_element" }, document: Document): Element | null {
+function materializeAddedElement(
+  raw: Operation & { op: "add_element" },
+  document: Document,
+  systems: Document["systems"] = document.systems,
+): Element | null {
   const value = raw.element as Partial<Element> & { type?: Element["type"] };
   if (!value || typeof value !== "object" || typeof value.type !== "string" || !ELEMENT_TYPES.has(value.type) || typeof value.id !== "string") return null;
   const completed = {
@@ -110,7 +114,7 @@ function materializeAddedElement(raw: Operation & { op: "add_element" }, documen
     ...structuredClone(value),
   } as Element;
   if (!document.layers.some((layer) => layer.id === completed.layer_id)) return null;
-  if (!document.systems.some((system) => system.id === completed.system_id)) return null;
+  if (!systems.some((system) => system.id === completed.system_id)) return null;
   return completed;
 }
 
@@ -194,9 +198,41 @@ export function simulateAgentPreview(
 
   const original = new Map(document.elements.map((element) => [element.id, cloneElement(element)]));
   const working = new Map(document.elements.map((element) => [element.id, cloneElement(element)]));
+  const systems = new Map(document.systems.map((system) => [system.id, structuredClone(system)]));
   for (const operation of request.operations) {
+    if (operation.op === "checkpoint") continue;
+    if (operation.op === "clear_document") {
+      working.clear();
+      continue;
+    }
+    if (operation.op === "delete_system") {
+      if (!systems.has(operation.system_id)) {
+        return {
+          ok: false,
+          planId: request.planId,
+          reason: `画布预览删除不存在的系统 ${operation.system_id}`,
+          resultingElements: document.elements.map(cloneElement),
+          added: [], updated: [], deleted: [], affectedIds: [],
+        };
+      }
+      systems.delete(operation.system_id);
+      continue;
+    }
+    if (operation.op === "add_system") {
+      if (systems.has(operation.system.id)) {
+        return {
+          ok: false,
+          planId: request.planId,
+          reason: `画布预览重复新增系统 ${operation.system.id}`,
+          resultingElements: document.elements.map(cloneElement),
+          added: [], updated: [], deleted: [], affectedIds: [],
+        };
+      }
+      systems.set(operation.system.id, structuredClone(operation.system));
+      continue;
+    }
     if (operation.op === "add_element") {
-      const element = materializeAddedElement(operation, document);
+      const element = materializeAddedElement(operation, document, [...systems.values()]);
       if (!element) {
         return {
           ok: false,

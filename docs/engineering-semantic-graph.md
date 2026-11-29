@@ -43,7 +43,9 @@ REST · MCP · CLI · quality harness · Agent context
 The graph never writes. `document_content_hash` hashes exactly the engineering
 content the graph depends on (identity, connectivity, attributes, layer/system
 membership) and deliberately ignores style, so a restyle does not invalidate the
-index while any real change does.
+index while any real change does. The separate `symbol_registry_fingerprint` covers
+the catalog context that this document-only hash cannot represent; both are required
+for index freshness.
 
 ## 3. Engineering objects
 
@@ -143,8 +145,9 @@ connection is worse than an admitted unresolved one:
 | evidence | `matched_by` | outcome |
 | --- | --- | --- |
 | the candidate declares this drawing as its target (opposite direction) | `reciprocal_declaration` | resolved; a differing service is reported (`IR_CROSS_DOC_TAG_MISMATCH`) but does not reject the link |
-| several reciprocal candidates, exactly one shares the service | `reciprocal_declaration+service` | resolved, tagged as a tie-break |
-| several reciprocal candidates, none or several share the service | `ambiguous` | **not** resolved (`IR_CROSS_DOC_AMBIGUOUS`) |
+| several reciprocal candidates, exactly one shares the declared `connection_id` | `reciprocal_declaration` | resolved by explicit connection identity, including when tags are empty |
+| several reciprocal candidates, exactly one shares the service when no unique declared connection ID matches | `reciprocal_declaration+service` | resolved, tagged as a tie-break |
+| several reciprocal candidates, none or several share the declared connection ID or service | `ambiguous` | **not** resolved (`IR_CROSS_DOC_AMBIGUOUS`) |
 | no reciprocal declaration, exactly one opposite-direction candidate with the **same normalised service** | `service_convention` | resolved, labelled as a convention — and only the declaring side is credited in `declared_by_document_ids` |
 | no reciprocal declaration, several same-service candidates | `ambiguous` | **not** resolved (`IR_CROSS_DOC_AMBIGUOUS`) |
 | no reciprocal declaration, no same-service candidate (even if exactly one reverse connector exists) | `unresolved` | **not** resolved (`IR_CROSS_DOC_UNRESOLVED`) — a lone reverse connector with a different service is never paired |
@@ -184,32 +187,40 @@ must not be silently merged.
 
 `project_index` (SQLite schema v6) stores, per document: revision, content hash,
 graph hash, builder version, headline counts (including `signal_count`), the
-serialized graph, build time and who built it.
+serialized graph, build time and who built it. The graph and `ProjectIndexEntry`
+also expose `symbol_registry_fingerprint`, binding the derived evidence to the exact
+symbol definitions and ports used to build it.
 
 Freshness is explicit and two-tiered:
 
 | tier | how | claim |
 | --- | --- | --- |
-| cheap (`list_entries`, `GET /project/engineering-graph`) | compare stored revision with live revision | `fresh` — a necessary condition, not a proof |
-| verified (`get_entry`, `graph`, `POST /project/index/rebuild`) | recompute the content hash and compare | `verified_fresh` — provably current |
+| cheap (`list_entries`, `GET /project/engineering-graph`) | compare stored revision with live revision and the stored catalog fingerprint with the live registry | `fresh` — a necessary condition, not a proof |
+| verified (`get_entry`, `graph`, `POST /project/index/rebuild`) | recompute the document content hash and compare the builder and catalog fingerprint | `verified_fresh` — provably current |
 
 Staleness reasons are named (`revision_changed`, `content_hash_changed`,
-`builder_version_changed`, `document_deleted`), the project graph raises
-`IR_INDEX_STALE` / `IR_INDEX_ORPHAN`, and `graph()` repairs a stale row before
-returning it. A builder-version change invalidates every row rather than mixing
+`builder_version_changed`, `symbol_registry_changed`, `document_deleted`), the project
+graph raises `IR_INDEX_STALE` / `IR_INDEX_ORPHAN`, and `graph()` repairs a stale row
+before returning it. A builder-version change invalidates every row rather than mixing
 graphs derived by different logic — which is why the M2 identity rework (stable
 surrogate ids instead of tag-derived ids, first-class signals) bumped
 `IR_BUILDER_VERSION` to 2: every row written by the old builder is reported stale
 and rebuilt instead of being silently mixed with new-identity graphs. Rows written
 by an older builder are skipped by `find_objects` rather than guessed at.
 
+Catalog changes are detected even when the document revision is unchanged. Older rows
+whose graph has no catalog fingerprint are also reported `symbol_registry_changed`,
+never `verified_fresh`; an explicit rebuild writes the fingerprint into the existing
+`graph_json`, so this evidence upgrade requires no new database column or schema
+migration and never changes the engineering document.
+
 Cross-document links resolve off-page connectors that name a target document, and
 the connection identity they are keyed by is derived from the two stable object
 ends (`opc_conn_…`), so it survives tag/line-number renames. The declared service
 tag is a cross-check (`tag_agrees`): a resolved link whose tags disagree is
-reported (`IR_CROSS_DOC_TAG_UNMATCHED`) rather than accepted silently, and an
-unmatched or missing target is reported (`IR_CROSS_DOC_TAG_UNMATCHED` /
-`IR_CROSS_DOC_TARGET_MISSING`). Nothing is inferred from proximity or drawing
+reported (`IR_CROSS_DOC_TAG_MISMATCH`) rather than accepted silently, and an
+unmatched target is reported (`IR_CROSS_DOC_UNRESOLVED`); a missing target is
+reported (`IR_CROSS_DOC_TARGET_MISSING`). Nothing is inferred from proximity or drawing
 order.
 
 `find_objects(ref)` answers "which drawing holds `eq_…` / `equipment:p-101` /

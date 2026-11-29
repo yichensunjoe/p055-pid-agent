@@ -36,3 +36,5 @@ Starting too close to an existing connector endpoint is rejected so endpoint rec
 ## Contextual controls
 
 A compact floating toolbar appears for the current selection. Right-clicking a symbol or connector opens element-specific commands close to the pointer. Provider configuration, process context and detailed Agent results are collapsed by default so the normal Agent workflow stays focused on the instruction and automatic execution controls.
+
+Canvas selection also scopes the next Agent instruction: the planning request includes the selected elements and their directly connected connectors, with an explicit instruction to preserve unrelated elements. This is a language-modification scope, not another editing engine. The returned transaction still uses the same ghost preview, exact approval, revision history and undo/redo stack as every other governed change.

@@ -47,9 +47,9 @@ A failed request produces no partial download.
 
 ## Schedule fields
 
-Equipment and instrument rows preserve the element ID, tag, name, symbol key/name/category, layer and system IDs/names, required and connected port counts, and structured properties.
+Equipment and instrument rows preserve the element ID, tag, name, symbol key/name/category, layer and system IDs/names, required and connected port counts, and structured properties. Line rows preserve the element ID, line tag, medium, nominal diameter, routing, flow direction, layer and system, source/target endpoint descriptions, and metadata.
 
-Line rows preserve the element ID, line tag, medium, nominal diameter, routing, flow direction, layer and system, source/target endpoint descriptions, and metadata.
+Every schedule row also carries `engineering_id` and `identity_basis` from the same `EngineeringGraph` used by project queries. The report maps these identities by real drawing element IDs, never by a possibly duplicated or renamed tag. `declared` means the graph derived its stable surrogate from an authoritative ID declared in properties/metadata; `element` means no such ID was declared. A line row's `element_id` identifies one connector, while its `engineering_id` can intentionally be shared by several connectors aggregated into one pipeline. Visibility scope changes row membership, not identity. CSV keeps the previous columns in their original order and appends these two fields.
 
 ## Rule codes
 

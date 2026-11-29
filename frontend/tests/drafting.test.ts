@@ -254,6 +254,17 @@ describe("drafting metrics", () => {
     // A metric that is zero before and after is noise, not information.
     assert.equal(rows.some((row) => row.key === "duplicate_label_count"), false);
   });
+
+  it("reports annotation clipping as a hard metric", () => {
+    const before = { ...snapshot(), out_of_bounds_annotation_count: 2 };
+    const after = { ...snapshot(), out_of_bounds_annotation_count: 0 };
+    const rows = metricRows({ before, after, improvements: [], regressions: [] });
+    const clipped = rows.find((row) => row.key === "out_of_bounds_annotation_count");
+    assert.deepEqual(
+      clipped && [clipped.label, clipped.before, clipped.after, clipped.improved],
+      ["越界标注", 2, 0, true],
+    );
+  });
 });
 
 describe("drafting locks", () => {

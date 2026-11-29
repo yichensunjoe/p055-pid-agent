@@ -1,14 +1,508 @@
 # HANDOFF — P055-PID-Agent-main worktree
 
-## 当前接力
+## 当前状态（2026-11-20 —— 当前本地仪表语义下 Kimi C6 复验完成，C7 待真实工程试点）
 
-- 本树当前在 `di1-bookkeeping`（自 origin/main 切）；**DI-1（Drawing Intelligence Iteration-1，Charter §55D v1.3.0）技术阶段全部 CLOSED**：D1 定义（#91）→ D2 设计（#92）→ D3 基线（#93）→ D4 实现（#94）→ D5 评测收口（#95），main=`8edd806`，main CI 四绿（run 38209517489）。
-- **Gate 通道已迁移并换代**：权威记录源 = ChatGPT「agentcad」项目内会话；上一线程 conv `6acc341a`（满 7 轮封顶，只读归档），当前线程 conv `6acc73cb`（Turn 1/7）。项目↔会话映射以 `/Users/joe/ai/Astra/chatgpt-threads.json` 为准（reasonix 旧表仅留指向）；发消息前必须核对 location.href 含 `g-p-6a587049` 前缀 + 过闸门（聊天/GPT-6/High）。禹豫 GPT 下线程一律历史考古，严禁再发 P055 内容。
-- DI-1 交付事实：判读式 text-plan/text-edit 为唯一主力 NL 前门（plan-v2 登记为 experimental-only）；nl-source 只读端点修通刷新断链；生成回执带图面质量门禁；F-a 回流罐别名 / F-b 方位加仪表 / F-c 双口仪表挂接 / F-e 换成语法 已修通；冻结语料 S1–S6（sha256 钉住）replay 6/6 双一致；F4 延迟阈值已冻结（median≤2000ms 且 max≤5000ms，实测 870/1972）。
-- **未解除 / 待 Owner**：drawing usability 的人工评价槽位 **PENDING_OWNER**（图纸在 `reports/di1-d5/*.png|dxf`，本机可直接看；评价回填进 `evaluation.json` 前，不得宣称「用户想要的图已验证」）；WS3B / M9 Closeout / M10 FINAL ACCEPTANCE 维持 Owner 挂起；DEPLOY 未授权；M6-2B-D5（Minimal Drawing Qualification）未启动。
-- **待独立 Design Gate**：G4 泄放支路走线；vessel 端口角色默认（S2 暴露的多 process 口未点名连接）。
-- 下一步：等 Owner 人工评价回填；两个独立 Design Gate 由 Gate 明确授权后再开；不自动开新工程切片。Gate 会话满 7 轮就在 agentcad 项目主页新开并回写映射表。
+- **当前正式资格**：K2.8 Preview 使用 `kimi-for-coding`、`thinking_level=max`，通过受管 Kimi CLI 在当前引擎语义下完成真实最小 completion 与全部规划/重规划；最终报告 `reports/model-matrix-kimi-k28-preview.json` 为 **18/18、repetitions=3、failed=0、blocked=0、pass_rate=1、convergence_rate=1、accepted=true**。三个复杂整图均经 1 次重规划通过，图面 **98/97/97** 且质量问题为 0。
+- **用户修正已固化**：`instrument_tap` 固定输出本地 PI/TI/FI 指示仪，显式 pressure/temperature/flow transmitter 会按测量类型归一化，不能产生右侧信号线或悬空 signal 端口；`V101/V102` 确认为模型选择的 `separator_vessel`（立式分离/缓冲容器），不是阀门。修正图在 `reports/kimi-k28-complex-local-instruments/`，47 图元、拓扑通过、图面 97.5、质量问题为 0，PNG 已实际打开核对。
+- **矩阵闭环修复**：结果断言先在内存 staging 上验证，通过后才写 revision；事务合法但拓扑/图面断言失败会返回 `topology_assertion_failed / drafting_quality_assertion_failed` 并继续消耗有界 replan。provider 瞬时故障默认有 1 次有界重试，不计入模型 replan。
+- **历史证据**：首轮 15/18、旧语义 18/18、结果断言缺口 17/18、provider 瞬时 blocked 的报告均单独保留；当前报告只代表当前语义，不回改历史结论。
+- **回归**：完整后端 **2156 passed，5 warnings**；前端 **185 passed**、production/E2E build、浏览器 **88 passed + 1 skipped**、shared **9/9**、secrets、ruff 与 `git diff --check` 均通过。局部 `replace` 第 3 轮仍有 ANNOTATION_OVERLAP、94 分非阻断警告。
+- **下一步与边界**：C7 仍需真实工程师、真实项目、外部意见闭环和 Owner 人工批准；整体 AI-first 目标不自行恢复。继续未提交工作区，未 commit/merge/push/deploy。
 
-## 本轮（2026-10-12 收口记账）
+## 上一状态（2026-11-15 —— 紧凑阀体比例修复与完整回归完成）
 
-DI-1 五片全链合 main（#91–#95 五个 squash），CI 全绿；过程事件（两个并发测试 flake）已修复并被 Gate 归类为测试问题、无产品回归，教训固化在 `REUSE_AND_PITFALL_LOG.md` 2026-10-11/12 条目。完整过程证据：`reports/di1-definition.md`、`reports/di1-d2-design.md`、`reports/di1-d3-baseline.md`、`reports/di1-d4-evidence.md`、`reports/di1-d5/evaluation.json`、`reports/di1-closeout.md`。
+- **用户复核成立**：先前所有部件都按最长边 120 单位归一化，调节阀被放大到与吸附床、过滤器同宽。这是图例尺寸策略错误，不能用预览缩放掩盖。
+- **原生比例修复**：气路目录升级为 `2026.11-B`，主要设备最长边 120，阀体最长边 60；矢量形状、宽高、圆弧和端口同步缩放。6Q1C15 实际尺寸 **60.002 × 41.2539**，约设备半宽，保留 0.002 曲线边界余量，其他设备尺寸不变。
+- **真实出图**：同一原句、真实 TypeSafe `jev-1.14.0`、隔离数据库与本地测试审批生成 **`doc_4187724d9178` r1**。四个阀均为紧凑尺寸，完整设备名、滞留盘管、PT、DN50 保留；8 条主管段为直线，另一条内部接点折线，未改变正确拓扑。PNG 已目检，中文与标注无重叠。
+- **证据**：`.freebuff/compact-pid-acceptance/` 保存输入、预览、提交、文档、SVG、PNG、工程报表、图例质量门和 `run-summary.json`。预览为 `http://127.0.0.1:4176/`（后端 8031）。
+- **回归现状**：最终完整后端 **2144 passed，0 failed**；紧凑尺寸与布局关联 **202 passed**；前端 **185 passed**、production build 通过；真实浏览器 **88 passed + 1 conditional skip**、shared **9/9**、secrets 通过；图例质量门 **9/9，144 个可见图例**；ruff 与 `git diff --check` 通过。
+- **边界**：未知介质、管线号和其他管径仍保留警告；紧凑比例是当前气路图例规则，不冒充全行业统一尺寸。未提交、未部署、未恢复整体 AI-first 目标。
+
+## 上一状态（2026-11-15 —— 原生 P&ID 出图修复与真实局部验收完成）
+
+- **原生名称与图例**：布局和材料化共用 `engineering_label_text`，按完整 `name + tag` 测量，不再先摆位号再换文字。气路目录为 **59 类**：46 类命名设备、9 类原始块、3 类完整装配及 1 个源压力圆语义派生；选择别名恢复规范设备名，重复展开使用确定性唯一 `GEN-` 位号，不冒充原图正式位号。
+- **源拓扑与真实附件**：`gas_system_topology.json` 只按精确 symbol key 对展开已审查局部关系，含源 SHA、实际端口与句柄。氧捕集床与粒子过滤器之间补入滞留盘管，四个 6Q1C15 阀全部保留；缓冲罐 `tap_pt` 到压力变送器 `process` 是实际连接，不是孤立圆圈。
+- **路由与标注**：`deterministic-layout-rules/6` 复用端口外法线质量检查，连续无分支工艺链先对齐再选最简正交路径，不能用 direct-L 穿越设备或违反进出线方向。顶部取压附件靠近宿主。文字被设备、管线或其他文字挡住时均尝试下方/侧方/上方；DN 是绑定连接器的独立文字，缺失可见标注即拒绝。
+- **真实自然语言结果**：同一原句、真实 TypeSafe `jev-1.14.0`、隔离数据库和本地测试审批生成 **`doc_480af737d22f` r1**，共 33 图元：11 设备、9 条工艺连接、1 条取压连接、12 个文字对象。9 项原始需求全部 fulfilled；8 条主连接为直线，另一条为单折 L，PT 为短直线，DN50 可见且绑定实际管段。
+- **事务链修复**：需求账本按最终图查找原始设备间真实路径并记录展开连接 ID，不再把补全后的连接误报未兑现。材料化与 writer 对约 `1e-13` 的端口浮点残差采用同一 `1e-9` 判定，消除重复端点；失败文档保持 r0，审批不重放。
+- **验收现场**：`.freebuff/native-pid-acceptance/` 保存 `input/prepare/apply/document/drawing.svg/drawing-1x.png/engineering-report/run-summary/nl-source`。SVG 与中文 PNG 已目检，无文字重叠；PNG 使用本机 PingFang 回退，PDF 共用字体规则。最终页面为 `http://127.0.0.1:4176/`（后端 8031）。
+- **工程边界**：报表保留 9 条未知管径、9 条未知介质、10 条未知管线号及 2 个局部边界端口 warning。只有 DN50 有文字证据，其他属性未编造；局部验收不等于全行业标准、完整模型矩阵、外部工程师试点或 IFC/AFC 批准。
+- **已完成的回归**：最终代码完整后端 **2142 passed，0 failed**；前端 **185 passed** 且 production build 通过；真实浏览器 **88 passed + 1 conditional skip**；shared **9/9**；secrets 通过；图例质量门 **9/9，144 个可见图例**。ruff、production/E2E build 和 `git diff --check` 通过。
+- **工作区与目标边界**：继续 `m7-nl-remediation@8429ab0` 及既有未提交修改，未 commit/merge/push/deploy，未改冻结 benchmark/历史 DI-1 证据。完整 provider 矩阵、Linux/远端 CI 和人工正式批准未做；AI-first 整体目标仍不自行恢复。
+
+## 上一状态（2026-11-15 —— 自然语言技术实跑完成，工程复核未通过）
+
+- **工程复核结论**：用户指出设备名称与管线组织不对，复核成立。`doc_4ebc2e7693d8` 的 5 个设备 `label` 全为空，仅有本次生成的位号；每条连接均两次转向。原图同段有设备间阀门、PT、DN50 和水平主管线，且氧捕集床与粒子过滤器之间有滞留盘管。该图只能作为技术小样，不能按原图工程复现验收。
+- **必须修正的输入与验收**：氧捕集床之后应接滞留盘管再接粒子过滤器；完整设备名称和位号都要保留。主流向应简洁，直角转折只在必要接管/分支/避障/跨页时采用，不能为了 100 分删掉关键内容。`run-summary.json` 已补记 `rejected_engineering_semantics`，不再将技术通过等同于工程正确。
+- **真实自然语言试跑已完成**：使用真实 TypeSafe 最小检查与页面生成，模型返回 `jev-1.14.0`。隔离文档 `doc_4ebc2e7693d8` 为 r1，含 5 台专用设备、4 条真实端口连接和 5 个独立标签，共 14 个图元；不是 mock 或手写图纸。
+- **自然语言修正过程**：首次 `missing_selector`、第二次缓冲罐 `selector_no_match` 均保持 r0；最终按真实端口 ID 连接，预览 5 设备/4 连接、需求已兑现 9、待确认 0，再经本地测试审批写入。
+- **质量与边界**：图面检查 100 分、0 阻断，导出 SVG 目检无文字重叠；工程检查仍有 14 条 warning（4 管线号、4 管径、4 介质、2 个边界端口未连接），不冒充正式工程批准或完整施工图。
+- **现场与证据**：`.freebuff/dwg-natural-language/` 保存最终自然语言、文档、SVG、drafting report、validation 和 run-summary。8027/4175 已在后台时限到时停止，文件仍可复核；没有改动旧图库、未提交/部署，密钥未写入请求或日志。AI-first 整体目标仍不自行恢复。
+
+- **气路图例任务已完成**：`backend/agentcad/data/gas_system_symbols.json` 新增 58 类可复用图例：46 类命名设备、9 类实际使用原始块、3 类完整未封块阀门装配；不是整张 CAD 导入。每项含源 SHA、实体句柄、归一化规则与端口证据，标签/位号不嵌入图例。
+- **AI 选型保护**：专用图例通过 `metadata.match_terms` 精确选择；通用“塔、缓冲罐、仪表”等不再被专用图例抢占，原通用候选池和缺失回执保持不变。没有隐式别名或猜测迁移。
+- **共享几何修复**：修正 `symbol_paths.py` 圆弧圆心 Y 项符号，采样与包围盒两处一致；真实风机大圆弧、四组方向/大小弧、全图例边界和 SVG/DXF readback 已验收。
+- **最终验证**：后端 2125、前端 185、完整浏览器 88+1、shared 9/9、图例质量门 9/9（143 个可见图例）通过；ruff、production/E2E build、secrets 和 diff-check 通过。未更新视觉基线，未运行 Linux/远端 CI，未调用真实 provider。
+- **来源边界与下一步**：原图 128 个不可读 hatch 边界、7 个图案 hatch、104 个旋转文字限制已在文档保留；`source_boundary` 不冒充工程拓扑。后续做用户实际图面验收；AI-first 的 C6/C7 外部资格/人工试点仍按 blocked 状态等待，不自行恢复目标。
+- **既有工作区与基线**：当前为 `m7-nl-remediation@8429ab0`，基于 `origin/main@c469c0f` 的 8 个既有修复提交，另有全部未提交的 A2、A6、治理与布局改动。未 commit/merge/push/deploy；后端命令使用 `PYTHONPATH=backend`，运行时导入已确认位于本工作树。
+- **C6 离线预检已完成**：模型矩阵 CLI 可用，关联 8 项测试通过。旧 DeepSeek 报告只有 15 个局部场景且缺 typed `minimum_completion`，当前 `ModelMatrixReport` 校验失败，不能作为当前 18 场景正式资格；不得离线补写字段。本次应用户明确要求已做真实 TypeSafe 最小检查和局部生成，完整模型矩阵与正式资格仍未完成。
+- **对账失败账本补齐**：postcommit reconciliation failure 不再清空需求证据；优先保留 exact approved intent 的 requirements，否则读取失败回执中的合法账本。需求状态与对象证据仍显示在警告旁，committed revision 与语义源同步行为不变。
+- **换行空白规范化回归已补齐**：现有换行器已在测量前折叠 tabs、连续空格与 NBSP，并清理首尾空白；新增字符级宽度与幂等测试证明无需修改生产实现，后端全量 2108 通过。此前 defer 的空白测试债已关闭，布局规则未变。
+- **D5 长任务进度与恢复已完成**：自然语言生成显示服务端有效超时，支持停止等待并按请求代际丢弃迟到结果，revision 不变。普通 Agent/模型探测停止、真实 completion 状态、失败零写入与提交中断精确回读均有回归。停止不冒充服务端撤销，写入中断不盲目重试。
+- **D4 选中语言修改与手动微调已完成**：新增真实浏览器验收，证明选中设备与直连管线进入语言规划范围，未选设备不变，精确审批后写入并可撤销；属性批量修正、局部拖动、路由微调、锁与分组沿用现有事务。没有新增生产代码、第二套工具栏或撤销栈。
+- **D3 检查点与治理边界已完成**：历史面板新增“创建检查点”，以低层 `checkpoint` 操作复用同一事务、revision、历史、审计与 undo/redo，不新增存储或第二撤销栈。纯 checkpoint 保留当前 NL 语义源，ghost 预览零几何变化；检查点创建、后续编辑恢复、redo 与语义源保留均先 RED 后 GREEN。精确审批、工程变更确认及 agent 不得自行 Approved/IFC/AFC 的既有回归通过。
+- **D1 自然语言默认主工作区已完成**：右栏默认打开 Agent；自然语言出图/改图、需求账本、歧义回执、审批、质量证据与结果整体移出“模型服务与高级设置”，不再默认折叠。模型和 TypeSafe 配置仍留在高级设置。默认入口回归先 RED 后 GREEN，NL 18/18、TypeSafe 4/4 通过；四张 macOS 视觉基线经实际图像审查后更新，Linux 基线未改。
+- **A2 requirement ledger**：代码从 plan/edit、base/final spec、真实 receipts 推导 `fulfilled / undelivered / needs_confirmation / rejected`；稳定 reason code、真实对象证据、attachment/host/tap、端口 binding 与 fallback 枚举/嵌入声明均覆盖。dry-run、prepare、committed response、exact intent 和 session `nl_receipt` 使用同一份账本；apply 不重规划。
+- **完整性硬边界**：重复位号不再误报 fulfilled；无变化替换为 partial 且不能提交；committed 响应模型拒绝 malformed/重复 ID 和任何非 fulfilled 项。前端 legacy 缺字段可读，但坏行/重复 ID 会整份显式报错，不静默过滤。
+- **A6 真实完成度基准**：`reports/a6-completion-baseline.json` 由冻结 S1–S6、本地 mock、两个全新后端进程、实际提交文档回读和受控修复探针生成。当前需求覆盖 28/35（80%）、false-complete 0、静默遗漏 7（均为明确拒绝的 S2）、首稿质量通过 **3/4**、确定性文字重叠修复 5/5、人工修正 0、replay 6/6。S3 已提交且质量 100；S4 首稿恢复通过。人工 usability 仍 `PENDING_OWNER`，该报告不是正式达标宣称。
+- **Wave 2 当前改善**：水平相向端口小幅错位先对齐再路由，归一化端口保留源精度并有移动碰撞守卫。派生仪表 tap 在标注前进入统一 `plan.routing`，材料化复用同一绕行并精确回绑；路由回退只允许首/末段进入所服务节点，与最终画布校验一致。`LAYOUT_RULES_VERSION=deterministic-layout-rules/5`，`SYMBOL_GEOMETRY_CATALOG_DIGEST_VERSION=m7-symbol-geometry-catalog-digest/2`。
+- **长文本布局修复**：Unicode 宽字符与多行高度共用同一测量规则；polish、drafting、M7 几何和材料化均在摆放前换行。换行宽度持久化，重复处理幂等；远端引线复用、更新或删除，不再累积。SVG `tspan`、DXF 逐行实体、前端画布与选择框一致；drafting 引擎为 v3。前端选择框不再使用独立的 CJK 正则，而使用与后端 Unicode 15.0.0 W/F 等价的区间表；全码位对拍 1,114,112 项、0 差异。
+- **越界与 CAD 根因**：文字无法容纳时先选择画布内候选，仍有越界则产生 `ANNOTATION_OUT_OF_BOUNDS` error、硬指标与前端可见行。新规则通过 M4 显式增量声明登记，历史冻结 JSON 未改；同时修正 CAD 文字基线上/下方包围盒写反的问题。
+- **选择器与治理回归**：shared 真实后端 NL prepare→本地测试审批→exact-intent apply→撤销/重做通过。修复组合选择器“侧面出口”词尾破坏，同时保留“侧面进口”的名称区分能力；A6 的本地测试审批不构成正式工程批准。
+- **既有治理与生命周期**：保留 selector remap、precommit、selected-only、terminal closeout、approval replay 拒绝、postcommit committed 事实、切图竞态处理与 undo/redo semantic source；普通 Harness session 不受一次性 NL closeout 影响。
+- **真实浏览器证据**：真实 drafting preview→apply 以 `getBoundingClientRect()` 检查长中文标签、边界注释两两不重叠且不越界，并验证二次整理无新增操作。shared 无 NL route interception，真实后端 + 本地 mock provider 完成出图 r1 → 改图 r2 → 撤销 r3 → 重做 r4。
+- **D5 断线恢复**：NL apply 响应丢失后，前端回读目标文档与当前 semantic source；仅当 revision 恰好为 `expected_revision + 1` 且 source revision/spec digest 与批准 intent 完全一致时恢复为已提交并同步画布。无法证明时明确报告结果未知，不重放审批、不伪造成功。
+- **C4 局部修复已完成**：直接对比回归中，人工标注漂移触发 `redraw_target_drift`，整图重绘安全拒绝且不写 revision；精确审批后的局部修复仅改变目标标注、其他元素逐项不变，最终越界消失。审批消费、session 完成、undo/redo 和审计链通过；未改冻结 corpus，未把单场景证据冒充全领域 coverage promotion。C4 按任务表证据关闭。
+- **D2 审查证据已完成**：NL 预览、待审批与提交回执复用同一 semantic-diff 引擎，ghost 画布显示 before/after；`nlImpactScope` 分离直接与一跳关联对象，截断明确提示。非 dry pending 通过 `preview_transaction_evidence` 对同一内存 after 运行 `DraftingEngine`，质量回执绑定目标 revision、分数与阻断项；提交后读取真实 revision。需求账本、视觉预览、影响范围和质量证据均已进入真实 shared 出图/改图/撤销重做，自动检查不冒充正式批准。D2 已关闭。
+- **启动与表单时序修复**：`loadWorkspace` 过期响应不再覆盖用户已选 document，但仍更新共享 documents/symbols/settings；影响分析逐版本合并 before/after 连接，避免退化 after 擦除旧端点。放置表单以 `name` + `FormData` 在确认/跳过时读取当前 DOM，不再依赖可能过期的 React state；空新字段省略、初始字段清空保留。临时 trace/debug 日志未留在代码中。
+- **B2 MCP 高层入口**：`draw_text_plan` / `edit_text_plan` 现有 REST 请求、响应模型已抽到 `nl_surface_models.py`，registry 改为真实 typed schema 并声明 MCP；MCP 复用同一路由处理函数与 governed writer，session/audit surface 为 mcp。真实新进程 stdio + 本机 System One mock 验证 dry-run 保持 r0、测试审批后出图 r1、改图 r2、审计链有效；重放与 stale source 拒绝。新增 `get_nl_source` 复用 REST 同一 handler/typed model；stdio 新进程重连后读取 r1/digest，驱动下一编辑 dry-run 且文档不变，读取本身零审计。`apply_deterministic_drafting` 新增 `DraftingApplyToolInput`（显式可选 session_id）与 `DraftingApplyResult`（applied、preview、真实 TransactionResult），stdio 已验证实际修复 r2、两项操作、session 绑定和审计链；权限与写路径未变。`apply_auto_layout` 同型接入可选 session_id 与 `AutoLayoutApplyResult`；真实 stdio 节点去重叠为 0、r2、两项操作和审计链均通过。`apply_agent_transaction` 显式要求 session_id/approval_id，并以 `AgentTransactionApplyResult` 返回 assessment 与真实 TransactionResult；stdio 精确审批消费、session 完成、真实 out→suction 连接和审计均通过。`apply_compiled_agent_transaction` 对应的 MCP `apply_transaction_v2` 已显式登记 session_id/approval_id，并复用 `TransactionResult`；stdio 审批消费、session 完成、r1 和审计均通过。`repair_finding` 未授权写入已封住：orchestrator 新增可选 RepairWrite，MCP 用 Harness 原子提交并消费审批；Registry/实际 schema 均要求 session_id/approval_id，preview 不写，重放拒绝。`create_document` 复用 `CreateDocumentRequest`，stdio 名称/尺寸/metadata 与审计通过。B2 高价值工具契约终审已完成。
+- **B1 语义边界复核完成**：既有 `DiagramSpec` 在原始 payload 上递归拒绝 x/y、宽高、canvas 和 waypoints，并以 `extra=forbid` 防止未知字段绕过；adapter 前后 semantic digest 相等，连接缺失会改变 digest。124 项关联回归通过，因此关闭 B1，未重复新增实现。
+- **B2 PDF/DXF 导出**：新增只读 `export_document`，复用 REST handler，返回真实字节的 base64、源 revision、SHA-256、文件名与 page/entity/layer 元数据；不接收输出路径、不写工程状态。REST 响应以 `X-PID-Agent-Revision` 绑定实际源版本。MCP 会话验证 PDF readback、DXF 与 REST 字节一致、稳定错误和零写入，stdio 新进程 PDF 一页 readback 通过。B2 终审已完成。
+- **B2 项目 ZIP 导出**：新增只读 `export_project_package`，输入带时区 evaluation 与完整成员 pins；复用 M12 打包器和漂移拒绝，返回前独立 `verify_project_package`。MCP 与 REST ZIP 字节一致，stale pin 拒绝且审计不变；真实 stdio 新进程导出 2 成员包、SHA-256 与 package verifier 均通过。项目 readiness 仍只是证据，不是正式批准。
+- **B3 布局质量已完成**：回流排名与仪表走廊缺陷已修复，规则版本 `deterministic-layout-rules/5`。全部可提交冻结场景无图面 issue，双新进程 digest、结果与元素一致；冻结 corpus SHA-256 未变。终审另验证元素/区域/请求锁、锁定连接器、分支 junction 与跨线处理，227 项关联回归通过；B3 按任务表证据关闭，未为继续开发而改算法。
+- **B4 直线管段局部插入已完成**：新增 `insert_inline_symbol`，复用语义事务与精确审批，不建立第二条写路径。按真实 in/out 端口而不是图例外框居中，生成两段真实端口连接并保留原流向、介质、样式、系统、图层和 `main_route_id`；共享 normalizer 仅对操作推导的新 connector ID 保留已验证直线。成功场景未涉及对象逐项不变；锁定、斜线、过短和无清晰路由均拒绝且零写入。真实 stdio 验证 r2、四项低层操作、审批消费、session 完成、审计有效与人工备注保留。首版不支持多段折线或任意形状；既有 NL redraw 及其 `redraw_target_drift` 保护保持不变。
+- **C1 required_loops 对账切片完成**：需求账本新增 `kind="loop"`，按声明顺序检查相邻连接和最后一个节点回到第一个节点的闭合边。真实断环 fixture 输出 `loop_not_closed` 与缺失的 `el_recycle → el_ar_tank`，只补该边后输出 `loop_closed` 和 `cn_1/cn_2/cn_4`；真实 `TypesafeSpecEditor` 第二句编辑仍保留闭环回执。无定义、重复节点等无效定义为 `loop_definition_invalid`。
+- **C1 双端口 utility 对账切片完成**：新增 `kind="utility"`，只对图例同时具有 in/out utility 端口且 spec 至少使用一个的设备生成要求。完整链路必须为 `OPC IN → utility_in → 设备 → utility_out → OPC OUT`，逐边核验真实端口角色、off-page 图例方向和介质；`utility_incomplete / utility_boundary_invalid / utility_medium_missing / utility_medium_invalid` 均阻止 complete。完整、缺侧、错边界、空/process 介质及真实第二句编辑均通过回归。
+- **C1 取压连接度对账完成**：`AgentTransactionAssessment` 新增 typed `requirements`，与 NL ledger 共用 `RequirementLedgerEntry`。每个 `instrument_tap` 在最终内存文档上按真实 `node` 端点验收度数 3，证据只含实际触碰 junction 的连接，不误计根阀到仪表后段；后续删除支管会返回 `connection_degree_mismatch`、assessment invalid 且 revision 不变。MCP compile 同步返回该回执。
+- **C1 主工艺边界对账完成**：`system_boundary` 按 flow direction 遍历 process-compatible、非仪表连接，要求每个 OPC IN 到达某个 OUT、每个 OUT 能从某个 IN 到达；直接缺边与互不相连分别返回 `system_boundary_invalid / system_boundary_incomplete`，失败不写 revision。utility-only OPC 被排除在主工艺规则之外，完整 cooling-air 链不再误报。C1 的设备/类型/位号/端口、度数、utility、loop 与主边界证据齐全，按任务表关闭。
+- **C2 跨文档与断引用校验完成**：语义编译复用 canonical validation 与 `project_index`，在候选文档及实时 target 文档上检查 critical endpoint/IR identity、重复 tag、空或不存在 target、缺失反向 OPC、同向及歧义配对；typed issue 带真实 element/object IDs，拒绝且零写入。双向 target、相反方向和双方相同且唯一的 `connection_id` 可显式消歧，catalog 与修复建议已同步。重复位号负例继续由低层 governed writer 构造；曾误入 benchmark AST 的 fallback 已完全撤回，V3 digest 恢复 `96b999fa…c10f`，corpus SHA 保持 `5a2450d9…93742`。显式 `SafeDelete(detach)` 保持冻结契约，read-only 仍报 dangling；改变它需独立 Design Gate/corpus migration。C2 按任务表关闭。
+- **B5 报表共享工程身份切片完成**：设备表、管线表和仪表索引通过 `object.element_ids` 映射同一 `EngineeringGraph`，每行新增 `engineering_id / identity_basis`，不从 tag 反推或新建第二套对象身份。重复 tag、隐藏图元、declared ID 改名稳定性、visible/all scope、JSON/CSV 和前端按工程 ID 筛选均覆盖；管线 element ID 是单段图元，工程 ID 可对应多段聚合管线。生成报表不写工程状态，前端类型同步。B5 整体仍在进行，项目规则、端口约束和其余权威查询待继续。
+- **B5 显式图例迁移切片完成**：新图例可在 `metadata.migrations` 声明旧 key 与端口映射，`migration_for` 只读返回 `SymbolMigration`，`get/exists` 不把旧 key 当隐式别名。重复/活跃来源以 `SYMBOL_MIGRATION_CONFLICT` 拒绝，未知目标端口以 `SYMBOL_MIGRATION_PORT_INVALID` 拒绝。迁移复用 `replace_symbol`，真实历史图验证连接端口重映射、连接 ID、属性、SVG 和 undo/redo；关联 222 项通过，历史 `pressure_transmitter` 仍缺失，隐藏图例语义不变。未为内置目录添加猜测性映射。
+- **B5 目录感知的项目索引 freshness 完成**：`EngineeringGraph` 与 `ProjectIndexEntry` 新增 `symbol_registry_fingerprint`，复用现有 `graph_json`，不新增数据库列。cheap listing 同时比较 revision 与已存目录指纹，verified 再核对文档 hash/builder；目录变化即使 revision 不变也触发 `symbol_registry_changed` 和重建。缺指纹旧行只能 stale，显式 rebuild 后 verified_fresh，工程 revision 不变；关联 191 项、项目索引 23 项通过，列表每次只计算一次目录指纹。
+- **B5 终审完成**：项目规则分层与来源、端口方向/选择/歧义、迁移、共享身份、跨文档和历史缺失语义均有真实证据，178 项关联测试通过。真实 MCP `inspect_validation_profile` 返回 38 条内置规则、64 位规则包指纹及 release policy；无参数，不能改规则或 waiver。`validate_document` 已绑定文档、规则包、目录指纹和评估时刻。B5 按任务表关闭，未为关闭而新增功能。
+- **C3 语义 + 图面双检查完成**：`get_drafting_report` 返回 typed `pid-agent.drafting-report`、gate/findings/ports/crossings/junctions/locks；`validate_document` 同时运行 diagram-quality、EngineeringGraph 与工程报表。真实 MCP 负例检出文字重叠/越界、穿设备、非桥接交叉及悬空端点，正例 `gate=100`、validation errors=0、drafting findings=0，revision 均不变；关联 239 项通过。Agent 文档明确按 issue code/element IDs 局部修复，不看总分代替检查，不新建重复检查器。
+- **C5 导出与 readback 完成**：真实 A3 PDF 一页经 pypdf/liteparse 与 120dpi `pdftoppm` 检查，可见文字、P-100-001、图框、标题栏与设备图形完整，隐藏内容未泄漏，无裁切/重叠/黑方块；DXF 14 实体/2 图层、Unicode 和管线 LWPOLYLINE 通过独立 ezdxf audit。项目 ZIP 5 成员与 readiness 经独立 verifier，stale pins/状态漂移拒绝成立。关联 103+9 项通过，临时产物已删除，未新增导出代码。
+- **C6 模型矩阵绑定最小 completion**：矩阵开始先复用 `test_provider`，typed `minimum_completion` 记录方式、可用性、耗时与消息；preflight 失败时不执行任何场景，accepted 还需重复 3 次全通过。两个本地候选各通过 18 个场景，含 49 元素复杂图，corpus/结果一致，证明可替换与工具契约，不冒充真实模型能力认证。外部真实候选模型正式资格待执行，C6 保持进行中。
+- **最终验证**：后端 **2108 passed**；ruff 通过；前端 **185 passed**；production 与 E2E build 通过；本地全量浏览器 **88 passed + 1 conditional skip**；shared **9/9**；MCP stdio 出图/重连读源/改图/修复与布局 apply 审批审计链、inline 插入、PDF 与项目 ZIP 导出通过；E2E secrets 与 `git diff --check` 通过。默认 8000 被既有进程占用，浏览器验收使用文档化端口覆盖 8011/4174，没有停止该进程。未运行 Linux/远端 CI，也未调用真实 provider。
+- **复核**：A2 与布局 reviewer 的 Important 均已用 RED→GREEN 测试关闭；S3、断线恢复、越界文字修复、Unicode 对齐、D2、MCP NL 接线与导出由作者以失败回归和完整测试自审，没有额外委派 reviewer。C2 由作者自审，三个断引用场景与多候选消歧均先 RED 后 GREEN，定向 134 项及完整回归通过。B5 共享身份切片由作者自审，三个 JSON/CSV/declared provenance 用例先 RED 后 GREEN，关联 135 项通过；声明的外部 ID 不被误当作最终代理 engineering_id。图例迁移切片由作者自审，四个迁移/冲突/端口用例先 RED 后 GREEN；目录 freshness 两个用例先 RED 后 GREEN，缺指纹旧行不会冒充 verified_fresh。原附件文档 ID 在两个本地库均不存在，因此不宣称对历史附件原位修复。完整浏览器曾暴露 `item-properties` 与 delayed open 的偶发竞态；本轮用 trace 定位并修复共享启动代际、before/after 端点合并和表单提交旧状态，调试日志已移除，最终全绿。
+- **交付现场**：除既有 A2 文件外，必需的新文件还包括 `backend/agentcad/a6_completion.py`、`backend/agentcad/nl_surface_models.py`、`backend/agentcad/export_surface_models.py`、`backend/tests/test_a6_completion.py`、`reports/a6_completion_benchmark.py`、`reports/a6-completion-baseline.json`、`frontend/e2e/annotation-layout.spec.ts` 与 `docs/superpowers/` 下实施计划。不能只交付 commit range。
+- **下一步（外部恢复条件）**：B2/B3/B4/B5/C1/C2/C3/C4/C5 与 D1–D5 已关闭，C6 与 C7 无法由本地 mock 或文档操作完成。恢复 C6 需要明确的真实 provider 调用授权及目标 endpoint/model/凭据；恢复 C7 需要真实工程师、真实项目试点、外部意见与人工批准，A6 人工 usability 仍需 Owner 评价。B4 首版仅覆盖单条水平/垂直管段；S2 端口角色默认不得猜测。冻结语料与历史 DI-1 证据不得改写，Linux/远端验收另行验证。
+
+## 近期轮次
+
+### 2026-11-20 · 当前本地仪表语义下 Kimi C6 最终复验完成
+
+- 最终报告 `reports/model-matrix-kimi-k28-preview.json` 为 **18/18、三轮、零失败/阻塞、accepted=true**；三个复杂整图图面 **98/97/97** 且零质量问题，本地仪表语义已绑定真实模型资格。
+- 结果断言失败改为内存 staging 校验后继续有界 replan；provider 瞬时故障默认 1 次重试且不计入模型 replan。17/18 与 blocked 历史报告保留，未改写失败证据。
+- 完整后端 2156、前端 185、浏览器 88+1、shared 9/9、secrets、ruff、build、diff-check 通过；局部 replace 第 3 轮仍有 94 分标注重叠非阻断警告。
+- C7 仍需真实工程师试点和 Owner 人工批准；未提交、未部署、未恢复整体 AI-first 目标。
+
+### 2026-11-16 · 仪表支路改为本地指示仪
+
+- 用户复核指出 PT/TE 不应显示右侧带信号线的 transmitter；确认 `V101/V102` 是 `separator_vessel`（立式分离/缓冲容器），不是阀门。`instrument_tap` 现在固定输出本地 PI/TI/FI 指示仪，显式 transmitter 输入由编译器归一化，不能产生右侧信号线或悬空 signal 端口。
+- 压力、温度、流量三组显式 transmitter 回归先 RED 后 GREEN；关联 53 项通过。修正图在 `reports/kimi-k28-complex-local-instruments/`，47 图元、拓扑通过、图面 97.5、质量问题为 0，PNG 已实际打开核对。
+- 前端 185、production/E2E build 与浏览器 88+1 已通过；完整后端与 shared 验收进行中，未提交、未部署。
+
+### 2026-11-16 · Kimi C6 正式验收完成
+
+- 最终真实报告为 18/18、三轮、零失败/阻塞、pass_rate=1、convergence_rate=1、accepted=true；K2.8 Preview（`kimi-for-coding`）与 max 思考强度、真实最小 completion 均已绑定，C6 关闭。
+- 三个复杂整图均经 1 次重规划通过，图面 97.5/97/97.5 且零质量问题；首轮 15/18 报告保留，未改写历史。
+- 完整后端 2151、前端 185、浏览器 88+1、shared 9/9、secrets、ruff、build、diff-check 通过。replace 第 2/3 轮各有 94 分标注重叠警告，作为非阻断余项保留。
+- 下一步仅为 C7 真实工程师试点和 Owner 人工批准；未提交、未部署、未恢复整体 AI-first 目标。
+
+### 2026-11-16 · Kimi C6 首轮失败定位与复杂场景复验
+
+- 首轮真实矩阵完成，15/18、accepted=false；局部三轮全过，复杂整图三轮均失败，原始报告另存为 `reports/model-matrix-kimi-k28-preview-initial.json`。
+- 根因包括真实矩阵缺 OPC peer/连接身份和固定 ID 不完整；已在规划前补齐，回归先 RED 后 GREEN。最小节点重叠接入既有 DraftingEngine，整图重排方案已撤回。
+- 修正后的复杂单场景经 1 次重规划通过，图面 97.5、质量问题为 0；最终完整 18 场景三轮矩阵已启动，C6 未关闭。
+- 完整后端 2151、前端 185、浏览器 88+1、shared 9/9、secrets、ruff、diff-check 通过；未提交、未部署。
+
+### 2026-11-16 · Kimi C6 后端接入与真实冒烟
+
+- 通过 Kimi CLI 受管登录接入 K2.8 Preview（`kimi-for-coding`）与 max 思考强度，不导出密钥；新增后端/思考参数、planner factory 和报告审计字段，接入回归 31 项通过。
+- 真实最小 completion 与 5 个局部场景全部通过；单次 repetitions=1 不接受为正式资格。完整 18 场景三轮矩阵运行中，C6 尚未关闭，C7 仍需真实工程师与 Owner 验收。
+- 静态检查通过；完整后端/浏览器回归进行中，未提交、未部署、未恢复整体目标。
+
+### 2026-11-15 · 紧凑阀体比例修复
+
+- 用户指出阀门过大，核对发现所有部件统一归一化为最长边 120，导致调节阀与主设备同宽。改为主要设备 120、阀体 60，圆弧和端口同步缩放，目录版本 `2026.11-B`。
+- 同一原句真实生成 `doc_4187724d9178` r1，四个阀均为 60.002 × 41.2539；完整名称、PT、DN50 和正确拓扑保留，PNG 与实际页面均已复核。
+- 后端 2144、关联 202、浏览器 88+1、shared 9/9、secrets、图例质量门 9/9（144）、前端 185/build/ruff/diff-check 均已通过。未提交、未部署、未恢复整体目标。
+
+### 2026-11-15 · 原生 P&ID 出图与真实局部验收
+
+- 完成 name+tag 统一测量、59 类图例、局部源拓扑展开、真实 PT/DN50、唯一生成位号、端口方向保护、连续工艺链对齐与全方向标注候选；未依赖提示词补全。
+- 修复需求路径血缘、重复生成位号、材料化浮点重复端点和 Cairo 中文 PNG 字体。实际失败均先保留，再以回归证明修复，不改冻结证据。
+- 同一原句真实 TypeSafe 生成 `doc_480af737d22f` r1，33 图元、9 需求 fulfilled；SVG/PNG 目检无重叠。证据在 `.freebuff/native-pid-acceptance/`。
+- 后端 2142、前端 185、浏览器 88+1、shared 9/9、secrets、图例质量门 9/9（144）已通过；ruff/build/diff-check 通过。未知工程属性和边界仍明示，未提交、未部署、未恢复整体目标。
+
+### 2026-11-15 · 用户工程复核与 P&ID 画法对照
+
+- 对照原 DWG 与生成结果：5 个设备 `label` 全空，4 条连接各两次转向；原图有设备间阀门、PT、DN50 和水平主管线，且氧捕集床与粒子过滤器之间有滞留盘管。技术小样不能作为原图工程复现。
+- 查阅 ISO 10628-1 与 PIP PIC001 示例：P&ID 要保留设备功能/类型、标识和管道信息，主流向清楚，并 `Minimize dog legged lines`；直角转折只在必要接管、分支、避障或跨页时使用。
+- `run-summary.json` 已补记 `rejected_engineering_semantics`，修正“图面 100 分即画对”的错误口径。后续先补拓扑与可见名称，再按原图和工程画法验收，不继续追求分数掩盖信息缺失。
+- 复核文件与图片保存在 `/tmp/pid-references/`；未提交、未部署，原在线验收服务已到时停止。
+
+### 2026-11-15 · DWG 自然语言真实引擎试跑
+
+- 从原图连续净化段形成自然语言，使用真实 TypeSafe（`jev-1.14.0`）和隔离后端/代理，不调用 mock、不写旧图库；先通过最小真实调用检查。
+- 首次连接缺 selector、第二次曲面罐方位不匹配均保持 r0；最终用真实端口 ID 完成预览与本地测试审批，生成 `doc_4ebc2e7693d8` r1：5 设备、4 连接、14 图元。
+- 图面 100 分、0 阻断，SVG 目检无文字重叠；另有 14 条工程属性/边界 warning，明确不作为施工级完成。
+- 证据在 `.freebuff/dwg-natural-language/`：输入、最终文档、SVG、drafting report、validation、run-summary。保留本地服务 8027/4175 供用户查看，未提交、未部署、未泄露密钥。
+
+### 2026-11-14 · 气路 DWG 部件图例逐项提取与接入
+
+- 高保真转换用户 DWG（9757 个原生图元），逐项保留 46 类命名设备、9 类原始块和 3 类完整未封块阀门装配，共 58 类；源 SHA、块名/标签、实体句柄和端口证据均可追溯。
+- 图例文字、位号、长管线与邻近仪表不固化进 shape；真实端口保留来源类型，未证明方向不写成 in/out。未封块碎片不冒充独立部件。
+- 专用目录使用 `match_terms` 避免泛称抢占；完整后端曾因此出现 7 个选型回归，已通过精确选择修复，不是隐藏图例或改写历史证据。
+- 修复共享 SVG 圆弧圆心 Y 项符号及风机弧向，覆盖四种组合、真实源弧和 DXF readback；冻结旧路径点集逐项保留。
+- 最终后端 2125、前端 185、浏览器 88+1、shared 9/9、图例质量门 9/9 通过；ruff/build/secrets/diff-check 通过，未提交、未部署、未调用真实 provider。
+
+### 2026-11-14 · AI-first 目标外部阻塞审计
+
+- A、B、D 与 C1–C5 已有完成证据，C6 外部资格和 C7 真实项目试点仍未完成；本地已无可诚实代替这些验收的开发动作。
+- 最近完整证据为后端 2108、前端 185、浏览器 88+1、shared 9/9，ruff/build/secrets/diff-check 通过；未调用真实 provider。
+- 多轮复核后确认阻塞不是代码失败，而是缺少真实 provider 授权/配置、真实工程师试点与 Owner 人工评价；目标标记 blocked 而非 complete。
+
+### 2026-11-14 · 换行空白规范化回归补齐
+
+- 现有实现已在测量前折叠 tabs、连续空格与 NBSP，并清理首尾空白；新增字符级测试验证逐行宽度不越界、二次换行幂等。
+- 无生产代码缺口，未改布局规则；后端全量 2108、ruff 与 diff-check 通过，未调用真实 provider。
+- 本轮由作者自审，无额外 reviewer；该项已知 Minor 已关闭，C6 外部资格与整体目标继续。
+
+### 2026-11-14 · postcommit 对账失败需求账本补齐
+
+- 对账失败恢复优先保留 exact approved intent 的需求账本，否则读取失败回执中的合法 requirements；不再随 pending/result 一并清空。
+- 新断言先证明账本不可见，修复后已兑现 3、需求文本和 `el_V_101/el_P_101/cn_1` 对象证据均可见；committed revision 与语义源同步行为不变。
+- 前端 185、全量浏览器 88+1、shared 9/9 通过，production build/secrets/diff-check 通过；后端生产代码未变，未调用真实 provider。
+- 本轮由作者自审，无额外 reviewer；该已知 Minor 已关闭，C6 外部资格与整体目标继续。
+
+### 2026-11-14 · C6 外部资格离线预检
+
+- `model-matrix --help` 可用，关联模型矩阵 8 项测试通过；CLI 支持 3 次重复、复杂整图、密钥环境变量引用与 JSON 输出，文档已给出获授权后的命令。
+- 旧 DeepSeek 记录 `accepted=true`，但只有 15 个局部场景且缺 typed `minimum_completion`，当前 `ModelMatrixReport` 校验失败，不能替代当前 18 场景资格，未离线补写字段。
+- 未调用真实 provider、未读取或输出密钥；C6 保持进行中，正式资格仍需明确授权与目标配置后重新执行。
+
+### 2026-11-14 · D5 长任务进度、取消与恢复
+
+- 自然语言生成显示服务端有效超时；停止等待会 abort 请求并推进代际，迟到结果不落图、不产生审批面板或 revision，普通 Agent 与模型探测原有停止能力保持不变。
+- 新增回归先证明无停止入口、再证明超时未显示，最后均转绿；关联浏览器 25 项、后端 27 项通过。取消不冒充服务端撤销，提交响应丢失仍按 revision/spec digest 精确回读。
+- 前端 185、全量浏览器 88+1、shared 9/9 通过，build/secrets/diff-check 通过；后端生产代码未变，沿用同代码全量 2107 证据；未调用真实 provider。
+- 本轮由作者自审，无额外 reviewer。D5 按任务表关闭，下一步 C6 外部资格；整体目标继续，未提交。
+
+### 2026-11-14 · D4 选中语言修改与手动微调证据复核
+
+- 新增真实浏览器验收：选中设备与直连管线进入语言规划上下文，未选设备不变；精确审批后写入并撤销恢复，规划本身不写 revision。
+- 属性批量修正、局部拖动、路由微调、锁与分组复用现有事务；关联 15 项通过，无生产代码缺口，未新增第二套工具栏或撤销栈。
+- 前端 185、全量浏览器 87+1、shared 9/9 通过，build/secrets/diff-check 通过；后端生产代码未变，沿用同代码全量 2107 证据；未调用真实 provider。
+- 本轮由作者自审，无额外 reviewer。D4 按任务表关闭，下一步 D5；C6 外部资格与整体目标继续，未提交。
+
+### 2026-11-14 · D3 检查点与治理边界
+
+- 历史面板新增“创建检查点”，低层 `checkpoint` 复用同一事务/revision/历史/审计/undo；纯 checkpoint 保留 NL 语义源，ghost 预览零几何变化，不新增数据库结构或第二撤销栈。
+- 检查点创建与恢复、语义源保留和预览三条回归均先 RED 后 GREEN；关联后端 102+37 项、浏览器工作区 6 项与正式发布 2 项通过。
+- 全量后端 2107、前端 185、浏览器 86+1、shared 9/9 通过，ruff/build/secrets/diff-check 通过；冻结 corpus SHA 未变，未调用真实 provider。
+- 裁定：检查点是显式 revision 标记，不建立任意版本分支；恢复使用现有 undo/redo。D3 按任务表关闭，下一步 D4；C6 外部资格与整体目标继续，未提交。
+
+### 2026-11-14 · D1 自然语言默认主工作区
+
+- 右栏默认 Agent；自然语言出图/改图、需求账本、歧义回执、审批、质量证据与结果整体移出高级设置，模型与 TypeSafe 配置仍保留在高级设置。
+- 默认入口回归先 RED 后 GREEN；NL 18/18、TypeSafe 4/4，后端 2105、前端 184、全量浏览器 85+1、shared 9/9 通过，ruff/build/secrets/diff-check 通过。
+- 四张 macOS 视觉基线经实际图像审查后更新，Linux 基线未改；冻结 corpus SHA 保持 `5a2450d9…93742`，未调用真实 provider。
+- 本轮由作者自审，无额外 reviewer。D1 按任务表关闭，下一步 D3；C6 外部资格与整体 AI-first 目标保持未完成，未提交。
+
+### 2026-11-14 · C6 模型矩阵绑定最小 completion
+
+- 矩阵开始先复用 `test_provider`，typed `minimum_completion` 记录生成方式、可用性、耗时与消息；preflight 失败时零场景执行，accepted 还需重复 3 次全通过。
+- 两个本地候选各通过 18 个场景，含 49 元素复杂图，corpus 与结果一致，证明可替换及工具契约，不冒充真实模型能力认证。
+- 两个新用例先 RED 后 GREEN，关联 52 项通过；后端 2105、前端 184、浏览器 84+1、shared 9/9、ruff/build/secrets/diff-check 通过，corpus SHA 未变，未调用真实 provider。
+- 本轮由作者自审，无额外 reviewer。C6 外部正式资格待执行，保持进行中；下一步 D1，整体 AI-first 目标不关闭，未提交。
+
+### 2026-11-14 · C5 导出与 readback 终审完成
+
+- A3 PDF 一页经 pypdf/liteparse 和 120dpi `pdftoppm` 检查，文字/图号/图框/标题栏完整，隐藏内容未泄漏，无裁切、重叠或黑方块；临时产物已删除。
+- DXF 14 实体/2 图层及管线 LWPOLYLINE 通过独立 ezdxf audit；项目 ZIP 5 成员经 verifier，pins/状态漂移拒绝成立。
+- 关联 103+9 项通过；全量后端 2103、前端 184、浏览器 84+1、shared 9/9、ruff/build/secrets/diff-check 通过，corpus SHA 未变，未调用真实 provider。
+- 本轮由作者自审，无额外 reviewer。C5 按任务表关闭，下一步 C6；整体 AI-first 目标继续，未提交。
+
+### 2026-11-14 · C3 语义与图面双检查终审完成
+
+- 复用既有 `get_drafting_report` 与 `validate_document`，真实 MCP 负例检出文字重叠/越界、穿设备、非桥接交叉和悬空端点，返回 stable issue code/element IDs，未新建检查器。
+- 正例 `gate=100`、validation errors=0、drafting findings=0；负例 gate 拒绝且 revision 不变。两次探针假设错误均先查实际端口/输出，不改生产代码。
+- 关联 239 项通过；全量后端 2103、前端 184、浏览器 84+1、shared 9/9、ruff/build/secrets/diff-check 通过，corpus SHA 未变，未调用真实 provider。
+- 本轮由作者自审，无额外 reviewer。C3 按任务表关闭，下一步 C5；整体 AI-first 目标继续，未提交。
+
+### 2026-11-14 · B5 终审与关闭
+
+- 既有项目规则分层/来源、端口方向/选择/歧义、迁移、共享身份、跨文档与历史缺失语义均有证据，终审 178 项通过，无新增实现。
+- 真实 MCP `inspect_validation_profile` 返回 38 条内置规则、64 位规则包指纹与 release policy；无参数，不能修改规则或 waiver，已接入 Agent 文档。
+- 全量后端 2103、前端 184、浏览器 84+1、shared 9/9、ruff/build/secrets/diff-check 通过；corpus SHA 未变，未调用真实 provider。
+- 本轮由作者自审，无额外 reviewer。B5 按任务表关闭，下一步 C3；整体 AI-first 目标继续，未提交。
+
+### 2026-11-14 · B5 目录感知的项目索引 freshness 完成
+
+- `EngineeringGraph` 与 `ProjectIndexEntry` 绑定 `symbol_registry_fingerprint`，复用 `graph_json`，无数据库 schema 迁移；缺指纹旧行只能 stale。
+- cheap freshness 同时比较 revision 与目录指纹，verified 再核对文档 hash/builder；目录变化即使 revision 不变也触发 `symbol_registry_changed` 和重建，工程 revision 不变。
+- 两个新用例先 RED 后 GREEN，关联 191 项通过；后端 2103、前端 184、浏览器 84+1、shared 9/9、ruff/build/secrets/diff-check 通过，corpus SHA 未变，未调用真实 provider。
+- 本切片由作者自审，无额外 reviewer。下一步项目规则与端口约束终审及 B5 关闭评估；整体 AI-first 目标继续，未提交。
+
+### 2026-11-14 · B5 显式图例迁移切片完成
+
+- 新图例通过 `metadata.migrations` 声明旧 key 和端口映射，`migration_for` 只读返回迁移证据；`get/exists` 不生成隐式别名，未添加内置猜测映射。
+- 冲突/活跃来源、无效声明和未知目标端口在加载时拒绝；迁移复用 `replace_symbol`，真实历史图验证连接 ID、属性、端口重映射、SVG 和 undo/redo。
+- 四个新用例先 RED 后 GREEN，关联 222 项通过；后端 2101、前端 184、浏览器 84+1、shared 9/9、ruff/build/secrets/diff-check 通过，corpus SHA 未变，未调用真实 provider。
+- 本切片由作者自审，无额外 reviewer。历史缺失/隐藏语义不变；B5 的项目规则、端口约束补齐和其余权威查询继续，整体目标不关闭，未提交。
+
+### 2026-11-14 · B5 报表与工程图共享身份切片完成
+
+- 设备/管线/仪表报表按真实图元映射同一 `EngineeringGraph`，新增 `engineering_id / identity_basis`；不以 tag 关联，不建立第二套对象模型。
+- 重复 tag、隐藏图元、declared ID 改名稳定性、visible/all scope、JSON/CSV 和前端按工程 ID 筛选均覆盖；管线单段 element ID 与聚合 engineering_id 明确区分。
+- 三个新后端用例先 RED 后 GREEN，关联 135 项通过；后端 2097、前端 184、浏览器 84+1、shared 9/9、ruff/build/secrets/diff-check 通过，corpus SHA 未变，未调用真实 provider。
+- 本切片由作者自审，无额外 reviewer。B5 的图例升级迁移、项目规则、端口约束和其余权威查询继续；整体 AI-first 目标不关闭，未提交。
+
+### 2026-11-14 · C2 跨文档与断引用校验完成
+
+- 语义编译复用 canonical validation 与 `project_index` 新鲜候选/对端图，critical endpoint/IR identity、重复 tag、空或不存在 target、无反向 OPC、同向和歧义配对均返回对象定位并拒绝且零写入。
+- 双向 target 与相反方向可正常配对；多个候选由双方相同且唯一的 `connection_id` 消歧，不用伪造标签或唯一候选猜测，catalog/修复建议同步说明。
+- 误改 benchmark AST 的 fallback 已撤回，V3 digest 与 corpus SHA 均恢复/保持冻结值；`SafeDelete(detach)` 未被顺手改契约，后续禁用须独立 Design Gate。
+- 定向 134 项、后端 2094、前端 184、浏览器 84+1、shared 9/9、ruff/build/secrets/diff-check 通过；未调用真实 provider。
+- 本切片由作者自审，无额外 reviewer。C2 按任务表关闭，下一步 B5；整体 AI-first 目标继续，未提交。
+
+### 2026-11-14 · C2 重复位号写路径校验切片完成
+
+- 语义编译复用 canonical `TAG_DUPLICATE`，返回真实 element IDs、assessment invalid 且零写入；MCP compile 同步可见，未另写重复位号规则。
+- 8 个 intentional duplicate-tag 负例基线改由低层 compiler + 同一 annotation polish + governed apply 构造，生产拒绝未放宽，frozen conclusions 未改变。
+- 关联 27 项及负例 32 项通过；后端 2089、前端 184、浏览器 84+1、shared 9/9、ruff/build/secrets 通过，未调用真实 provider。
+- 本切片由作者自审，无额外 reviewer。critical topology、broken off-page 与其他 invalid reference 待完成，C2 与整体目标继续，未提交。
+
+### 2026-11-14 · C1 需求满足对账完成与浏览器焦点竞态修复
+
+- `system_boundary` 按 flow direction 验证主工艺有向路径，直接缺边与互不相连分别拒绝，MCP compile 同步返回真实路径证据；utility-only OPC 不误报。
+- 完整路径、断链、删除直接边界、utility-only 四类回归通过；失败均不写 revision。C1 的设备/类型/位号/端口、度数、utility、loop 与主边界验收关闭。
+- 浏览器偶发错误标签定位到 50ms 延迟 focus/select 抢走正在填写的字段；改为挂载时 `autoFocus`，原断言不变，诊断日志/hook 全部移除。
+- 原属性用例连续 32 次通过；后端 2088、前端 184、浏览器 84+1、shared 9/9、ruff/build/secrets/diff-check 通过，未调用真实 provider。
+- 本切片由作者自审，无额外 reviewer。下一步 C2 与 B5，整体 AI-first 目标继续，未提交。
+
+### 2026-11-14 · C1 取压连接度对账完成
+
+- `AgentTransactionAssessment` 新增 typed `requirements`，与 NL ledger 共用同一 `RequirementLedgerEntry`，没有第二套证据模型。
+- 每个 `instrument_tap` 在最终内存文档上只统计真实 `node` 端点，期望度数 3；不误计根阀到仪表后段，后续删除支管返回 `connection_degree_mismatch` 且零写入。
+- 成功/删除支管回归先红后绿，MCP compile 响应同步证明 `connection_degree_satisfied` 和真实连接 IDs；关联 22 项通过。
+- 后端 2084、前端 184、浏览器 84+1、shared 9/9、ruff/build/secrets 通过；未调用真实 provider。
+- 本切片由作者自审，无额外 reviewer。主工艺/其他系统边界仍待完成，C1 与整体目标继续，未提交。
+
+### 2026-11-14 · C1 双端口 utility 对账切片完成
+
+- 只对同时具有 in/out utility 端口且实际使用至少一个的设备生成要求，不向无关设备强加公用工程连接。
+- 按 `OPC IN → utility_in → 设备 → utility_out → OPC OUT` 核验真实端口角色、off-page 图例方向和非空非 process/instrument 介质。
+- 完整、缺侧、错边界、空/process 介质均产生明确对象证据和稳定非完成码；原成功/缺侧回归先红后绿，真实第二句编辑保留 `utility_connected`。
+- 关联 42 项、后端 2082、前端 184、浏览器 84+1、shared 9/9、ruff/build/secrets 通过；未调用真实 provider。
+- 本切片由作者自审，无额外 reviewer。连接度和主工艺/其他系统边界仍待完成，C1 与整体目标继续，未提交。
+
+### 2026-11-14 · C1 required_loops 对账切片完成
+
+- 发现真实 `loop_cover_gas` 只有前向链，缺少 `el_recycle → el_ar_tank`；spec/adapter 保留 loop 声明不等于闭环已兑现。
+- 需求账本按有序相邻边及首尾闭合边生成 `loop_closed / loop_not_closed / loop_definition_invalid` 回执，列出真实 connection IDs 和缺失边。
+- 原断环回归先红后绿，只补回流边后闭环；真实 `TypesafeSpecEditor` 第二句编辑保留回执，关联 265 项通过。
+- 后端 2079、前端 184、浏览器 84+1、shared 9/9、ruff/build/secrets 通过；未调用真实 provider。
+- 本切片由作者自审，无额外 reviewer。C1 的 utility、连接度和系统边界仍待完成，整体目标继续，未提交。
+
+### 2026-11-14 · B4 直线管段局部插入完成
+
+- 新增 `insert_inline_symbol`，复用 `apply_agent_transaction` 和精确审批，一次编译为新设备与两段真实端口连接，不整图重画。
+- 失败回归定位到图例外框中心与真实端口不一致、共享 normalizer 二次绕行；改为按端口中点定位、方向点积/叉积验收，并仅保留本操作推导的直线 ID。
+- 锁定、斜线、过短与无清晰路由拒绝且零写入；成功场景其他对象逐项不变。真实 stdio 验证 r2、审批消费、session 完成、审计有效和人工备注保留。
+- 后端 2077、前端 184、浏览器 84+1、shared 9/9、关联 130 项通过，ruff/build/secrets/diff-check 通过；未调用真实 provider。
+- 本切片由作者自审，没有额外委派 reviewer；未发现遗留 Critical/Important。B4 按单条水平/垂直管段范围关闭，整体 AI-first 目标继续，未提交。
+
+### 2026-11-14 · B3 macro layout 终审完成
+
+- 冻结全部可提交场景无图面 issue，双新进程 digest/outcome/元素一致，冻结 corpus 未改。
+- 回流排名与仪表走廊缺陷已修复；元素/区域/请求锁、锁定连接器、junction 与跨线行为均有直接验证。
+- 227 项关联回归通过，完整后端 2073 项通过；B3 按证据关闭，不再为继续开发而改算法。
+- 下一步 B4 人工改动保护，整体 AI-first 目标继续，未提交。
+
+### 2026-11-14 · C4 局部修复与整图重绘的直接对比
+
+- 人工移动 M7 标注造成越界，`apply_redraw` 按 `redraw_target_drift` 拒绝且不写 revision；没有绕过人工改动保护去做对比。
+- 精确审批后的局部修复只改目标标注、其他元素逐项不变，越界消失，r5 的 undo/redo 与审计链通过；审批消费、session 完成。
+- 既有 bounded repair 与关联 172 项回归通过；后端 2073、前端 184、浏览器 84+1、shared 9/9、ruff/build/secrets 通过。
+- C4 按任务表证据关闭；不宣称全领域 coverage promotion。下一步 B3 终审和 B4 人工改动保护，整体 AI-first 目标继续，未提交。
+
+### 2026-11-14 · B2 高价值工具契约终审完成
+
+- `create_document` 复用 `CreateDocumentRequest`，stdio 名称、画布尺寸、metadata 与审计通过；泛型输入不再掩盖可用字段。
+- 终审已覆盖创建、NL 重连读源、语义/低层事务、自动布局、确定性整理、受控修复和 PDF/DXF/项目 ZIP；审批参数与真实事务结果均可消费。
+- 后端 2072、前端 184、浏览器 84+1、shared 9/9、ruff/build/secrets/diff-check 通过，未调用真实 provider；B2 按证据关闭。
+- 后续转 B3/C4 图面与局部修复、B4 人工改动保护和其余 AI-first 任务；不关闭整体目标，未提交。
+
+### 2026-11-14 · 修复 MCP 未授权写入的治理闭环
+
+- 实测无 session/approval 的 `repair_finding` 可直接修复到 r4；根因是 orchestrator 绕过 Harness 直接写 DocumentService。
+- 新增可选 `RepairWrite` 注入，MCP 先按 finding intent 授权，最终写入通过 `harness.apply_authorized` 原子提交并消费审批；Registry/实际 schema 均要求审批参数。
+- 未批准保持 r1，preview 零写，批准后修复提交 r2、undo/redo 到 r4，审批消费、session 完成、重放拒绝；关联 151 项回归通过。
+- stdio 最终签名全流程与审计链通过，未调用真实 provider。B2 继续剩余契约终审，整体目标不关闭。
+
+### 2026-11-14 · B2 低层受控事务 MCP typed apply 契约
+
+- `apply_compiled_agent_transaction` 对应的 `apply_transaction_v2` 已显式登记 session_id/approval_id，返回复用真实 `TransactionResult`，无额外包装。
+- 失败回归先因审批参数缺失而红；修复后 r1、单项操作、结果解析与审批消费通过，关联 38 项回归通过。
+- stdio 完成精确审批、session 完成、r1 和审计校验；未调用真实 provider。B2 继续剩余契约终审，整体目标不关闭。
+
+### 2026-11-14 · B2 语义事务 MCP typed apply 契约
+
+- `apply_agent_transaction` 输入显式包含必需的 session_id/approval_id，输出为 `AgentTransactionApplyResult(applied, assessment, TransactionResult | None)`；审批和编译链未改。
+- 失败回归先因缺少两个审批参数而红；修复后真实 out→suction 连接、r2、结果模型解析通过，关联 37 项回归通过。
+- stdio 完成精确 intent 审批、审批消费、session 完成、r2 和审计校验；未调用真实 provider。B2 继续剩余契约终审，整体目标不关闭。
+
+### 2026-11-14 · B2 自动布局 MCP typed apply 契约
+
+- `apply_auto_layout` 的输入新增可选 session_id，输出收敛为 `AutoLayoutApplyResult(applied, preview, TransactionResult | None)`；原布局算法、allow 权限与写路径不变。
+- 失败回归先因 schema 缺 session_id 而红；修复后真实节点去重叠、r2、TransactionResult 解析通过，关联 35 项回归通过。
+- 真实 stdio 验证 schema、session 绑定、重叠 0、r2 两项操作和审计链；未调用真实 provider。B2 继续剩余契约终审，整体目标不关闭。
+
+### 2026-11-14 · B2 确定性整理 MCP typed apply 契约
+
+- 审计发现 apply 输入漏登记 session_id、输出仅为泛型 object；新增 apply 专用输入与 `DraftingApplyResult`，保持原 Harness、allow 权限和唯一写路径不变。
+- 失败回归先因 schema 缺 session_id 而红；修复后真实文字重叠整理、r2 和 TransactionResult 解析通过，关联 61 项回归通过。
+- 真实 stdio 完成 schema 发现、session 绑定、r2 应用、两项操作与审计校验；未调用真实 provider。B2 继续核查自动布局等剩余契约，整体目标不关闭。
+
+### 2026-11-14 · B3 相向仪表取压的宏观走廊
+
+- S4 的罐右出、液位计左入在当前位置需要四折线；纯几何证明把仪表移到宿主外侧两个 stub 后，原路由器可稳定形成两折线。
+- 材料化新增 attachment-aware 水平对齐，复用 governed 端口解析，保持 `tap_level → lower` 和拓扑；新增完整材料化与碰撞负例，均先红后绿，规则版本 `/5`。
+- 冻结双新进程全部 digest/outcome/元素一致；所有可提交场景无图面 issue，S3 100、S4/S6 99.75。
+- 后端 2066、前端 184、浏览器 84+1、shared 9/9、ruff/build/secrets/diff-check 通过；B3 与整体 AI-first 目标继续，未提交。
+
+### 2026-11-14 · B3 回流环后继排名与多余绕行修复
+
+- 真实 S6 证明两节点回流环的第二个节点与后继 V-102 同 rank，触发换 lane/reflow 和四折线；改为按前驱 SCC 节点数推进后继 rank。
+- 新排名回归先红后绿；`LAYOUT_RULES_VERSION=deterministic-layout-rules/4`。S6 保持真实端口与四连接，99.75、图面 issue 0，cn_4 warning 消失；S4 既有 tap warning 不混改。
+- 冻结 S1–S6 双新进程 digest/outcome/元素完全一致；后端 2064、前端 184、浏览器 84+1、shared 9/9、ruff/build/secrets/diff-check 通过。
+- 验收曾误并行写共享 `dist`，已停止无效运行、确认并清理其测试子进程，再串行验收；未改应用代码掩盖测试问题。整体 AI-first 目标继续，未提交。
+
+### 2026-11-14 · B2 MCP 语义源重连读取
+
+- 新增只读 `get_nl_source`：共享 `NlSourceResult`，复用 REST 同一 handler，登记 registry/surface；不猜 revision/digest，不以历史源替代当前源。
+- 失败回归先证明工具缺失，再验证空源、真实出图、新 MCP server 读取坐标并准备下一编辑；读取前后文档、历史、审计不变。
+- 真实 stdio 双进程完成 r1 出图、重连读取、含 V-102 的 dry-run 改图预览，文档保持 r1、审计链有效；未调用真实 provider。
+- 撤销/重做未直接暴露 MCP：现有人工 undo/redo 未把审批消费与历史写入原子合并，避免新增可重放的治理旁路。
+
+### 2026-11-14 · B3 S6 回流端口朝向误报修复
+
+- 以真实三步出图读取端口、法线和路由，定位 `cn_2` 并非端口/流向错误，而是质量规则把折线端点总位移误当进出方向。
+- 新增先红后绿的 S6 几何回归与直线反向端口负例；仅水平直线检查相向端口，折线仍验实际首末段，没有删规则或降阈值。
+- 冻结 S1–S6 真实复核：S6 四连接完整、revision 3、99.25 且通过；S2 仍明确拒绝端口歧义；冻结 corpus 未改。
+- 后端 2062、前端 184、浏览器 84+1、shared 9/9、ruff/build/secrets 通过；B3/C4 与整体 AI-first 目标继续，未提交。
+
+### 2026-11-14 · D2 精确 after 质量证据闭环
+
+- `preview_transaction_evidence` 让 semantic diff 与内存 after 共用同一事务；非 dry pending 对 after 运行 DraftingEngine，质量回执绑定目标 revision、分数、gate 与阻断项。
+- 待审批和提交结果均展示自动图面检查证据，明确不等于正式批准；格式异常显式报警，dry-run 空质量契约不变。
+- 后端回归证明 pending 读取含 V-101/P-101 的 after 而真实文档仍为 r0；真实 shared 展示、审批、出图、撤销/重做通过。
+- 后端 2060、前端 184、浏览器 84+1、shared 9/9、ruff/build/secrets 通过；D2 已关闭，整体 AI-first 目标不关闭，未提交。
+
+### 2026-11-14 · D2 影响范围与启动/表单时序修复
+
+- 待审批页新增直接/一跳关联影响范围，复用真实 semantic diff 与 ghost after；逐版本合并连接端点，截断明确提示，未关联对象不误报。
+- 修复 `loadWorkspace` 过期响应覆盖显式切图及共享图例丢失；表单确认/跳过改为 `FormData` 读当前 DOM，保留空字段与清空语义。
+- 新增纯函数退化回归和真实浏览器影响范围用例；属性用例重复 8 次、最终前端 184、浏览器 84+1、shared 9/9，构建/secrets 通过；未提交。
+- D2 保持进行中：验证证据展示待补；整体 AI-first 目标不关闭。
+
+### 2026-11-13 · B2 MCP 项目 ZIP 导出
+
+- 新增 `export_project_package`：显式 evaluation_as_of + 完整成员 pins，复用 M12 打包/漂移守卫，返回前独立 verifier；不新增写路径。
+- 回归证明 MCP/REST ZIP 字节一致、stale pin 拒绝、审计不变；真实 stdio 新进程导出 2 成员包，SHA-256 与 package verifier 通过。
+- 后端 2059、前端 183、浏览器 83+1、shared 9/9、ruff/build/secrets 通过；未提交。B2 与整体 AI-first 目标继续保持进行中。
+
+### 2026-11-13 · B2 MCP PDF/DXF 导出与字节身份
+
+- 新增只读 `export_document`：复用既有 PDF/DXF handler，返回 base64、实际源 revision、SHA-256、文件名和 renderer 元数据；不写文档、不接收输出路径。
+- MCP 会话验证 PDF 解码、DXF 与 REST 字节一致、无效 viewport 稳定拒绝和零工程写入；真实 stdio 新进程完成一页 PDF readback。
+- 后端 2058、前端 183、浏览器 83+1、shared 9/9、ruff/build/secrets 通过；首轮一次 `item-properties` 偶发失败在原样单用例与全量重跑中通过，未改代码/测试；未提交。
+- B2 保持进行中：项目包等剩余能力仍需核查；整体 AI-first 目标不关闭。
+
+### 2026-11-13 · B1 模型语义输出边界复核
+
+- 确认既有 raw-payload 几何拒绝、strict models、adapter 无损语义 digest 与负方回归已满足 B1，无需重复开发。
+- `test_m7_diagram_adapter.py`、`test_m7_deterministic_placement.py`、`test_m7_layout_identity.py` 共 124 项通过；任务表关闭 B1，仅更新文档，未改生产代码。
+
+### 2026-11-13 · B2 外部 Agent MCP 自然语言出图/改图
+
+- 新增 MCP `draw_text_plan` / `edit_text_plan`，共享 REST typed request/result 与同一路由执行链，不复制规划、不新增写入旁路；registry 与 surface contract 同步登记。
+- 四条失败回归先红后绿：工具/schema、dry-run 零写、精确审批提交与重放拒绝、第二句改图及 stale source 拒绝。
+- 真实 stdio 新进程 + 本机 mock 验证 dry-run r0、审批后出图 r1、改图 r2、审计链有效；后端 2057、前端 183、浏览器 83+1、shared 9/9、ruff/build/secrets/diff-check 通过；未提交。
+- B2 保持进行中：其余设备、连接、布局、检查、导出工具的一致性尚未因此自动完成；整体 AI-first 目标不关闭。
+
+### 2026-11-13 · D2 待审批 NL 画布 before/after 预览
+
+- 将待审批 exact-intent transaction 接入既有 ghost preview；新增/删除/更新对象直接叠加到画布，可定位受影响对象，提交后撤下。
+- 模拟器补齐 NL `clear_document`、系统删除/重建和新增系统内对象支持；全部只在内存中执行，原图不改变。
+- 真实浏览器验证待审批时出现“待审批自然语言预览”、r1 尚未同步，确认后 ghost 消失。前端 183、浏览器 83+1、shared 9/9、构建通过；后端本轮无改动；未提交。
+
+### 2026-11-13 · D2 NL 审批接入真实 semantic diff
+
+- 复用现有 preview/history diff，NL dry-run、pending 和 committed 均带同一事务的工程变更证据；不改变 approval intent，不新增写入面。
+- 前端以中文新增/删除/修改/重排展示位号；M7 `properties.tag` 成为显示名回退。改图回归证明未涉及的 V-101/P-101 不被误报为新增。
+- 后端 2053、前端 182、本地浏览器 83+1 skip、shared 9/9 通过。D2 保持进行中：visual diff 与更完整影响范围仍待补；未提交。
+
+### 2026-11-13 · 前后端 Unicode 文字宽度对齐
+
+- 用 `A⌚🙂` 暴露前端手写 CJK 正则低估 W/F 字符的问题；前端改为内嵌后端 Unicode 15.0.0 的 W/F 区间表，多行高度公式不变。
+- 全码位对拍 1,114,112 项、0 差异；新增回归先红后绿。没有引入依赖或修改全局 TypeScript 配置。
+- 前端 181、production/E2E build、本地浏览器 83+1 skip、shared 9/9 通过；后端本轮无改动，沿用当前树 2051 全量证据；未提交。
+
+### 2026-11-13 · C4 越界文字的局部确定性修复
+
+- 补齐 `ANNOTATION_OUT_OF_BOUNDS` 的真实对象 ID；M5 planner 新增单文字处理器，以最小网格位移移回画布，过大则拒绝。
+- 真实 repair/oracle 验证只改变目标文字，保留其它文字，apply/undo/redo 证据完整；关联 123 项、后端全量 2051 项通过。
+- 冻结 corpus 未改，未注册新 operator，不宣称 coverage promotion；C4 在任务表中保持“进行中”。B4 的整份 redraw 边界需另案设计，不直接换成元素补丁。
+
+### 2026-11-13 · NL 写入断线后的真实状态恢复
+
+- 真实浏览器用 `route.fetch()` 让后端提交 r1，再 `abort()` 丢弃响应；修复前页面只有 `Failed to fetch`，修复后恢复正常提交结果、画布和语义源。
+- 仅接受当前 revision=`expected_revision+1` 且 source revision/spec digest 与批准 intent 完全一致；其它情况报告结果未知，不重放审批。
+- 前端 180、production/E2E build、本地浏览器 83+1 skip、shared 9/9 通过；后端本轮无改动，沿用当前树 2050 全量证据；未提交。
+
+### 2026-11-13 · S3 派生引线与标注统一几何
+
+- 将 resolved attachment tap 在标注前送入统一正交路由；标注读取包含 tap 的全部线段，材料化复用已校验路径并精确回绑，缺路径直拒。
+- 修复路由回退与最终校验不一致：仅首段可离开 source、末段可进入 target，中间段不得穿回本体；未知路由仍报错。
+- A6：S3 真实提交、质量 100、无文字压线/端口出口错误；S4 首稿通过；首稿质量从 1/4 升至 3/4，覆盖仍 28/35，false-complete 0，修复 5/5，replay 6/6。
+- 全量证据：后端 2050、前端 179、浏览器 83+1 skip、shared 8/8；S2 不猜 vessel 默认端口，留独立 Design Gate。
+
+### 2026-11-13 · Wave 2 端口对齐与精度修复
+
+- 用真实 A6 S1 复现 12 单位微段；在材料化阶段按相向水平端口对齐，而非用短折线掩盖。
+- 修复归一化端口过早舍入导致的写入器精确锚点误差；新增对齐后碰撞守卫，会撞其它节点时放弃移动。
+- A6 首稿质量通过从 0/4 提升到 1/4，false-complete 0、修复探针 5/5、replay 6/6；S3/S4/S2 仍待处理。
+- 最终证据：后端 2045、前端 179、本地浏览器 83+1 skip、shared 8/8；所有改动未提交。
+
+### 2026-11-13 · A6 冻结完成度基准
+
+- 复用冻结 S1–S6，不改语料和历史 DI-1 报告；新增纯指标投影、真实 HTTP runner、本地 mock 和受控文字重叠修复探针。
+- 当轮基线：覆盖 80%、false-complete 0、静默遗漏 7、首稿质量通过 0/4、修复 5/5、人工修正 0、replay 6/6。
+- 修复 mock 候选选择、pending approval exact-intent 重发与组合端口选择器问题；所有评测仅 loopback。
+- 当轮证据：后端 2042、前端 179、本地浏览器 83+1 skip、shared 8/8；所有改动未提交。
+- 下一步进入 Wave 2；人工 usability 评价仍待 Owner，整体目标不完成。
+
+### 2026-11-13 · 长文本布局复核收口
+
+- 关闭重复 polish 改行/移动、leader 累积、drafting/M7 未换行、垂直裁切和浏览器证据不足五项 Important。
+- 修复首次 relayout 回滚后要等下一次请求才重试的问题；仅在被回滚时重试，成功排布不重复执行。
+- 新增画布内候选与 `ANNOTATION_OUT_OF_BOUNDS` 错误；M4 采用显式增量声明，不重写历史基线。
+- 当轮证据：后端 2030、前端 179、本地浏览器 83+1 skip、shared 8/8；所有改动未提交。
+- 下一步恢复 A6 frozen 完成度基准，不把本次布局修复当作整体目标完成。
+
+### 2026-11-13 · A2 requirement ledger 与长文本布局
+
+- 完成逐要求状态、原因码、对象证据、API/intent/session/UI 闭环； reviewer 的 5 个 Important 均已用测试关闭。
+- 修复长中文标签与自由注释的宽度低估、无换行、重叠和越界；多行文本仍是单一可编辑对象。
+- 当轮完整证据：后端 2021、前端 178、本地浏览器 82+1 skip、shared 8/8；全部改动未提交。
+- 下一步是 A6 frozen 完成度基准，不把 A2 或本轮布局修复当作整体目标完成。
+
+## 上一状态（2026-10-12 —— DI-1 技术阶段 CLOSED，人工评价仍待 Owner）
+
+- DI-1 D1–D5（#91–#95）已合 main@8edd806，main CI 四绿；自然语言 text-plan/text-edit 为主力 NL 前门，plan-v2 为 experimental-only。冻结语料 S1–S6 replay 6/6，双一致，延迟阈值 median≤2000ms、max≤5000ms（实测 870/1972）。
+- 当时未解除：drawing usability 人工评价槽位 PENDING_OWNER；WS3B / M9 Closeout / M10 FINAL ACCEPTANCE 挂起；DEPLOY 未授权；G4 泄放支路与 vessel 端口角色默认需独立 Design Gate。
+- 历史 Gate 会话与过程证据以 `reports/di1-*` 为准，不因本轮 AI-first Wave 1 收尾而改写。

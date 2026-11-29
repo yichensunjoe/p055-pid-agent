@@ -54,3 +54,11 @@ frontend/test-results/
 frontend/playwright-report/
 !frontend/e2e/visual.spec.ts-snapshots/*.png
 credentials*
+
+# External research corpora (large binaries & nested git clones; keep SOURCES.md tracked)
+research_examples/external-pid-corpus/*
+!research_examples/external-pid-corpus/SOURCES.md
+
+# Local agent scratch / learning state
+.learnings/
+.superpowers/

@@ -235,7 +235,7 @@ function renderElement(element: Element, symbols: Map<string, SymbolDefinition>)
   if (element.type === "polyline" || element.type === "connector") return <polyline points={element.points.map((point) => `${point.x},${point.y}`).join(" ")} {...style} />;
   if (element.type === "rectangle") return <rect x={element.x} y={element.y} width={element.width} height={element.height} rx={element.corner_radius} {...style} />;
   if (element.type === "circle") return <circle cx={element.center.x} cy={element.center.y} r={element.radius} {...style} />;
-  if (element.type === "text") return <text x={element.position.x} y={element.position.y} fontSize={element.font_size} textAnchor={element.anchor} fill={element.style.stroke} opacity={element.style.opacity}>{element.text}</text>;
+  if (element.type === "text") return <text x={element.position.x} y={element.position.y} fontSize={element.font_size} textAnchor={element.anchor} fill={element.style.stroke} opacity={element.style.opacity}>{element.text.split("\n").map((line, index) => <tspan key={index} x={element.position.x} dy={index === 0 ? 0 : Number((element.font_size * 1.35).toFixed(6))}>{line}</tspan>)}</text>;
   if (element.type === "junction") {
     return <g>
       <circle cx={element.position.x} cy={element.position.y} r={element.radius} fill={element.style.stroke} stroke={element.style.stroke} opacity={element.style.opacity} vectorEffect="non-scaling-stroke" />
@@ -385,11 +385,7 @@ function boundsFor(element: Element): Bounds {
   if (element.type === "line") return { x1: Math.min(element.start.x, element.end.x), y1: Math.min(element.start.y, element.end.y), x2: Math.max(element.start.x, element.end.x), y2: Math.max(element.start.y, element.end.y) };
   if (element.type === "rectangle") return { x1: element.x, y1: element.y, x2: element.x + element.width, y2: element.y + element.height };
   if (element.type === "circle") return { x1: element.center.x - element.radius, y1: element.center.y - element.radius, x2: element.center.x + element.radius, y2: element.center.y + element.radius };
-  if (element.type === "text") {
-    const width = Math.max(element.font_size, element.text.length * element.font_size * 0.6);
-    const offset = element.anchor === "middle" ? width / 2 : element.anchor === "end" ? width : 0;
-    return { x1: element.position.x - offset, y1: element.position.y - element.font_size, x2: element.position.x - offset + width, y2: element.position.y + element.font_size * 0.3 };
-  }
+  if (element.type === "text") return rectForElement(element);
   if (element.type === "symbol") return { x1: element.position.x, y1: element.position.y, x2: element.position.x + element.width, y2: element.position.y + element.height };
   if (element.type === "junction") return { x1: element.position.x - element.radius, y1: element.position.y - element.radius, x2: element.position.x + element.radius, y2: element.position.y + element.radius };
   const xs = element.points.map((point) => point.x);
@@ -1748,7 +1744,7 @@ export function EditorCanvas({ agentPreview = null, focusRequest = null, command
 
   return <div ref={shellRef} className="editor-canvas-shell" data-testid="editor-canvas-shell">
     {agentPreview ? <div data-testid="agent-preview-badge" className={`agent-canvas-preview-badge ${agentSimulation?.ok ? "valid" : "invalid"}`}>
-      <div><strong>Agent 画布预览</strong><span>{agentSimulation?.ok ? `${agentSimulation.affectedIds.length} 个受影响元素` : agentSimulation?.reason || "无法生成预览"}</span></div>
+      <div><strong>{agentPreview.planId.startsWith("nl-") ? "待审批自然语言预览" : "Agent 画布预览"}</strong><span>{agentSimulation?.ok ? `${agentSimulation.affectedIds.length} 个受影响元素` : agentSimulation?.reason || "无法生成预览"}</span></div>
       <button type="button" onClick={fitPreview} disabled={!agentSimulation?.ok || !agentSimulation.affectedIds.length}>定位预览</button>
     </div> : null}
     {selectedElements.length ? <div data-testid="canvas-floating-toolbar" className="canvas-floating-toolbar" onPointerDown={(event: React.PointerEvent<HTMLDivElement>) => event.stopPropagation()}>

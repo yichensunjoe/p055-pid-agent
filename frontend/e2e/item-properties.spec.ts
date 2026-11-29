@@ -18,7 +18,7 @@ test("pops up dedicated property dialog with preset dropdowns on item placement 
   const canvas = page.getByTestId("editor-canvas");
 
   // 1. Place a Valve
-  await page.getByRole("button", { name: "截止阀" }).click();
+  await page.getByRole("button", { name: "截止阀 globe_valve", exact: true }).click();
   await canvas.click({ position: { x: 300, y: 250 } });
 
   const valveDialog = page.getByRole("dialog", { name: /放置 截止阀/ });

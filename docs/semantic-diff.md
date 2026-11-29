@@ -169,7 +169,30 @@ Semantic Diff therefore carries a `truncated` flag and preserves the full known 
 
 Future large-project audit storage may remove this limitation by storing dedicated diff rows or immutable event records.
 
-## 9. Current guarantees
+## 9. NL review integration
+
+Natural-language preview, pending-approval and committed responses may carry `semantic_diff` derived from the
+same governed transaction. Preview and pending responses use `preview_transaction_evidence` (the existing
+`preview_transaction_semantic_diff` remains its diff-only wrapper) and write nothing; committed responses derive
+the diff from actual revision history. The field is review evidence, not part of the approval intent or a new
+model judgment. The UI translates it to Chinese add/delete/update/reroute actions instead of asking the reviewer
+to read low-level operations. M7 symbols use `properties.tag` as a display-name fallback, so the reviewer sees
+engineering tags rather than internal element IDs.
+
+Pending NL approvals also project the exact approved transaction into the existing ghost-canvas preview:
+added, deleted and updated objects remain visible as before/after overlays, with affected-object count and
+fit-to-preview. The preview simulator handles `clear_document` and system delete/re-add operations only in
+memory; a `checkpoint` operation is a no-op there, matching its unchanged engineering geometry. The simulator
+neither mutates the source document nor replaces the governed writer. Confirmation, rejection or
+a document switch removes the pending overlay.
+
+The review panel separates direct changes from one-hop connected objects using both before/after connector
+versions, and warns when a truncated diff makes that analysis incomplete. Non-dry pending responses additionally
+run the deterministic drawing-quality check on the same in-memory after document returned by
+`preview_transaction_evidence`; the receipt binds its target revision, score, gate verdict and blocker codes.
+Dry-run quality remains empty, and neither pending nor committed quality evidence is a formal approval.
+
+## 10. Current guarantees
 
 The tests verify that:
 
@@ -182,7 +205,7 @@ The tests verify that:
 7. historical diff can be queried by revision;
 8. known safety-relief deletion receives a critical risk hint.
 
-## 10. Next integration
+## 11. Next integration
 
 The next step is T0.5 Audit / Provenance.
 

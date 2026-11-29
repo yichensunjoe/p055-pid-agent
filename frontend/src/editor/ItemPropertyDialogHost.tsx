@@ -71,11 +71,6 @@ export function ItemPropertyDialogHost() {
     if (!request) return;
     setLabel(request.options.initialLabel ?? "");
     setProperties(request.options.initialProperties ?? {});
-    const timer = window.setTimeout(() => {
-      labelInputRef.current?.focus();
-      labelInputRef.current?.select();
-    }, 50);
-    return () => window.clearTimeout(timer);
   }, [request]);
 
   useEffect(() => {
@@ -100,19 +95,28 @@ export function ItemPropertyDialogHost() {
     setProperties((prev) => ({ ...prev, [key]: value }));
   };
 
-  const submit = (event?: FormEvent) => {
-    event?.preventDefault();
-    finishActive({
-      label: label.trim(),
-      properties: { ...properties },
-    });
+  const readCurrent = (form: HTMLFormElement): ItemPropertyResult => {
+    const data = new FormData(form);
+    const initial = options.initialProperties ?? {};
+    const currentProperties: Record<string, string> = {};
+    for (const field of schema.fields) {
+      const value = String(data.get(field.key) ?? "");
+      if (value || Object.hasOwn(initial, field.key)) currentProperties[field.key] = value;
+    }
+    return {
+      label: String(data.get("label") ?? "").trim(),
+      properties: currentProperties,
+    };
   };
 
-  const skipAndPlace = () => {
-    finishActive({
-      label: label.trim(),
-      properties: { ...properties },
-    });
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    finishActive(readCurrent(event.currentTarget));
+  };
+
+  const skipAndPlace = (event: { currentTarget: HTMLButtonElement }) => {
+    const form = event.currentTarget.form;
+    if (form) finishActive(readCurrent(form));
   };
 
   const cancel = () => {
@@ -152,9 +156,12 @@ export function ItemPropertyDialogHost() {
             </label>
             <input
               id="field-dlg-label"
+              name="label"
               ref={labelInputRef}
               type="text"
               value={label}
+              autoFocus
+              onFocus={(event) => event.currentTarget.select()}
               onChange={(e) => setLabel(e.target.value)}
               placeholder={category === "valve" ? "例如 V-101 或 XV-201" : category === "instrument" ? "例如 PT-101 或 TIC-201" : category === "connector" ? "例如 PL-101-50" : "例如 T-101 或 P-101A"}
               spellCheck={false}
@@ -176,6 +183,7 @@ export function ItemPropertyDialogHost() {
                     <div className="combo-input-wrapper">
                       <input
                         id={fieldId}
+                        name={field.key}
                         type="text"
                         list={datalistId}
                         value={val}

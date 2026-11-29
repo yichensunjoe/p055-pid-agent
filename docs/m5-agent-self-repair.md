@@ -129,6 +129,11 @@ F1 表里写着 `TAG_MISSING`/`TAG_DUPLICATE`，但目录里没有任何 operato
   `UNBRIDGED_CROSSING`、`NODE_OVERLAP`、`PIPE_THROUGH_EQUIPMENT`、`SYMBOL_OUT_OF_BOUNDS`、
   `ANNOTATION_OVERLAP`。
   （后四项由 **coverage promotion** 从 coverage-extension track 晋升而来：spec v3 / corpus v3，见 §9。）
+
+2026-11-13 新增 `ANNOTATION_OUT_OF_BOUNDS` 的确定性单对象修复：质量回执携带实际越界文字 ID，
+planner 只将该文字按网格移回画布，文字范围大于画布时拒绝。该改动有独立真实 repair/oracle/undo-redo
+回归，但**没有**修改冻结 corpus、注册新 benchmark operator 或宣称 coverage promotion；对比指标仍须由
+后续独立 benchmark 证明。
 - **有修复策略、但**无法被任何受支持入口制造**：`SYMBOL_DEFINITION_MISSING`、
   `CONNECTOR_ENDPOINT_PORT_MISSING`、`CONNECTOR_ENDPOINT_POINT_MISMATCH`。这三个 code
   在 `repair_planner.py` 里有策略、在冻结的 rule catalog 里是正式规则，但**写路径与导入路径都不
@@ -376,8 +381,10 @@ acceptance case**（`promotion_cases()`：同 family、同 candidate SHA、同�
   全部只用同一个 server-side orchestrator；
   `repair-benchmark` 退出码 0 表示 evidence 复算通过且全部阈值达标，2 表示没有。
 - **REST / MCP**：与 CLI 共用同一个 server-side orchestrator 与同一个 success oracle，不出现第二套判定；
-  对外 payload 同源（parity）。
-- UI 只展示 server 证据，不在浏览器里重算成功与否。
+  对外 payload 同源（parity）。MCP preview 无需审批；apply 必须携带 `session_id / approval_id`，
+  最终写入通过 `harness.apply_authorized` 原子提交并消费审批，不能只登记 ask 后绕过 Harness。
+- UI 只展示 server 证据，不在浏览器里重算成功与否。人工标注漂移的对比回归要求整图重绘
+  因 `redraw_target_drift` 拒绝，而审批后的局部修复只改目标标注并保留其他对象，不能用重绘代替局部修复。
 
 ## 11. Evidence 可复算性（§N）
 

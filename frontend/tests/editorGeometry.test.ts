@@ -189,3 +189,42 @@ test("snapPointToGuides snaps point to target anchors", () => {
   assert.equal(snapped.point.y, 100); // snapped to edge 100
   assert.equal(snapped.guides.length, 2);
 });
+
+
+test("text bounds account for CJK width and multiple lines", () => {
+  const base = {
+    id: "annotation",
+    type: "text",
+    position: { x: 100, y: 100 },
+    font_size: 12,
+    anchor: "middle",
+    layer_id: "layer_default",
+    system_id: "system_default",
+    style,
+    name: "",
+    metadata: {},
+  } as Element;
+  const single = rectForElement({ ...base, text: "高温" } as Element);
+  const multi = rectForElement({ ...base, text: "高温\nA" } as Element);
+  assert.equal(single.x2 - single.x1, 24);
+  assert.equal(multi.x2 - multi.x1, 24);
+  assert.ok(multi.y2 - multi.y1 > single.y2 - single.y1);
+});
+
+test("text bounds follow backend Unicode wide/full-width code points", () => {
+  const annotation = {
+    id: "unicode-annotation",
+    type: "text",
+    position: { x: 100, y: 100 },
+    font_size: 12,
+    anchor: "start",
+    text: "A⌚🙂",
+    layer_id: "layer_default",
+    system_id: "system_default",
+    style,
+    name: "",
+    metadata: {},
+  } as Element;
+  const rect = rectForElement(annotation);
+  assert.ok(Math.abs(rect.x2 - rect.x1 - 31.2) < 1e-9);
+});

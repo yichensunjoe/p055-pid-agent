@@ -1,4 +1,5 @@
 import type { AgentImagePayload } from "./agent/visionImageTypes";
+import type { PortAmbiguity, RequirementLedgerEntry, SemanticDiffView } from "./nlWrite";
 import type {
   CadCapabilities,
   CadDryRun,
@@ -120,10 +121,17 @@ export type TypesafeVerifyResult = {
 export type TextPlanResult = {
   document_id: string;
   committed: boolean;
-  revision: number | null;  spec: {
+  revision: number | null;
+  spec: {
     label: string;
     entities: { engineering_id: string; tag: string; name: string; symbol_key: string }[];
-    connections: { engineering_id: string; source_engineering_id: string; target_engineering_id: string }[];
+    connections: {
+      engineering_id: string;
+      source_engineering_id: string;
+      target_engineering_id: string;
+      source_port_id?: string;
+      target_port_id?: string;
+    }[];
   };
   canonical_layout_digest: string;
   materialization_digest: string;
@@ -132,6 +140,7 @@ export type TextPlanResult = {
   unknown_tags: string[];
   completeness: string;
   undelivered: string[];
+  requirements?: RequirementLedgerEntry[];
   catalog_gaps: Array<Record<string, unknown>>;
   spec_digest: string;
   edited_from_revision: number | null;
@@ -141,6 +150,25 @@ export type TextPlanResult = {
   latency_ms: number;
   question_count: number;
   judgment_count: number;
+  // Task 6 governed write envelope: every response carries the session/approval identity,
+  // and a non-dry-run write prepares a 202 pending approval with the exact intent the
+  // client must re-send verbatim after an explicit human resolve.
+  session_id: string;
+  approval_id: string;
+  approval_required: boolean;
+  approval_intent: Record<string, unknown>;
+  // M7-Q2: structured port-ambiguity receipts, on the 200 dry-run and 422 commit paths.
+  port_ambiguities: PortAmbiguity[];
+  // DI-1-D4 quality gate, present on committed results.
+  quality?: Record<string, unknown>;
+  semantic_diff?: SemanticDiffView | null;
+};
+
+// The exact approval object a confirmed prepare returns and the apply re-sends: the intent
+// is the approval identity, never the raw sentence.
+export type NlApprovalPair = {
+  approvalId: string;
+  approvalIntent: Record<string, unknown>;
 };
 
 // DI-1-D4: the stored NL semantic source's coordinates (GET /documents/{id}/nl-source).
@@ -337,6 +365,9 @@ function errorMessage(detail: unknown, fallback: string): string {
   if (detail && typeof detail === "object") {
     const structured = detail as Record<string, unknown>;
     const message = typeof structured.message === "string" ? structured.message : fallback;
+    const code = typeof structured.error === "string"
+      ? structured.error
+      : typeof structured.code === "string" ? structured.code : undefined;
     if (structured.error === "provider_timeout") {
       const seconds = typeof structured.timeout_seconds === "number" ? structured.timeout_seconds : undefined;
       return seconds ? `模型在 ${seconds} 秒内未完成响应` : "模型未在规定时间内完成响应";
@@ -350,6 +381,13 @@ function errorMessage(detail: unknown, fallback: string): string {
     if (structured.error === "provider_not_configured") return "尚未配置模型服务地址和模型名称";
     if (structured.error === "provider_vision_unsupported") return `所选模型或接口不支持图片输入：${message}`;
     if (structured.error === "invalid_agent_plan") return `模型返回的事务未通过校验：${message}`;
+    if (code === "port_ambiguity") {
+      return "这句话里有一条连接的管口无法唯一确定，图纸未写入。请按下方候选补全句子后重试。";
+    }
+    if (code === "semantic_source_unavailable") {
+      return "这张图纸没有可编辑的语义源：它可能早于语义源存储，或不是由自然语言出图创建。";
+    }
+    if (code === "semantic_source_stale") return message;
     return message;
   }
   return fallback;
@@ -405,9 +443,12 @@ async function readResponse<T>(response: Response): Promise<T> {
       const payload = (await response.json()) as { detail?: unknown };
       const detail = payload.detail;
       const structured = detail && typeof detail === "object" ? detail as Record<string, unknown> : undefined;
+      const code = typeof structured?.error === "string"
+        ? structured.error
+        : typeof structured?.code === "string" ? structured.code : undefined;
       throw new ApiError(errorMessage(detail, fallback), {
         status: response.status,
-        code: typeof structured?.error === "string" ? structured.error : undefined,
+        code,
         retryable: typeof structured?.retryable === "boolean" ? structured.retryable : undefined,
         detail,
         requestId,
@@ -749,6 +790,7 @@ export const api = {
     provider: { base_url?: string; model?: string; api_key?: string },
     dryRun: boolean,
     signal?: AbortSignal,
+    approval?: NlApprovalPair,
   ) => request<TextPlanResult>(`/documents/${id}/agent/text-plan`, {
     method: "POST",
     body: JSON.stringify({
@@ -757,6 +799,9 @@ export const api = {
       base_url: provider.base_url,
       model: provider.model,
       api_key: provider.api_key,
+      ...(approval
+        ? { approval_id: approval.approvalId, approval_intent: approval.approvalIntent }
+        : {}),
     }),
     signal,
   }),
@@ -768,6 +813,7 @@ export const api = {
     provider: { base_url?: string; model?: string; api_key?: string },
     dryRun: boolean,
     signal?: AbortSignal,
+    approval?: NlApprovalPair,
   ) => request<TextPlanResult>(`/documents/${id}/agent/text-edit`, {
     method: "POST",
     body: JSON.stringify({
@@ -778,6 +824,9 @@ export const api = {
       base_url: provider.base_url,
       model: provider.model,
       api_key: provider.api_key,
+      ...(approval
+        ? { approval_id: approval.approvalId, approval_intent: approval.approvalIntent }
+        : {}),
     }),
     signal,
   }),

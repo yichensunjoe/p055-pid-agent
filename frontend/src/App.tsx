@@ -7,6 +7,7 @@ import { automaticAgentVerdict } from "./agent/automaticAgentLoop";
 import { ProposalAccounting } from "./agent/ProposalAccounting";
 import { toAgentImagePayload, type VisionAttachment } from "./agent/visionImageTypes";
 import { EditorCanvas, type AgentCanvasPreview, type CanvasCommandId, type CanvasCommandRequest, type CanvasFocusRequest, type CanvasViewportRequest } from "./editor/EditorCanvas";
+import { simulateAgentPreview } from "./editor/agentCanvasPreview";
 import { CommandPalette } from "./editor/CommandPalette";
 import { CreateDocumentDialog } from "./editor/CreateDocumentDialog";
 import { DocumentTree } from "./editor/DocumentTree";
@@ -30,7 +31,26 @@ import { HistoryPanel } from "./editor/HistoryPanel";
 import { LayerSystemPanel } from "./editor/LayerSystemPanel";
 import { PropertyInspector } from "./editor/PropertyInspector";
 import { SymbolPalette } from "./editor/SymbolPalette";
-import { api, ApiError, clearServiceAccessToken, describeTypesafeKeySource, downloadApiResource, getServiceAccessToken, getTypesafeApiKey, readTypesafePreference, setServiceAccessToken, setTypesafeApiKey, writeTypesafePreferences, type ProviderConfig, type ProviderTestResult, type TextPlanResult, type TypesafeProviderStatus } from "./api";
+import { api, ApiError, clearServiceAccessToken, describeTypesafeKeySource, downloadApiResource, getServiceAccessToken, getTypesafeApiKey, readTypesafePreference, setServiceAccessToken, setTypesafeApiKey, writeTypesafePreferences, type NlApprovalPair, type ProviderConfig, type ProviderTestResult, type TextPlanResult, type TypesafeProviderStatus } from "./api";
+import {
+  describePortAmbiguity,
+  describePortCandidate,
+  nlImpactScope,
+  nlReceiptFacts,
+  nlSourceFromCommit,
+  portAmbiguityRecovery,
+  readCommittedNlFailure,
+  recoveredNlSource,
+  readPortAmbiguities,
+  readRequirements,
+  requirementStatusCounts,
+  requirementStatusLabel,
+  semanticChangeText,
+  type SemanticDiffView,
+  type NlSourceCoordinates,
+  type PortAmbiguity,
+  type RequirementLedgerEntry,
+} from "./nlWrite";
 import { CAD_ACCEPT, cadReportLines, dwgConverterHint, isCadFileName, type CadCapabilities } from "./cadImport";
 import { documentDeletionConfirmation } from "./documentDeletion";
 import {
@@ -41,7 +61,7 @@ import { parseImportJson } from "./projectImport";
 import { commandForShortcut, resolvedShortcutMap, shortcutFromKeyboardEvent, useEditorPreferences, useResolvedAppearance } from "./editorPreferences";
 import { installE2EBridge } from "./e2eBridge";
 import { useWorkspace } from "./store";
-import type { ProjectFolder, SemanticAgentPlanResult, SemanticOperation, Tool } from "./types";
+import type { Document, Operation, ProjectFolder, SemanticAgentPlanResult, SemanticOperation, Tool } from "./types";
 import { CIRCLE_VARIETIES, LINE_VARIETIES, RECTANGLE_VARIETIES, SHAPE_DRAG_MIME } from "./editor/shapeVarieties";
 import "./issue1.css";
 
@@ -139,6 +159,152 @@ function ShapeToolButton({ tool, label, shortcut, active }: { tool: "line" | "re
 
 type RightPanel = "properties" | "groups" | "history" | "reports" | "graph" | "drafting" | "agent" | "review";
 
+// A governed NL write waiting for its explicit human decision. The exact intent the
+// backend returned is the approval identity: confirm re-sends it verbatim, never a
+// re-planned sentence.
+type NlPendingWrite = {
+  surface: "nl-text-plan" | "nl-text-edit";
+  documentId: string;
+  sentence: string;
+  approvalId: string;
+  sessionId: string;
+  intent: Record<string, unknown>;
+  spec: TextPlanResult["spec"];
+  editedFromRevision: number | null;
+  editedFromSpecDigest: string;
+  replacedFromMaterializationDigest: string;
+  prepared: TextPlanResult;
+};
+
+function NlRequirementLedger({ value }: { value: unknown }) {
+  const requirements = readRequirements(value);
+  if (requirements === null) {
+    return (
+      <div className="nl-requirements-invalid" role="alert">
+        需求账本格式异常，未将不完整或重复的回执作为可信依据展示。
+      </div>
+    );
+  }
+  if (!requirements.length) return null;
+  const counts = requirementStatusCounts(requirements);
+  return (
+    <details className="nl-requirements">
+      <summary>
+        需求账本 · 已兑现 {counts.fulfilled} · 未兑现 {counts.undelivered} · 待确认 {counts.needs_confirmation} · 已拒绝 {counts.rejected}
+      </summary>
+      <ul>
+        {requirements.map((requirement, index) => (
+          <li
+            key={`${requirement.requirement_id}-${index}`}
+            data-requirement-id={requirement.requirement_id}
+            data-status={requirement.status}
+          >
+            <div className="nl-requirement-heading">
+              <strong>{requirement.source_requirement}</strong>
+              <span className={`nl-requirement-status ${requirement.status}`}>
+                {requirementStatusLabel(requirement.status)}
+              </span>
+            </div>
+            <div className="nl-requirement-reason">
+              <code>{requirement.kind}</code> · {requirement.reason_code || "无原因码"}
+            </div>
+            {requirement.object_ids.length ? (
+              <div>对象证据：<code>{requirement.object_ids.join("、")}</code></div>
+            ) : null}
+            {Object.keys(requirement.evidence).length ? (
+              <div className="nl-requirement-evidence">证据：<code>{JSON.stringify(requirement.evidence)}</code></div>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+function NlSemanticDiff({ value }: { value: SemanticDiffView | null | undefined }) {
+  if (!value) return null;
+  const shown = value.changes.slice(0, 8);
+  const remaining = Math.max(0, value.change_count - shown.length);
+  return (
+    <section className="nl-semantic-diff" aria-label="语义变更摘要">
+      <div className="nl-semantic-diff-heading">
+        <strong>语义变更摘要</strong>
+        <small>{value.change_count} 项对象变化</small>
+      </div>
+      {value.critical_change_count > 0 ? (
+        <strong className="nl-semantic-diff-critical">高风险变更 {value.critical_change_count} 项</strong>
+      ) : null}
+      {shown.length ? (
+        <ul>
+          {shown.map((change, index) => (
+            <li key={`${change.entity_id}-${change.action}-${index}`}>
+              <span>{semanticChangeText(change)}</span>
+            </li>
+          ))}
+        </ul>
+      ) : <span>无对象变化</span>}
+      {remaining > 0 || value.truncated ? <small>其余 {remaining} 项未展开，完整证据随本次回执保留。</small> : null}
+    </section>
+  );
+}
+
+function NlImpactScope({
+  value,
+  before,
+  after,
+}: {
+  value: SemanticDiffView | null | undefined;
+  before: Pick<Document, "elements"> | null;
+  after: Pick<Document, "elements"> | null;
+}) {
+  if (!value) return null;
+  const scope = nlImpactScope(value, before, after);
+  return (
+    <details className="nl-impact-scope">
+      <summary>影响范围 · 直接影响 {scope.directCount} 项 · 一跳关联 {scope.related.length} 项</summary>
+      <small>关联范围仅按本次返回的 diff 与连接端点计算。</small>
+      {scope.related.length ? (
+        <ul>
+          {scope.related.map((item) => (
+            <li key={item.id}>{item.kind} <code>{item.label}</code></li>
+          ))}
+        </ul>
+      ) : <span>未发现额外的一跳关联对象</span>}
+      {scope.incomplete ? <small>本次 diff 有截断，关联分析不是完整影响清单。</small> : null}
+    </details>
+  );
+}
+
+function NlQualityEvidence({ value }: { value: Record<string, unknown> | null | undefined }) {
+  if (!value || Object.keys(value).length === 0) return null;
+  const valid = typeof value.score === "number"
+    && Number.isFinite(value.score)
+    && value.score >= 0
+    && value.score <= 100
+    && typeof value.passed === "boolean"
+    && Number.isInteger(value.revision)
+    && (value.revision as number) >= 0
+    && Number.isInteger(value.blocker_count)
+    && (value.blocker_count as number) >= 0
+    && Number.isInteger(value.engine_version)
+    && Array.isArray(value.issue_codes)
+    && value.issue_codes.every((code) => typeof code === "string");
+  if (!valid) {
+    return <div className="nl-quality-evidence" role="alert">图面质量回执格式异常，不能作为审查证据。</div>;
+  }
+  const codes = value.issue_codes as string[];
+  return (
+    <section className="nl-quality-evidence" aria-label="图面检查证据">
+      <strong>图面检查 · r{value.revision as number}</strong>
+      <span>
+        得分 {value.score as number} · {value.passed === true ? "通过" : "存在阻断"} · 阻断问题 {value.blocker_count as number} 项
+      </span>
+      {codes.length ? <ul>{codes.map((code) => <li key={code}><code>{code}</code></li>)}</ul> : null}
+      <small>自动图面检查证据不等于正式批准。</small>
+    </section>
+  );
+}
+
 function operationDescription(operation: SemanticOperation): string {
   switch (operation.op) {
     case "add_element": return `新增 ${operation.element.type}${operation.element.id ? ` · ${operation.element.id}` : ""}`;
@@ -180,9 +346,14 @@ export default function App() {
   const [typesafeStatus, setTypesafeStatus] = useState<TypesafeProviderStatus | null>(null);
   const [nlSentence, setNlSentence] = useState("");
   const [drawingTextPlan, setDrawingTextPlan] = useState(false);
+  const [agentRuntimeConfig, setAgentRuntimeConfig] = useState<{ max_timeout_seconds: number | null } | null>(null);
   const [nlResult, setNlResult] = useState<TextPlanResult | null>(null);
   const [nlError, setNlError] = useState("");
-  const [nlSource, setNlSource] = useState<{ revision: number; specDigest: string } | null>(null);
+  const [nlAmbiguities, setNlAmbiguities] = useState<PortAmbiguity[]>([]);
+  const [nlFailureRequirements, setNlFailureRequirements] = useState<RequirementLedgerEntry[] | null>([]);
+  const [nlSource, setNlSource] = useState<NlSourceCoordinates | null>(null);
+  const [nlPending, setNlPending] = useState<NlPendingWrite | null>(null);
+  const [nlApproving, setNlApproving] = useState(false);
   const [testingTypesafe, setTestingTypesafe] = useState(false);
   const [serviceToken, setServiceToken] = useState(() => getServiceAccessToken());
   const [showServiceToken, setShowServiceToken] = useState(false);
@@ -196,7 +367,7 @@ export default function App() {
   const [loadingModels, setLoadingModels] = useState(false);
   const [modelDiscoveryError, setModelDiscoveryError] = useState("");
   const [canvasPointerActive, setCanvasPointerActive] = useState(false);
-  const [rightPanel, setRightPanel] = useState<RightPanel>("properties");
+  const [rightPanel, setRightPanel] = useState<RightPanel>("agent");
   const [planningAgent, setPlanningAgent] = useState(false);
   const [repairingAgent, setRepairingAgent] = useState(false);
   const [applyingAgent, setApplyingAgent] = useState(false);
@@ -228,6 +399,10 @@ export default function App() {
   const planningAbortControllerRef = useRef<AbortController | null>(null);
   const testProviderAbortControllerRef = useRef<AbortController | null>(null);
   const discoverModelsAbortControllerRef = useRef<AbortController | null>(null);
+  const nlAbortControllerRef = useRef<AbortController | null>(null);
+  const nlRequestGenerationRef = useRef(0);
+  const nlRejectionInFlightRef = useRef<string | null>(null);
+  const nlStaleRejectionRef = useRef<string | null>(null);
 
   const projectFolders = useMemo(() => {
     return ((state.projectSettings.metadata?.folders as ProjectFolder[] | undefined) ?? []);
@@ -262,6 +437,13 @@ export default function App() {
   };
 
   useEffect(() => { void state.loadWorkspace(); }, []);
+  useEffect(() => {
+    let cancelled = false;
+    void api.getAgentRuntimeConfig()
+      .then((config) => { if (!cancelled) setAgentRuntimeConfig(config); })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, []);
   // Ask once what this installation can decode. A failure here is not an error the user
   // needs: the import still works for DXF, and the backend answers per-request anyway.
   useEffect(() => {
@@ -321,34 +503,76 @@ export default function App() {
     const timer = window.setInterval(check, 1500);
     return () => window.clearInterval(timer);
   }, [state.document?.id, canvasPointerActive]);
-  // DI-1-D4: a reload loses the in-memory nlSource; ask the server whether this document
-  // carries a stored NL semantic source and restore the edit loop's coordinates from it.
-  // The effect is keyed by document identity only — the edit path itself refreshes the
-  // state after every committed edit, and re-fetching on every revision bump would loop.
+  // DI-1-D4 + governed-write recovery: the edit loop's coordinates refresh on the document
+  // id AND the revision. Switching documents clears the stale source immediately so a
+  // sourceless document is not editable with another document's coordinates; undo/redo and
+  // every committed write re-read the current-source GET, and a slow superseded response
+  // is dropped by the abort controller instead of landing on the wrong document.
   useEffect(() => {
-    const documentId = state.document?.id;
-    if (!documentId) {
+    const document = state.document;
+    if (!document || typeof document.revision !== "number") {
       setNlSource(null);
       return;
     }
-    let cancelled = false;
+    const controller = new AbortController();
+    setNlSource(null);
     void api
-      .getNlSource(documentId)
+      .getNlSource(document.id, controller.signal)
       .then((source) => {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         setNlSource(
           source.available && typeof source.revision === "number"
-            ? { revision: source.revision, specDigest: source.spec_digest }
+            ? { documentId: document.id, revision: source.revision, specDigest: source.spec_digest }
             : null,
         );
       })
-      .catch(() => {
-        if (!cancelled) setNlSource(null);
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        if (error instanceof ApiError && error.code === "aborted") return;
+        setNlSource(null);
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [state.document?.id]);
+  }, [state.document?.id, state.document?.revision]);
+  const rejectNlPending = async (pending: NlPendingWrite, note: string, successMessage: string) => {
+    if (nlRejectionInFlightRef.current === pending.approvalId) return;
+    nlRejectionInFlightRef.current = pending.approvalId;
+    setNlApproving(true);
+    try {
+      await api.resolveToolApproval(pending.approvalId, false, note);
+      if (nlPending?.approvalId === pending.approvalId) setNlPending(null);
+      setNlError(successMessage);
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "tool_approval_already_resolved") {
+        if (nlPending?.approvalId === pending.approvalId) setNlPending(null);
+        setNlError(successMessage);
+      } else {
+        setNlError(`拒绝请求未送达：${error instanceof ApiError ? error.message : String(error)}。待确认项仍保留，请重试。`);
+      }
+    } finally {
+      nlRejectionInFlightRef.current = null;
+      setNlApproving(false);
+    }
+  };
+  // A prepared write binds one exact revision: if the document switches or moves on, the
+  // pending approval can no longer be confirmed against the canvas it was reviewed on.
+  useEffect(() => {
+    if (!nlPending) return;
+    const document = state.document;
+    const expected = typeof nlPending.intent.expected_revision === "number"
+      ? nlPending.intent.expected_revision
+      : null;
+    if (!document || document.id !== nlPending.documentId || (expected !== null && document.revision !== expected)) {
+      if (nlApproving || nlStaleRejectionRef.current === nlPending.approvalId) return;
+      nlStaleRejectionRef.current = nlPending.approvalId;
+      void rejectNlPending(
+        nlPending,
+        "文档或 revision 已变化，自动拒绝旧审批。",
+        "文档已变化，旧审批已拒绝，请重新生成。",
+      );
+    }
+  }, [state.document?.id, state.document?.revision, nlPending, nlApproving]);
   useEffect(() => {
     const releasePointer = () => setCanvasPointerActive(false);
     window.addEventListener("pointerup", releasePointer);
@@ -498,143 +722,304 @@ export default function App() {
     }
   };
 
-  const drawFromSentence = async (dryRun: boolean) => {
+  const nlSourceForDocument = useMemo(() => {
     const document = state.document;
-    if (!document || !nlSentence.trim() || drawingTextPlan) return;
-    setDrawingTextPlan(true);
-    setNlError("");
+    if (!document || !nlSource || nlSource.documentId !== document.id) return null;
+    return nlSource;
+  }, [nlSource, state.document?.id]);
+
+  const syncCanvasAfterNlCommit = async (documentId: string): Promise<boolean> => {
+    const fresh = await api.getDocument(documentId);
+    const documents = await api.listDocuments();
+    const active = useWorkspace.getState().document;
+    if (!active || active.id !== documentId) return false;
+    useWorkspace.setState({
+      document: fresh,
+      documents,
+      selectedElementIds: [],
+      error: null,
+      syncState: "synced",
+      syncMessage: `已同步至 r${fresh.revision}`,
+      pendingExternalRevision: null,
+    });
+    return true;
+  };
+
+  const nlProvider = () => ({
+    base_url: typesafeBaseUrl.trim() || undefined,
+    model: typesafeModel.trim() || undefined,
+    api_key: typesafeKey.trim() || undefined,
+  });
+
+  const recoverCommittedNlFailure = async (detail: unknown, documentId: string): Promise<boolean> => {
+    const failure = readCommittedNlFailure(detail);
+    if (!failure || failure.documentId !== documentId) return false;
+    if (nlPending && (failure.sessionId !== nlPending.sessionId || failure.approvalId !== nlPending.approvalId)) {
+      return false;
+    }
+    setNlPending(null);
+    setNlResult(null);
+    setNlAmbiguities([]);
+    const pendingRequirements = nlPending
+      ? readRequirements(nlPending.intent.requirements)
+      : undefined;
+    const detailRequirements = typeof detail === "object" && detail !== null && !Array.isArray(detail)
+      ? readRequirements((detail as Record<string, unknown>).requirements)
+      : [];
+    setNlFailureRequirements(pendingRequirements ?? detailRequirements);
+    let recoveryError = "";
     try {
-      const result = await api.planTextDrawing(
-        document.id,
-        nlSentence.trim(),
-        {
-          base_url: typesafeBaseUrl.trim() || undefined,
-          model: typesafeModel.trim() || undefined,
-          api_key: typesafeKey.trim() || undefined,
-        },
-        dryRun,
-      );
-      setNlResult(result);
-      if (result.committed && typeof result.revision === "number") {
-        const active = useWorkspace.getState().document;
-        if (!active || active.id !== document.id) {
-          setNlError("图纸已切换，出图结果未写回当前画布。");
-          return;
-        }
-        const fresh = await api.getDocument(document.id);
-        const documents = await api.listDocuments();
-        useWorkspace.setState({
-          document: fresh,
-          documents,
-          selectedElementIds: [],
-          error: null,
-          syncState: "synced",
-          syncMessage: `已同步至 r${fresh.revision}`,
-          pendingExternalRevision: null,
-        });
-      }
-      if (result.committed && result.spec_digest) {
-        setNlSource({ revision: result.revision ?? document.revision, specDigest: result.spec_digest });
+      await syncCanvasAfterNlCommit(documentId);
+      const source = await api.getNlSource(documentId);
+      const active = useWorkspace.getState().document;
+      if (active?.id === documentId && source.available && typeof source.revision === "number") {
+        setNlSource({ documentId, revision: source.revision, specDigest: source.spec_digest });
       }
     } catch (error) {
+      recoveryError = `；同步已提交图纸时发生错误：${error instanceof ApiError ? error.message : String(error)}`;
+    }
+    const detailText = failure.problems.length
+      ? `：${failure.problems.join("；")}`
+      : failure.message ? `：${failure.message}` : "";
+    setNlError(`已提交 r${failure.revision}，但后续对账失败${detailText}。请勿重试同一审批${recoveryError}。`);
+    return true;
+  };
+
+  const recoverInterruptedNlCommit = async (
+    pending: NlPendingWrite,
+    documentId: string,
+  ): Promise<boolean> => {
+    try {
+      const [fresh, source] = await Promise.all([
+        api.getDocument(documentId),
+        api.getNlSource(documentId),
+      ]);
+      const recovered = recoveredNlSource(documentId, pending.intent, fresh.revision, source);
+      if (!recovered) return false;
+      if (!(await syncCanvasAfterNlCommit(documentId))) {
+        setNlPending(null);
+        setNlResult(null);
+        setNlError(`已提交 r${recovered.revision}，但当前面板已切换到另一张图纸。请勿重复提交同一审批。`);
+        return true;
+      }
+      setNlSource(recovered);
+      setNlResult({
+        ...pending.prepared,
+        document_id: documentId,
+        committed: true,
+        revision: recovered.revision,
+        session_id: pending.sessionId,
+        approval_id: pending.approvalId,
+        approval_required: false,
+        approval_intent: pending.intent,
+        notes: [
+          ...pending.prepared.notes,
+          "写入响应中断；已按目标 revision 与 semantic source 的精确匹配恢复。请勿重复提交同一审批。",
+        ],
+      });
+      setNlPending(null);
+      setNlAmbiguities([]);
+      setNlFailureRequirements([]);
+      setNlError("");
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const stopNlGeneration = () => {
+    nlRequestGenerationRef.current += 1;
+    if (nlAbortControllerRef.current) {
+      nlAbortControllerRef.current.abort();
+      nlAbortControllerRef.current = null;
+    }
+    setDrawingTextPlan(false);
+    setNlError("已停止等待；本次结果未采用，图纸未改动。");
+  };
+
+  const runNlWrite = async (surface: "text-plan" | "text-edit", dryRun: boolean) => {
+    const document = state.document;
+    const sentence = nlSentence.trim();
+    const source = nlSourceForDocument;
+    if (!document || !sentence || drawingTextPlan || nlApproving || nlPending) return;
+    if (surface === "text-edit" && !source) return;
+    if (nlAbortControllerRef.current) nlAbortControllerRef.current.abort();
+    const controller = new AbortController();
+    nlAbortControllerRef.current = controller;
+    const generation = ++nlRequestGenerationRef.current;
+    setDrawingTextPlan(true);
+    setNlError("");
+    setNlAmbiguities([]);
+    setNlFailureRequirements([]);
+    setNlResult(null);
+    try {
+      let result: TextPlanResult;
+      if (surface === "text-plan") {
+        result = await api.planTextDrawing(document.id, sentence, nlProvider(), dryRun, controller.signal);
+      } else {
+        if (!source) return;
+        result = await api.editTextDrawing(
+          document.id,
+          sentence,
+          source.revision,
+          source.specDigest,
+          nlProvider(),
+          dryRun,
+          controller.signal,
+        );
+      }
+      if (nlRequestGenerationRef.current !== generation || controller.signal.aborted) return;
+      // Governed prepare (202): nothing is committed. The exact intent waits for an
+      // explicit human resolve; the raw sentence is never the approval identity.
+      if (!dryRun && result.approval_required && result.approval_id) {
+        setNlPending({
+          surface: surface === "text-plan" ? "nl-text-plan" : "nl-text-edit",
+          documentId: document.id,
+          sentence,
+          approvalId: result.approval_id,
+          sessionId: result.session_id,
+          intent: result.approval_intent ?? {},
+          spec: result.spec,
+          editedFromRevision: result.edited_from_revision,
+          editedFromSpecDigest: result.edited_from_spec_digest,
+          replacedFromMaterializationDigest: result.replaced_from_materialization_digest,
+          prepared: result,
+        });
+        return;
+      }
+      const active = useWorkspace.getState().document;
+      if (!active || active.id !== document.id) {
+        setNlError("图纸已切换，本次结果未写回当前面板。");
+        return;
+      }
+      setNlPending(null);
+      setNlResult(result);
+      if (result.committed) {
+        await syncCanvasAfterNlCommit(document.id);
+        const committedSource = nlSourceFromCommit(document.id, result);
+        if (committedSource) setNlSource(committedSource);
+      }
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      if (nlRequestGenerationRef.current !== generation) return;
       const receipt = error instanceof ApiError ? error.detail : undefined;
+      const receiptRecord = receipt && typeof receipt === "object"
+        ? receipt as Record<string, unknown>
+        : undefined;
+      if (await recoverCommittedNlFailure(receiptRecord, document.id)) return;
+      const ambiguities = readPortAmbiguities(receiptRecord?.port_ambiguities);
+      setNlAmbiguities(ambiguities);
+      setNlFailureRequirements(readRequirements(receiptRecord?.requirements));
+      setNlResult(null);
+      const code = error instanceof ApiError ? error.code : undefined;
       if (
-        error instanceof ApiError &&
-        receipt &&
-        typeof receipt === "object" &&
-        ((receipt as { code?: string }).code === "typesafe_spec_partial" ||
-          (receipt as { code?: string }).code === "typesafe_spec_no_device")
+        receiptRecord &&
+        (code === "typesafe_spec_partial" || code === "typesafe_spec_no_device")
       ) {
-        const detail = receipt as {
-          code?: string;
-          undelivered?: string[];
-          skipped?: string[];
-        };
         const lines = [
-          detail.code === "typesafe_spec_partial"
+          code === "typesafe_spec_partial"
             ? "句子只兑现了一部分，图纸未写入。未兑现："
             : "没有可画的设备，图纸未写入。",
-          ...(detail.undelivered ?? []).map((item) => `· ${item}`),
-          ...(detail.skipped ?? []).map((item) => `· ${item}`),
+          ...((receiptRecord.undelivered as string[] | undefined) ?? []).map((item) => `· ${item}`),
+          ...((receiptRecord.skipped as string[] | undefined) ?? []).map((item) => `· ${item}`),
         ];
         setNlError(lines.join("\n"));
       } else {
         setNlError(error instanceof ApiError ? error.message : String(error));
       }
     } finally {
+      if (nlAbortControllerRef.current === controller) {
+        nlAbortControllerRef.current = null;
+      }
       setDrawingTextPlan(false);
     }
   };
 
-  const editFromSentence = async (dryRun: boolean) => {
+  const confirmNlWrite = async () => {
     const document = state.document;
-    const source = nlSource;
-    if (!document || !nlSentence.trim() || drawingTextPlan || !source) return;
-    setDrawingTextPlan(true);
+    const pending = nlPending;
+    if (!document || !pending || nlApproving || drawingTextPlan) return;
+    const expected = typeof pending.intent.expected_revision === "number"
+      ? pending.intent.expected_revision
+      : null;
+    if (pending.documentId !== document.id || (expected !== null && expected !== document.revision)) {
+      nlStaleRejectionRef.current = pending.approvalId;
+      await rejectNlPending(pending, "文档或 revision 已变化，拒绝旧审批。", "文档已变化，旧审批已拒绝，请重新生成。");
+      return;
+    }
+    if (nlAbortControllerRef.current) nlAbortControllerRef.current.abort();
+    const controller = new AbortController();
+    nlAbortControllerRef.current = controller;
+    setNlApproving(true);
     setNlError("");
     try {
-      const result = await api.editTextDrawing(
-        document.id,
-        nlSentence.trim(),
-        source.revision,
-        source.specDigest,
-        {
-          base_url: typesafeBaseUrl.trim() || undefined,
-          model: typesafeModel.trim() || undefined,
-          api_key: typesafeKey.trim() || undefined,
-        },
-        dryRun,
+      await api.resolveToolApproval(
+        pending.approvalId,
+        true,
+        "用户显式点击「确认写入」批准本次自然语言写入。",
       );
+      // The apply re-sends the exact intent returned by prepare, never a re-planned
+      // sentence. For an edit, the approved lineage coordinates bind the request.
+      const approval: NlApprovalPair = { approvalId: pending.approvalId, approvalIntent: pending.intent };
+      const result = pending.surface === "nl-text-plan"
+        ? await api.planTextDrawing(document.id, pending.sentence, nlProvider(), false, controller.signal, approval)
+        : await api.editTextDrawing(
+          document.id,
+          pending.sentence,
+          pending.editedFromRevision ?? document.revision,
+          pending.editedFromSpecDigest,
+          nlProvider(),
+          false,
+          controller.signal,
+          approval,
+        );
+      if (controller.signal.aborted) return;
+      const active = useWorkspace.getState().document;
+      if (!active || active.id !== document.id) {
+        setNlPending(null);
+        setNlError("图纸已切换，写入结果未写回当前面板。");
+        return;
+      }
+      if (!result.committed) {
+        setNlPending(null);
+        setNlError("审批后未产生写入，请重新生成。");
+        return;
+      }
+      await syncCanvasAfterNlCommit(document.id);
+      const committedSource = nlSourceFromCommit(document.id, result);
+      if (committedSource) setNlSource(committedSource);
       setNlResult(result);
-      if (result.committed && typeof result.revision === "number") {
-        const active = useWorkspace.getState().document;
-        if (!active || active.id !== document.id) {
-          setNlError("图纸已切换，改图结果未写回当前画布。");
-          return;
-        }
-        const fresh = await api.getDocument(document.id);
-        const documents = await api.listDocuments();
-        useWorkspace.setState({
-          document: fresh,
-          documents,
-          selectedElementIds: [],
-          error: null,
-          syncState: "synced",
-          syncMessage: `已同步至 r${fresh.revision}`,
-          pendingExternalRevision: null,
-        });
-      }
-      if (result.committed && result.spec_digest) {
-        setNlSource({ revision: result.revision ?? document.revision, specDigest: result.spec_digest });
-      }
+      setNlPending(null);
     } catch (error) {
-      const receipt = error instanceof ApiError ? error.detail : undefined;
-      if (
-        error instanceof ApiError &&
-        receipt &&
-        typeof receipt === "object" &&
-        ((receipt as { code?: string }).code === "typesafe_spec_partial" ||
-          (receipt as { code?: string }).code === "typesafe_spec_no_device")
-      ) {
-        const detail = receipt as {
-          code?: string;
-          undelivered?: string[];
-          skipped?: string[];
-        };
-        const lines = [
-          detail.code === "typesafe_spec_partial"
-            ? "句子只兑现了一部分，图纸未写入。未兑现："
-            : "没有可画的变更，图纸未写入。",
-          ...(detail.undelivered ?? []).map((item) => `· ${item}`),
-          ...(detail.skipped ?? []).map((item) => `· ${item}`),
-        ];
-        setNlError(lines.join("\n"));
-      } else {
-        setNlError(error instanceof ApiError ? error.message : String(error));
+      if (controller.signal.aborted) return;
+      if (await recoverCommittedNlFailure(error instanceof ApiError ? error.detail : undefined, document.id)) return;
+      if (!(error instanceof ApiError)) {
+        if (await recoverInterruptedNlCommit(pending, document.id)) return;
+        setNlResult(null);
+        setNlAmbiguities([]);
+        setNlFailureRequirements([]);
+        setNlError(
+          `写入响应中断，未能从当前 revision 与 semantic source 确认本次提交。`
+          + `请刷新核对图纸与历史，勿直接重试同一审批。原始错误：${String(error)}`,
+        );
+        setNlPending(null);
+        return;
       }
+      // The approval may already be resolved; the recovery is a fresh prepare.
+      setNlPending(null);
+      setNlError(error.message);
     } finally {
-      setDrawingTextPlan(false);
+      if (nlAbortControllerRef.current === controller) {
+        nlAbortControllerRef.current = null;
+      }
+      setNlApproving(false);
     }
+  };
+
+  const rejectNlWrite = async () => {
+    const pending = nlPending;
+    if (!pending || nlApproving) return;
+    await rejectNlPending(pending, "用户显式拒绝本次自然语言写入。", "已拒绝本次写入，图纸未改动。");
   };
 
   const planAgent = async () => {
@@ -856,6 +1241,14 @@ export default function App() {
     { id: "review", label: "审查" },
   ];
   const busyAgent = planningAgent || repairingAgent || applyingAgent || automaticAgentRunning;
+  const nlPendingIsStale = nlPending ? (() => {
+    const expected = typeof nlPending.intent.expected_revision === "number"
+      ? nlPending.intent.expected_revision
+      : null;
+    return !state.document
+      || state.document.id !== nlPending.documentId
+      || (expected !== null && state.document.revision !== expected);
+  })() : false;
   const agentImages = useMemo(() => toAgentImagePayload(referenceImages), [referenceImages]);
   const requireVisibleOutput = shouldRequireVisibleOutput(prompt, state.document?.elements.length ?? 0);
   // A plan may be previewed as a proposal on one axis and still not be offerable: the ghost
@@ -865,13 +1258,31 @@ export default function App() {
   // A response that does not carry the accounting contract is neither approvable nor a
   // repairable proposal: the fix is a fresh response, not another model round on this one.
   const pendingPlanViolatesContract = pendingPlanVerdict?.branch === "assessment_contract_violation";
+  const nlTransaction = nlPending?.intent.transaction;
+  const nlOperations = nlTransaction && typeof nlTransaction === "object" && "operations" in nlTransaction && Array.isArray(nlTransaction.operations)
+    ? nlTransaction.operations as Operation[]
+    : null;
+  const nlCanvasPreview: AgentCanvasPreview | null = nlPending && nlOperations
+    && state.document?.id === nlPending.documentId
+    ? {
+        planId: `nl-${nlPending.approvalId}`,
+        expectedRevision: typeof nlPending.intent.expected_revision === "number" ? nlPending.intent.expected_revision : null,
+        operations: nlOperations,
+      }
+    : null;
+  const nlAfterDocument = useMemo(() => {
+    const document = state.document;
+    if (!document || !nlCanvasPreview) return null;
+    const simulation = simulateAgentPreview(document, nlCanvasPreview, state.symbols);
+    return simulation.ok ? { ...document, elements: simulation.resultingElements } : null;
+  }, [state.document, nlCanvasPreview, state.symbols]);
   const agentCanvasPreview: AgentCanvasPreview | null = pendingPlanMayApply && pendingPlan?.compiled_plan
     ? {
         planId: pendingPlan.plan.plan_id,
         expectedRevision: pendingPlan.compiled_plan.transaction.expected_revision,
         operations: pendingPlan.compiled_plan.transaction.operations,
       }
-    : null;
+    : nlCanvasPreview;
   const selectedElements = state.document?.elements.filter((element) => state.selectedElementIds.includes(element.id)) ?? [];
   const selectedConnectors = selectedElements.filter((element) => element.type === "connector");
   const alignableSelection = selectedElements.filter((element) => element.type !== "connector");
@@ -1354,6 +1765,94 @@ export default function App() {
               isStreaming={planningAgent || repairingAgent}
               onStop={stopAgentPlanning}
             />
+            <div className="nl-draw">
+              <label>自然语言一句话出图<input value={nlSentence} onChange={(event: ChangeEvent<HTMLInputElement>) => setNlSentence(event.target.value)} placeholder="例如：添加一个缓冲罐 V-101，添加一台燃料盐泵 P-101，把 V-101 接到 P-101" autoComplete="off" disabled={nlApproving} /></label>
+              <div className="typesafe-hint">对一张空图纸生效：代码读句造候选，TypeSafe 只判断代码查不了的子句，冻结的确定性链负责布局与落图。写入需经人工确认：先生成待确认回执，确认后才记录审批并落图。</div>
+              <div className={`nl-source-badge ${nlSourceForDocument ? "" : "nl-source-badge-missing"}`}>
+                {nlSourceForDocument
+                  ? `语义源 r${nlSourceForDocument.revision} · ${nlSourceForDocument.specDigest.slice(0, 12)}…`
+                  : "无可用语义源（先用「生成图纸」创建一张自然语言图纸）"}
+              </div>
+              <div className="provider-actions">
+                <button type="button" onClick={() => void runNlWrite("text-plan", true)} disabled={drawingTextPlan || nlApproving || Boolean(nlPending) || !nlSentence.trim()}>{drawingTextPlan ? "处理中…" : "预览"}</button>
+                <button type="button" onClick={() => void runNlWrite("text-plan", false)} disabled={drawingTextPlan || nlApproving || Boolean(nlPending) || !nlSentence.trim()}>生成图纸</button>
+                <button type="button" onClick={() => void runNlWrite("text-edit", true)} disabled={drawingTextPlan || nlApproving || Boolean(nlPending) || !nlSentence.trim() || !nlSourceForDocument} title={nlSourceForDocument ? "预览这句话对现有图纸的语义改图" : "先用「生成图纸」创建一张自然语言图纸"}>预览改图</button>
+                <button type="button" onClick={() => void runNlWrite("text-edit", false)} disabled={drawingTextPlan || nlApproving || Boolean(nlPending) || !nlSentence.trim() || !nlSourceForDocument}>改图</button>
+              </div>
+              {drawingTextPlan ? <div className="agent-running-row">
+                <span role="status" className="provider-model-status">
+                  正在生成预览与待确认事务…
+                  {agentRuntimeConfig?.max_timeout_seconds != null
+                    ? ` · 服务端上限 ${agentRuntimeConfig.max_timeout_seconds} 秒`
+                    : agentRuntimeConfig ? " · 服务端未设超时，可停止等待" : " · 正在读取服务端超时"}
+                </span>
+                <button type="button" className="danger" onClick={stopNlGeneration}>停止生成</button>
+              </div> : null}
+              {nlError ? <div className="provider-model-status error" style={{ whiteSpace: "pre-line" }}>{nlError}</div> : null}
+              <NlRequirementLedger value={nlFailureRequirements} />
+              {nlPending ? (
+                <section className="nl-approval" aria-label="待确认的自然语言写入">
+                  <div className="nl-approval-title">
+                    <strong>{nlPending.surface === "nl-text-edit" ? "待确认改图写入" : "待确认出图写入"}</strong>
+                    <span>「{nlPending.sentence}」</span>
+                  </div>
+                  <dl>
+                    {nlReceiptFacts({
+                      intent: nlPending.intent,
+                      spec: nlPending.spec,
+                      editedFromRevision: nlPending.editedFromRevision,
+                      replacedFromMaterializationDigest: nlPending.replacedFromMaterializationDigest,
+                    }).map((fact) => (
+                      <div key={fact.label}><dt>{fact.label}</dt><dd><code>{fact.value}</code></dd></div>
+                    ))}
+                  </dl>
+                  <NlRequirementLedger value={nlPending.intent.requirements} />
+                  <NlSemanticDiff value={nlPending.prepared.semantic_diff} />
+                  <NlImpactScope
+                    value={nlPending.prepared.semantic_diff}
+                    before={state.document?.id === nlPending.documentId ? state.document : null}
+                    after={nlAfterDocument}
+                  />
+                  <NlQualityEvidence value={nlPending.prepared.quality} />
+                  <div className="nl-approval-actions">
+                    <button type="button" className="confirm" onClick={() => void confirmNlWrite()} disabled={nlApproving || nlPendingIsStale}>{nlApproving ? "写入中…" : "确认写入"}</button>
+                    <button type="button" className="danger" onClick={() => void rejectNlWrite()} disabled={nlApproving}>拒绝写入</button>
+                  </div>
+                  <div className="typesafe-hint">只有点击「确认写入」才会记录人工审批并按上方 exact intent 落图；「拒绝写入」不改动图纸。</div>
+                </section>
+              ) : null}
+              {(() => {
+                const ambiguityList = nlAmbiguities.length
+                  ? nlAmbiguities
+                  : readPortAmbiguities(nlResult?.port_ambiguities);
+                if (!ambiguityList.length) return null;
+                return (
+                  <div className="nl-port-ambiguity" role="group" aria-label="管口歧义回执">
+                    {ambiguityList.map((ambiguity, index) => (
+                      <div className="nl-port-ambiguity-item" key={`${ambiguity.role}-${ambiguity.symbol_key}-${index}`}>
+                        <div>{describePortAmbiguity(ambiguity)}</div>
+                        <ul>
+                          {ambiguity.candidates.map((candidate) => (
+                            <li key={candidate.port_id}><code>{describePortCandidate(candidate)}</code></li>
+                          ))}
+                        </ul>
+                        <div className="nl-port-ambiguity-recovery">{portAmbiguityRecovery(ambiguity)}</div>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
+              {nlResult ? <div className="nl-draw-result">
+                <div>{nlResult.committed ? `已画入 r${nlResult.revision}` : "预览（未写入图纸）"} · {nlResult.spec.entities.length} 台设备 · {nlResult.spec.connections.length} 条连接 · 模型判读 {nlResult.judgment_count} 次{nlResult.completeness !== "complete" ? ` · 完整度 ${nlResult.completeness}` : ""}</div>
+                <NlRequirementLedger value={nlResult.requirements} />
+                <NlSemanticDiff value={nlResult.semantic_diff} />
+                <NlQualityEvidence value={nlResult.quality} />
+                {nlResult.notes.map((note) => <div key={note}>· {note}</div>)}
+                {nlResult.undelivered.map((item) => <div key={item}>未兑现：{item}</div>)}
+                {nlResult.skipped.map((item) => <div key={item} className="provider-model-status error">跳过：{item}</div>)}
+                {nlResult.unknown_tags.map((tag) => <div key={tag}>未识别的位号：{tag}</div>)}
+              </div> : null}
+            </div>
             <details className="agent-provider-settings">
               <summary>模型服务与高级设置{model ? ` · ${model}` : ""}</summary>
               <label>服务预设<select value={providerPreset} onChange={(event: ChangeEvent<HTMLSelectElement>) => selectProviderPreset(event.target.value)}>{PROVIDER_PRESETS.map((preset) => <option key={preset.id} value={preset.id}>{preset.label}</option>)}</select></label>
@@ -1379,24 +1878,6 @@ export default function App() {
                   <button type="button" onClick={() => void refreshTypesafeStatus()}>刷新服务端配置</button>
                 </div>
                 {typesafeTest ? <div className={typesafeTest.ok ? "provider-model-status" : "provider-model-status error"}>{typesafeTest.message}</div> : null}
-                <div className="nl-draw">
-                  <label>自然语言一句话出图<input value={nlSentence} onChange={(event: ChangeEvent<HTMLInputElement>) => setNlSentence(event.target.value)} placeholder="例如：添加一个缓冲罐 V-101，添加一台燃料盐泵 P-101，把 V-101 接到 P-101" autoComplete="off" /></label>
-                  <div className="typesafe-hint">对一张空图纸生效：代码读句造候选，TypeSafe 只判断代码查不了的子句，冻结的确定性链负责布局与落图。只建图、不改已有图纸；不确定的子句会列出并跳过。</div>
-                  <div className="provider-actions">
-                    <button type="button" onClick={() => void drawFromSentence(true)} disabled={drawingTextPlan || !nlSentence.trim()}>{drawingTextPlan ? "处理中…" : "预览"}</button>
-                    <button type="button" onClick={() => void drawFromSentence(false)} disabled={drawingTextPlan || !nlSentence.trim()}>生成图纸</button>
-                    <button type="button" onClick={() => void editFromSentence(true)} disabled={drawingTextPlan || !nlSentence.trim() || !nlSource} title={nlSource ? "预览这句话对现有图纸的语义改图" : "先用「生成图纸」创建一张自然语言图纸"}>预览改图</button>
-                    <button type="button" onClick={() => void editFromSentence(false)} disabled={drawingTextPlan || !nlSentence.trim() || !nlSource}>改图</button>
-                  </div>
-                  {nlError ? <div className="provider-model-status error" style={{ whiteSpace: "pre-line" }}>{nlError}</div> : null}
-                  {nlResult ? <div className="nl-draw-result">
-                    <div>{nlResult.committed ? `已画入 r${nlResult.revision}` : "预览（未写入图纸）"} · {nlResult.spec.entities.length} 台设备 · {nlResult.spec.connections.length} 条连接 · 模型判读 {nlResult.judgment_count} 次{nlResult.completeness !== "complete" ? ` · 完整度 ${nlResult.completeness}` : ""}</div>
-                    {nlResult.notes.map((note) => <div key={note}>· {note}</div>)}
-                    {nlResult.undelivered.map((item) => <div key={item}>未兑现：{item}</div>)}
-                    {nlResult.skipped.map((item) => <div key={item} className="provider-model-status error">跳过：{item}</div>)}
-                    {nlResult.unknown_tags.map((tag) => <div key={tag}>未识别的位号：{tag}</div>)}
-                  </div> : null}
-                </div>
               </div>
               <div className="provider-actions">
                 <button type="button" onClick={() => void discoverProviderModels()} disabled={loadingModels || !baseUrl.trim()}>{loadingModels ? "读取中…" : "刷新模型列表"}</button>

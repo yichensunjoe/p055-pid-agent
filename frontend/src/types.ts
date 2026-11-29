@@ -177,6 +177,7 @@ export type Operation =
   | { op: "add_system"; system: SystemGroup }
   | { op: "update_system"; system_id: string; patch: Partial<Omit<SystemGroup, "id">> }
   | { op: "delete_system"; system_id: string; move_elements_to?: string }
+  | { op: "checkpoint" }
   | { op: "clear_document" };
 
 export type AgentTransaction = {
@@ -192,7 +193,7 @@ export type AgentPlan = {
 };
 
 export type SemanticOperation =
-  | Exclude<Operation, { op: "delete_element" }>
+  | Exclude<Operation, { op: "delete_element" | "checkpoint" }>
   | { op: "delete_element"; element_id: string; connection_policy?: "reject_if_connected" | "detach" | "delete_connectors" }
   | { op: "replace_symbol"; element_id: string; symbol_key: string; port_mapping?: Record<string, string>; preserve_size?: boolean; label?: string | null; properties_patch?: Record<string, unknown> }
   | { op: "reconnect_connector"; connector_id: string; endpoint: "source" | "target"; element_id?: string | null; port_id?: string | null; point?: Point | null; routing?: "orthogonal" | "direct" | "manual" | null }
@@ -393,6 +394,8 @@ export type RuleSeverity = "info" | "warning" | "error";
 
 export type EquipmentScheduleRow = {
   element_id: string;
+  engineering_id: string;
+  identity_basis: EngineeringIdentityBasis;
   tag: string;
   name: string;
   symbol_key: string;
@@ -409,6 +412,8 @@ export type EquipmentScheduleRow = {
 
 export type LineScheduleRow = {
   element_id: string;
+  engineering_id: string;
+  identity_basis: EngineeringIdentityBasis;
   line_tag: string;
   name: string;
   medium: string;

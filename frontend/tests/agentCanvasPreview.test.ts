@@ -70,6 +70,22 @@ test("preview simulation adds, updates and deletes without mutating the document
   assert.deepEqual(document, before);
 });
 
+test("checkpoint previews preserve geometry without source mutations", () => {
+  const element: Element = { ...baseElement("existing"), type: "rectangle", x: 0, y: 0, width: 40, height: 20, corner_radius: 0 };
+  const document = documentWith([element]);
+  const before = structuredClone(document);
+  const result = simulateAgentPreview(document, {
+    planId: "checkpoint",
+    expectedRevision: 4,
+    operations: [{ op: "checkpoint" }],
+  }, symbols);
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.deepEqual(result.resultingElements, document.elements);
+  assert.deepEqual(result.affectedIds, []);
+  assert.deepEqual(document, before);
+});
+
 test("moving a symbol refreshes connected manual connector endpoints", () => {
   const valve: Element = {
     ...baseElement("valve-1"),
@@ -109,6 +125,31 @@ test("moving a symbol refreshes connected manual connector endpoints", () => {
   assert.deepEqual(pipe.source?.point, { x: 200, y: 140 });
   assert.deepEqual(pipe.points[0], { x: 200, y: 140 });
   assert.equal(result.updated.some((change) => change.id === "pipe"), true);
+});
+
+test("NL redraw operations preserve visual before/after evidence without mutating the source", () => {
+  const existing: Element = { ...baseElement("old"), type: "rectangle", x: 10, y: 20, width: 40, height: 20, corner_radius: 0 };
+  const added: Element = { ...baseElement("new"), type: "junction", position: { x: 100, y: 80 }, radius: 4, label: "" };
+  added.system_id = "S_main";
+  const document = documentWith([existing], 7);
+  document.systems.push({ id: "S_main", name: "Main", visible: true });
+  const before = structuredClone(document);
+  const result = simulateAgentPreview(document, {
+    planId: "nl-redraw",
+    expectedRevision: 7,
+    operations: [
+      { op: "clear_document" },
+      { op: "delete_system", system_id: "S_main" },
+      { op: "add_system", system: { id: "S_main", name: "Main", visible: true } },
+      { op: "add_element", element: added },
+    ],
+  }, symbols);
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.deepEqual(result.resultingElements.map((element) => element.id), ["new"]);
+  assert.deepEqual(result.deleted.map((change) => change.id), ["old"]);
+  assert.deepEqual(result.added.map((change) => change.id), ["new"]);
+  assert.deepEqual(document, before);
 });
 
 test("stale and unsupported previews fail without changing geometry", () => {

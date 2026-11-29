@@ -46,6 +46,7 @@ export type DraftingSnapshot = {
   duplicate_label_count: number;
   out_of_bounds_symbols: number;
   out_of_bounds_connector_points: number;
+  out_of_bounds_annotation_count: number;
   reserved_region_intrusions: number;
   total_route_length: number;
 };

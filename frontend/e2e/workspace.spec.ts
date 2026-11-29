@@ -45,6 +45,112 @@ test("switches themes without mutating engineering SVG colors and saves a named 
   await expect(page.getByRole("dialog", { name: "大图视图导航" }).getByText("泵入口区域")).toBeVisible();
 });
 
+test("creates a checkpoint and restores it with undo and redo", async ({ page, request }) => {
+  const seeded = await createDocument(request, "E2E checkpoint lifecycle", baseEngineeringOperations());
+  await openDocument(page, seeded.id);
+  await page.getByRole("tab", { name: "历史", exact: true }).click();
+
+  await page.getByRole("button", { name: "创建检查点", exact: true }).click();
+  await expect(page.locator(".history-list")).toContainText("检查点 r2");
+  const checkpoint = await getDocument(request, seeded.id);
+  expect(checkpoint.revision).toBe(2);
+  expect(checkpoint.elements).toEqual(seeded.elements);
+
+  await page.evaluate(() => window.__PID_AGENT_E2E__!.transact(
+    [{ op: "update_element", element_id: "tank", patch: { label: "V-101A" } }],
+    "Rename after checkpoint",
+  ));
+  await expect(page.getByTestId("app-shell")).toHaveAttribute("data-revision", "3");
+
+  await page.locator(".history-actions").getByRole("button", { name: "撤销", exact: true }).click();
+  await expect(page.getByTestId("app-shell")).toHaveAttribute("data-revision", "4");
+  expect((await getDocument(request, seeded.id)).elements).toEqual(checkpoint.elements);
+
+  await page.locator(".history-actions").getByRole("button", { name: "重做", exact: true }).click();
+  await expect(page.getByTestId("app-shell")).toHaveAttribute("data-revision", "5");
+  const redone = await getDocument(request, seeded.id);
+  expect(redone.elements.find((element) => element.id === "tank")?.label).toBe("V-101A");
+});
+
+test("selected element language edit keeps its scope through approval and undo", async ({ page, request }) => {
+  const seeded = await createDocument(request, "E2E selected language edit", baseEngineeringOperations());
+  await openDocument(page, seeded.id);
+  await selectElements(page, ["tank"]);
+
+  let captured: Record<string, any> | null = null;
+  await page.route("**/api/v2/documents/*/agent/plan-v2-stream", async (route) => {
+    captured = route.request().postDataJSON() as Record<string, any>;
+    const operation = { op: "update_element", element_id: "tank", patch: { label: "V-101A" } };
+    const transaction = {
+      expected_revision: seeded.revision,
+      label: "Selected language rename",
+      operations: [operation],
+    };
+    const result = {
+      plan: {
+        plan_id: "plan_selected_language_0001",
+        explanation: "Rename only the selected tank",
+        transaction,
+      },
+      compiled_plan: { explanation: "Rename only the selected tank", transaction },
+      assessment: {
+        valid: true,
+        stage: "validate",
+        document_id: seeded.id,
+        current_revision: seeded.revision,
+        next_revision: seeded.revision + 1,
+        semantic_operation_count: 1,
+        compiled_operation_count: 1,
+        resulting_element_count: seeded.elements.length,
+        affected_element_ids: ["tank"],
+        added_element_ids: [],
+        updated_element_ids: ["tank"],
+        deleted_element_ids: [],
+        issues: [],
+        operation_accounting: "evaluated",
+        accepted_operation_count: 1,
+        rejected_operation_count: 0,
+        completeness: "complete",
+        rejected_operations: [],
+      },
+      attempt: 1,
+      parent_plan_id: null,
+      annotation_metrics: null,
+    };
+    await route.fulfill({
+      status: 200,
+      contentType: "text/event-stream",
+      body: `event: complete\ndata: ${JSON.stringify(result)}\n\n`,
+    });
+  });
+
+  await page.getByRole("tab", { name: "Agent", exact: true }).click();
+  await page.getByLabel("自然语言指令").fill("把选中的缓冲罐位号改为 V-101A");
+  await page.getByRole("button", { name: "仅生成事务预览（手动模式）" }).click();
+
+  await expect.poll(() => captured).not.toBeNull();
+  expect(captured!.prompt).toBe("把选中的缓冲罐位号改为 V-101A");
+  expect(captured!.context).toContain("The user selected 1 element(s)");
+  expect(captured!.context).toContain('"id": "tank"');
+  expect(captured!.context).toContain('"directly_connected_connectors"');
+  expect(captured!.context).toContain('"id": "main"');
+  expect(captured!.context).not.toContain('"id": "pump"');
+  expect((await workspaceSnapshot(page)).document.revision).toBe(seeded.revision);
+  await expect(page.getByTestId("agent-ghost-preview")).toBeVisible();
+
+  await page.getByRole("button", { name: "确认应用" }).click();
+  await expect.poll(async () => (await workspaceSnapshot(page)).document.revision).toBe(seeded.revision + 1);
+  const applied = await getDocument(request, seeded.id);
+  expect(applied.elements.find((element) => element.id === "tank")?.label).toBe("V-101A");
+  expect(applied.elements.find((element) => element.id === "pump")?.label).toBe("P-101");
+
+  await page.getByRole("button", { name: "撤销", exact: true }).click();
+  await expect.poll(async () => (await workspaceSnapshot(page)).document.revision).toBe(seeded.revision + 2);
+  const undone = await getDocument(request, seeded.id);
+  expect(undone.elements.find((element) => element.id === "tank")?.label).toBe("V-101");
+  expect(undone.elements.find((element) => element.id === "pump")?.label).toBe("P-101");
+});
+
 test("previews a deterministic Agent transaction without revision changes, then applies and undoes it", async ({ page, request }) => {
   const seeded = await createDocument(request, "E2E agent preview", baseEngineeringOperations());
   await openDocument(page, seeded.id);

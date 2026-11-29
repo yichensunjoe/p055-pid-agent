@@ -188,6 +188,7 @@ export const useWorkspace = create<State>((set, get) => ({
   pendingExternalRevision: null,
 
   loadWorkspace: async () => {
+    const requestGeneration = ++documentRequestGeneration;
     set({ loading: true, error: null, syncState: "checking", syncMessage: "正在载入工作区…" });
     try {
       const [documents, symbols, projectSettings] = await Promise.all([
@@ -198,8 +199,13 @@ export const useWorkspace = create<State>((set, get) => ({
       const document = documents.length === 0
         ? await api.createDocument("新建 P&ID")
         : await api.getDocument(documents[0].id);
+      const latestDocuments = await api.listDocuments();
+      if (requestGeneration !== documentRequestGeneration) {
+        set({ documents: latestDocuments, symbols, projectSettings });
+        return;
+      }
       set({
-        documents: await api.listDocuments(),
+        documents: latestDocuments,
         symbols,
         projectSettings,
         document,
@@ -210,6 +216,7 @@ export const useWorkspace = create<State>((set, get) => ({
         pendingExternalRevision: null,
       });
     } catch (error) {
+      if (requestGeneration !== documentRequestGeneration) return;
       set({
         error: messageFromError(error),
         loading: false,

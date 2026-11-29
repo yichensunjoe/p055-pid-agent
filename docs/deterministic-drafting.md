@@ -55,16 +55,16 @@ collision、annotation、regional repair、quality gate 达到稳定可重复结
 3 轮，有限且可复现）：
 
 ```text
-锁定解析 → 区域排布(仅第 1 轮) → 端口感知重路由 → 标签摆放
+锁定解析 → 区域排布(首次或被回滚后重试) → 端口感知重路由 → 标签摆放
         → 跨线桥接 → 保留空间驱逐 → 碰撞松弛        （循环到不动点）
 ```
 
 | 阶段 | 做什么 | 明确不做什么 |
 |---|---|---|
 | 锁定解析 | 三种来源合成一个冻结集（见 §4） | 不写文档、不改元数据 |
-| 区域排布 | 让已有的拓扑排布引擎在这个冻结集下工作 | 只在第 1 轮；`relayout=False` 时完全跳过 |
+| 区域排布 | 让已有的拓扑排布引擎在这个冻结集下工作；首次被回滚时，可在后续修复后重试 | 成功后不重复排布；`relayout=False` 时完全跳过 |
 | 端口感知重路由 | 按端口外法线 / 障碍物 / 跨线约束重新生成正交路径 | 不重绑端口；锁定的管线不动 |
-| 标签摆放 | 仅当某标签**自身**代价严格下降时才移动 | 不改文字内容，不动符号自带标签（那属于图面规则） |
+| 标签摆放 | 长文本先按确定性的字符宽度规则换行，再把整块文字作为碰撞对象摆放 | 不删文字；SVG/浏览器/DXF 均保留逐行位置 |
 | 跨线桥接 | 每条合法跨线恰好在**次要线**上打一个桥 | 落在连接点上的跨线只报告（`DRAFT_CROSSING_ON_JUNCTION`） |
 | 保留空间驱逐 | 把未被锁定的符号/连接节点移出声明保留区 | 锁定的不动，改为 blocker |
 | 碰撞松弛 | 一次只分离一对重叠节点，逐次接受 | 不创建/删除拓扑元素 |
@@ -148,7 +148,7 @@ CLI 与 CI 直接复用这个判定：`pid-agent drafting report|preview ...` �
 | REST | `POST /api/v2/documents/{id}/drafting/report` | 只读测量：端口、跨线、连接点、碰撞、保留区、锁定来源、门禁 |
 | REST | `POST /api/v2/documents/{id}/drafting/preview` | 只读：返回可复现事务 + before/after 指标 + 未被修复的 finding + 摘要 |
 | MCP | `get_drafting_report` / `preview_deterministic_drafting` | 同上（只读） |
-| MCP | `apply_deterministic_drafting` | 走 Harness 的 allow 策略、approval 与审计后落地 |
+| MCP | `apply_deterministic_drafting` | 输入含可选 `session_id`；经 Harness allow 策略与审计落地，返回 typed `applied + preview + TransactionResult` |
 | CLI | `pid-agent drafting report\|preview <document_id>` | `--region` / `--element` / `--lock` / `--no-relayout` / `--target-score` / `--waive` / `--summary` / `--output`；门禁失败退出码 2 |
 | Registry | `tool_registry.py` 三个 ToolDefinition | 与 `surface_contract.py` 的 HTTP/MCP 绑定同步登记，未登记即测试失败 |
 | 前端 | 右侧「整理」tab（`DraftingPanel.tsx` + `drafting.ts`） | 分析/预览/落地/丢弃/锁定/解锁，展示门禁解释、指标 diff、findings 与摘要 |
@@ -163,9 +163,10 @@ CLI 与 CI 直接复用这个判定：`pid-agent drafting report|preview ...` �
 * 操作按 `canonical_operations()` 输出，因此事务的字节级内容与发现顺序无关。
 * `DRAFTING_ENGINE_VERSION` 在算法语义变化时必须提升；`transaction_digest` 把引擎版本、
   请求、输入/输出内容哈希与操作一起摘要，因此“同一摘要”= 同一算法 + 同一输入 + 同一结果。
-* 版本历史：**v1** 首个确定性整理流水线；**v2** 单调接受判据改为阶段局部（参照最近接受态）。
-  版本提升意味着同一张图在 v1/v2 下的摘要**不保证相同**，这是刻意的——摘要必须能区分
-  两种接受语义。
+* 版本历史：**v1** 首个确定性整理流水线；**v2** 单调接受判据改为阶段局部（参照最近接受态）；
+  **v3** 加入确定性的多行标注与越界指标，并允许首次被回滚的排布在后续修复后重试。
+  版本提升意味着同一张图在不同版本下的摘要**不保证相同**，这是刻意的——摘要必须能区分
+  不同的排版与接受语义。
 * 幂等性有测试：把引擎的输出再喂回引擎，`settled=True` 且 `transaction=None`。
 
 ## 10. 老图纸与“不可用元素”的降级契约

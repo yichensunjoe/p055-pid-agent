@@ -55,6 +55,7 @@ export default defineConfig({
       cwd: "..",
       env: {
         ...process.env,
+        TYPESAFE_API_KEY: "",
         PYTHONPATH: path.resolve("../backend"),
         PID_AGENT_DATABASE_PATH: databasePath,
         PID_AGENT_DIAGNOSTICS_PATH: diagnosticsPath,

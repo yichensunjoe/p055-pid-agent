@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
-import { baseEngineeringOperations, createDocument, openDocument, resetDocuments, style } from "./fixtures";
+import { API_ROOT, baseEngineeringOperations, createDocument, openDocument, resetDocuments, style } from "./fixtures";
 
 test.beforeEach(async ({ request }) => {
   await resetDocuments(request);
@@ -74,11 +74,11 @@ test("downloads layered engineering DXF with units and metadata", async ({ page,
 test("DXF API rejects invalid exchange options", async ({ request }) => {
   const document = await createDocument(request, "DXF validation", baseEngineeringOperations());
   const invalidScale = await request.get(
-    `http://127.0.0.1:8000/api/v2/documents/${document.id}/export-v2.dxf?scale=0`,
+    `${API_ROOT}/documents/${document.id}/export-v2.dxf?scale=0`,
   );
   expect(invalidScale.status()).toBe(422);
   const invalidUnit = await request.get(
-    `http://127.0.0.1:8000/api/v2/documents/${document.id}/export-v2.dxf?units=yard`,
+    `${API_ROOT}/documents/${document.id}/export-v2.dxf?units=yard`,
   );
   expect(invalidUnit.status()).toBe(422);
 });

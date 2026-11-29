@@ -247,7 +247,7 @@ The client then calls the **same** draw/edit endpoint with the original request 
 
 Success returns **200** with `committed=true`, the committed revision, the same session/approval/intent fields, and `approval_required=false`. Revision, semantic-source companion, applied audit, completed tool call, consumed approval and completed session close exactly once. Tampering with spec, digest, transaction, session, tool or document fails closed with `tool_intent_mismatch`; replaying a consumed approval or a terminal session cannot write another revision.
 
-Precommit and mid-commit writer failures leave no new revision or source companion and produce exactly one failed tool-call/session closeout with one rejected audit. Post-commit reconciliation keeps Task 5 behavior: the completed revision/approval/session closure remains intact and a separate failed validation diagnostic records the reconciliation problem.
+Precommit and mid-commit writer failures leave no new revision or source companion and produce exactly one failed tool-call/session closeout with one rejected audit. Post-commit reconciliation keeps Task 5 behavior: the completed revision/approval/session closure remains intact and a separate failed validation diagnostic records the reconciliation problem. The UI keeps the exact approved requirement ledger (or a valid ledger supplied by the failure receipt) visible beside that warning, including object evidence, instead of clearing it with the pending panel.
 
 ### Dry-run terminal semantics
 
@@ -278,6 +278,10 @@ Once a valid engineering change is ready, it stops at the Approval Gate.
 All engineering changes now require a human confirmation before apply.
 
 Delete/clear-style operations are still highlighted as higher risk, but the distinction no longer creates an unsafe auto-apply path for other engineering changes.
+
+### Revision checkpoints
+
+The History panel's **创建检查点** action submits one low-level `checkpoint` operation through the ordinary transaction endpoint. It advances the revision and writes the usual history/audit/undo evidence without changing engineering content. It is not a semantic edit operation and does not create a second storage or undo stack. A pure checkpoint transaction carries the current NL semantic source to the new revision; mixed content-changing transactions do not implicitly inherit it. Subsequent edits can be undone back to the checkpoint and redone, while ghost-canvas preview treats the marker as a zero-geometry-change operation.
 
 ## 8. MCP behavior
 

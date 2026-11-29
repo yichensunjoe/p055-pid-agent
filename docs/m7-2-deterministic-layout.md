@@ -4,6 +4,18 @@
 > 数据与本文由 `backend/tests/test_m7_layout_contract.py` 逐条对拍：**凡是契约里声明的名字，
 > 本文必须出现**，否则测试报错。契约版本 `m7-layout-contract/1`。
 
+## 2026-11-15 原生工程信息增量
+
+- 默认设备标注统一由 `engineering_label_text` 派生为 `name + tag`；布局测量与材料化读取同一规则，不能先按位号摆放再换文字。
+- `DiagramConnection.nominal_diameter` 是可选的公称直径字段，保留 `m7-diagram-spec/3`，不冒充管线号，也不从坐标推断。字段经 adapter、layout、材料化与回读保留；相应身份升级为 `m7-adapter-topology-digest/4`、`m7-materializer/2`、`m7-materialization-digest/2`。
+- `gas_system_topology.json` 只登记经源 DWG 核对的局部设备关系。插入设备使用 `GEN-` 生成位号，不冒充原图正式位号；来源 SHA、实际端口和文字证据可审查。没有证据的介质、管线号和边界继续缺失。
+- 缓冲罐 `tap_pt` 与压力变送器 `process` 形成真实附件连接，压力圆图几何复用源图例，但不给历史缺失键建立隐式别名。
+- 布局规则升级为 `deterministic-layout-rules/6`：相向水平端口优先尝试合法 direct-L，只有碰撞、内部接点、分支或特殊接管才保留多折路径。顶部/侧向附件靠近其真实宿主接点放置，不能只为“有连接”拉到远处。
+- DN 是绑定实际连接器的独立 `connection_diameter` 文字，参与同一文字、设备与管段碰撞检查。最终 `geometry_coverage_problems` 要求每个已声明管径都有可见标注；缺失时拒绝，不静默删除信息。
+- 需求账本按最终拓扑查找原始设备间的真实路径，保存展开连接 ID；不能用 ID 前缀把展开误报为已兑现。材料化与 writer 的端口判定使用 `1e-9` 容差，避免浮点残差导致重复端点，真实事务必须回读一致。
+- 标签遇到设备、管线或其他文字阻挡都尝试下方/侧方/上方；全部失败才拒绝。源选择别名恢复图例规范名，重复展开生成唯一且确定性的 `GEN-` 位号。DN50 同时记录源文字句柄 `45353`，不能只保存一个显示字符串。
+- 图例尺寸必须保留工程相对比例，不能把每种部件统一放大到同一宽度。气路目录 `2026.11-B` 以主要设备最长边 120、阀体最长边 60 归一化；矢量形状、宽高、圆弧和端口同步变化。布局继续使用目录固有尺寸，既有文档不得未经显式迁移直接按新尺寸重排。
+
 ## 0. 本阶段分两段，Phase-1 不写运行时
 
 ```
@@ -888,6 +900,12 @@ DEGRADED_ROUTING_POLICY_IS_DEFINED = False
 T 不了的正交路由是**硬诊断**，不是"画条直线穿设备"的兜底：兜底路线以后要单独定义
 degraded-routing policy 才算数。
 
+派生仪表引线（`tap_<instrument_eid>`）也在这一阶段进入 `plan.routing`，与工艺连接共用正交候选和
+避障规则，再做标注摆放；材料化只复用该路径并回绑精确端口，不得事后另造简单折线。未解析的
+attachment 仍由原 receipt / fail-closed 边界拒绝，已解析但无合法路线的引线同样是硬诊断。
+路由回退只允许首段离开 source、末段进入 target 时穿过各自节点，中间段穿回本体与 Step 4
+校验一样必须拒绝。
+
 端口绑定（routing 之前就解析成不可变结果，routing 只消费、不再猜第二次）：
 
 ```
@@ -921,22 +939,30 @@ ANNOTATION_PLACEMENT_READS_OS_FONTS             = False
 ANNOTATION_PLACEMENT_USES_CANVAS_MEASURE_TEXT   = False
 ```
 
-现有规则（`width = max(font_size, len(text) * font_size * 0.6)`）是纯函数、无浏览器字体测量、
-无 OS 字体依赖，全仓无 `measureText`/`getContext`，所以**复用**而不是新造一个 text-metrics
-contract：算法一字不改，只把它归入 **layout rules 身份轴**：
+当前规则按 Unicode East Asian Width 逐码位累计宽度：`W/F` 字符使用一个 `font_size`，其他字符
+使用 `0.6 * font_size`，并保留空文本的 `font_size` 下限。多行文本取各行最大宽度，高度包含
+固定的行距。它仍是纯函数，无浏览器字体测量、无 OS 字体依赖，全仓无 `measureText`/`getContext`；
+因此复用同一个 text-metrics contract，并把算法变化归入 **layout rules 身份轴**：
 
 ```
-ANNOTATION_TEXT_METRICS_POLICY = "deterministic_codepoint_extent_v1"
+ANNOTATION_TEXT_METRICS_POLICY = "deterministic_codepoint_extent_v2"
 ANNOTATION_TEXT_METRICS_CHANGE_REQUIRES_LAYOUT_RULES_VERSION_BUMP = True
 TEXT_METRICS_IS_NOT_A_SEPARATE_DIGEST_INPUT = True   （不新增顶层 text_metrics_digest）
 ```
 
 身份轴保持两条：`text extent 算法 → layout_rules_version`；
-`symbol renderer geometry → symbol_geometry_catalog_digest`。
+`symbol renderer geometry → symbol_geometry_catalog_digest`。当前规则版本为
+`deterministic-layout-rules/5`：v2 引入 Unicode 宽字符与多行文本；v3 对水平相向端口的
+小幅错位（小于 `PORT_ALIGNMENT_MAX_DELTA = 20`）先移动连接度较少的节点做确定性对齐，
+再交给路由，避免用短折线掩盖宏观布局问题。v4 让回流环的后继 rank 从整个强连通分量
+占用的跨度之后开始，避免环内最后一个节点与后继节点同 rank，触发不必要的换 lane 和绕行。
+v5 对已解析且相向的水平仪表取压端口，将仪表移到宿主外侧的两个 stub 走廊；仍复用既有
+端口解析、路由和碰撞守卫，不改变 attachment 语义，碰撞时保留原布局。
 黄金用例用**固定文本/字号/期望宽度**（`ANNOTATION_TEXT_METRICS_GOLDEN_CASES`），
 **不 hash Python 源码/字节码**；其中必须包含一个"字号下限起决定作用"的短标签用例。
-算法的确定性 ≠ 排版保真度：中文/复杂字符宽度将来可能要做质量升级，那是 annotation quality
-问题，**不在 Step 3 顺手重写**。
+布局在测量前按同一规则换行，材料化时再次从原始 tag 推导相同的多行文本，避免布局盒与最终文字
+来自两套口径。前端 `rectForElement` 使用同一 Unicode 15.0.0 W/F 区间表，不再用另一份手写 CJK 正则
+估算选择框；跨端全码位对拍必须无差异。算法的确定性不等于字体级排版保真度；浏览器验收仍检查实际渲染矩形。
 
 ### 12.8 Step 3 的身份版本与固定顺序（routing 开始前的两个前置条件）
 
@@ -944,7 +970,7 @@ TEXT_METRICS_IS_NOT_A_SEPARATE_DIGEST_INPUT = True   （不新增顶层 text_met
 m7-diagram-spec/2
 m7-adapter-topology-digest/3
 m7-semantic-layout-plan-digest/4
-m7-symbol-geometry-catalog-digest/1
+m7-symbol-geometry-catalog-digest/2
 m7-layout-digest/2
 m7-layout-projection/1            （未变：canonical projection 字段集没有变）
 ```

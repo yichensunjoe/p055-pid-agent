@@ -1,0 +1,241 @@
+{
+  "minimum_completion": {
+    "ok": true,
+    "method": "chat_completion",
+    "model_available": true,
+    "available_model_count": null,
+    "latency_ms": 17453.0,
+    "message": "Kimi CLI managed login completed a real completion"
+  },
+  "provider_base_url": "https://api.kimi.com/coding/v1",
+  "provider_model": "kimi-for-coding",
+  "provider_backend": "kimi_cli",
+  "thinking_level": "max",
+  "repetitions": 3,
+  "minimum_acceptance_repetitions": 3,
+  "max_replans": 3,
+  "total_cases": 18,
+  "passed_cases": 18,
+  "failed_cases": 0,
+  "blocked_cases": 0,
+  "pass_rate": 1.0,
+  "convergence_rate": 1.0,
+  "accepted": true,
+  "cases": [
+    {
+      "scenario": "add_connect",
+      "repetition": 1,
+      "status": "passed",
+      "attempts": 0,
+      "duration_ms": 28370.94,
+      "issue_codes": [],
+      "quality_score": 100.0,
+      "quality_issue_codes": [],
+      "message": "topology assertion passed"
+    },
+    {
+      "scenario": "move",
+      "repetition": 1,
+      "status": "passed",
+      "attempts": 0,
+      "duration_ms": 30882.06,
+      "issue_codes": [],
+      "quality_score": 100.0,
+      "quality_issue_codes": [],
+      "message": "topology assertion passed"
+    },
+    {
+      "scenario": "replace",
+      "repetition": 1,
+      "status": "passed",
+      "attempts": 0,
+      "duration_ms": 38936.83,
+      "issue_codes": [],
+      "quality_score": 100.0,
+      "quality_issue_codes": [],
+      "message": "topology assertion passed"
+    },
+    {
+      "scenario": "reconnect",
+      "repetition": 1,
+      "status": "passed",
+      "attempts": 0,
+      "duration_ms": 16873.4,
+      "issue_codes": [],
+      "quality_score": 100.0,
+      "quality_issue_codes": [],
+      "message": "topology assertion passed"
+    },
+    {
+      "scenario": "delete",
+      "repetition": 1,
+      "status": "passed",
+      "attempts": 0,
+      "duration_ms": 16207.24,
+      "issue_codes": [],
+      "quality_score": 100.0,
+      "quality_issue_codes": [],
+      "message": "topology assertion passed"
+    },
+    {
+      "scenario": "complex_full_diagram",
+      "repetition": 1,
+      "status": "passed",
+      "attempts": 1,
+      "duration_ms": 474989.45,
+      "issue_codes": [
+        "drafting_micro_segment",
+        "drafting_node_overlap",
+        "drafting_node_overlap",
+        "drafting_node_overlap",
+        "drafting_node_overlap",
+        "drafting_quality_score_below_target"
+      ],
+      "quality_score": 98.0,
+      "quality_issue_codes": [],
+      "message": "topology assertion passed"
+    },
+    {
+      "scenario": "add_connect",
+      "repetition": 2,
+      "status": "passed",
+      "attempts": 0,
+      "duration_ms": 17620.9,
+      "issue_codes": [],
+      "quality_score": 100.0,
+      "quality_issue_codes": [],
+      "message": "topology assertion passed"
+    },
+    {
+      "scenario": "move",
+      "repetition": 2,
+      "status": "passed",
+      "attempts": 0,
+      "duration_ms": 23638.27,
+      "issue_codes": [],
+      "quality_score": 100.0,
+      "quality_issue_codes": [],
+      "message": "topology assertion passed"
+    },
+    {
+      "scenario": "replace",
+      "repetition": 2,
+      "status": "passed",
+      "attempts": 0,
+      "duration_ms": 19752.67,
+      "issue_codes": [],
+      "quality_score": 100.0,
+      "quality_issue_codes": [],
+      "message": "topology assertion passed"
+    },
+    {
+      "scenario": "reconnect",
+      "repetition": 2,
+      "status": "passed",
+      "attempts": 0,
+      "duration_ms": 28348.29,
+      "issue_codes": [],
+      "quality_score": 100.0,
+      "quality_issue_codes": [],
+      "message": "topology assertion passed"
+    },
+    {
+      "scenario": "delete",
+      "repetition": 2,
+      "status": "passed",
+      "attempts": 0,
+      "duration_ms": 10731.76,
+      "issue_codes": [],
+      "quality_score": 100.0,
+      "quality_issue_codes": [],
+      "message": "topology assertion passed"
+    },
+    {
+      "scenario": "complex_full_diagram",
+      "repetition": 2,
+      "status": "passed",
+      "attempts": 1,
+      "duration_ms": 382324.36,
+      "issue_codes": [
+        "drafting_node_overlap",
+        "drafting_node_overlap",
+        "drafting_quality_score_below_target"
+      ],
+      "quality_score": 97.0,
+      "quality_issue_codes": [],
+      "message": "topology assertion passed"
+    },
+    {
+      "scenario": "add_connect",
+      "repetition": 3,
+      "status": "passed",
+      "attempts": 0,
+      "duration_ms": 15983.32,
+      "issue_codes": [],
+      "quality_score": 100.0,
+      "quality_issue_codes": [],
+      "message": "topology assertion passed"
+    },
+    {
+      "scenario": "move",
+      "repetition": 3,
+      "status": "passed",
+      "attempts": 0,
+      "duration_ms": 15145.29,
+      "issue_codes": [],
+      "quality_score": 100.0,
+      "quality_issue_codes": [],
+      "message": "topology assertion passed"
+    },
+    {
+      "scenario": "replace",
+      "repetition": 3,
+      "status": "passed",
+      "attempts": 0,
+      "duration_ms": 42363.78,
+      "issue_codes": [],
+      "quality_score": 94.0,
+      "quality_issue_codes": [
+        "ANNOTATION_OVERLAP",
+        "QUALITY_SCORE_BELOW_TARGET"
+      ],
+      "message": "topology assertion passed"
+    },
+    {
+      "scenario": "reconnect",
+      "repetition": 3,
+      "status": "passed",
+      "attempts": 0,
+      "duration_ms": 18400.74,
+      "issue_codes": [],
+      "quality_score": 100.0,
+      "quality_issue_codes": [],
+      "message": "topology assertion passed"
+    },
+    {
+      "scenario": "delete",
+      "repetition": 3,
+      "status": "passed",
+      "attempts": 0,
+      "duration_ms": 14037.57,
+      "issue_codes": [],
+      "quality_score": 100.0,
+      "quality_issue_codes": [],
+      "message": "topology assertion passed"
+    },
+    {
+      "scenario": "complex_full_diagram",
+      "repetition": 3,
+      "status": "passed",
+      "attempts": 1,
+      "duration_ms": 638664.36,
+      "issue_codes": [
+        "drafting_node_overlap",
+        "drafting_quality_score_below_target"
+      ],
+      "quality_score": 97.0,
+      "quality_issue_codes": [],
+      "message": "topology assertion passed"
+    }
+  ]
+}

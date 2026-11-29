@@ -1,0 +1,68 @@
+{
+  "schema_version": "m7-reference-topology/1",
+  "reference_type": "reviewed_local_segment_not_an_industry_wide_rule",
+  "source": {
+    "filename": "气路系统总图.dwg",
+    "sha256": "5e62ec5c691dacf7a03e52f9ee89497380c0e59a9d16cc4dd69b14d1e4959bd9",
+    "segment": "分子筛吸附床至膜压机"
+  },
+  "patterns": [
+    {
+      "source_symbol_key": "dwg_gas_molecular_sieve_adsorption_bed_split",
+      "target_symbol_key": "dwg_gas_oxygen_getter_bed",
+      "insertions": [
+        {"id": "valve", "symbol_key": "dwg_gas_control_valve_6q1c15", "generated_tag": "GEN-6Q1C15-01"}
+      ],
+      "segments": [
+        {"source": "source", "source_port": "right", "target": "valve", "target_port": "left", "source_handles": ["453A2"]},
+        {"source": "valve", "source_port": "right", "target": "target", "target_port": "connection_2", "source_handles": ["45401"]}
+      ]
+    },
+    {
+      "source_symbol_key": "dwg_gas_oxygen_getter_bed",
+      "target_symbol_key": "dwg_gas_particulate_filter_compartment",
+      "insertions": [
+        {"id": "valve", "symbol_key": "dwg_gas_control_valve_6q1c15", "generated_tag": "GEN-6Q1C15-02"},
+        {"id": "coil", "symbol_key": "dwg_gas_retention_coil", "generated_tag": "GEN-COIL-01"},
+        {"id": "valve_after_coil", "symbol_key": "dwg_gas_control_valve_6q1c15", "generated_tag": "GEN-6Q1C15-03"}
+      ],
+      "segments": [
+        {"source": "source", "source_port": "connection_1", "target": "valve", "target_port": "left", "source_handles": ["453A3"]},
+        {"source": "valve", "source_port": "right", "target": "coil", "target_port": "connection_2", "source_handles": ["453A4"]},
+        {"source": "coil", "source_port": "connection_1", "target": "valve_after_coil", "target_port": "left", "source_handles": ["45156"]},
+        {"source": "valve_after_coil", "source_port": "right", "target": "target", "target_port": "connection_1", "source_handles": ["45158"]}
+      ]
+    },
+    {
+      "source_symbol_key": "dwg_gas_particulate_filter_compartment",
+      "target_symbol_key": "dwg_gas_buffer_tank_capsule",
+      "insertions": [
+        {"id": "valve", "symbol_key": "dwg_gas_control_valve_6q1c15", "generated_tag": "GEN-6Q1C15-04"}
+      ],
+      "segments": [
+        {"source": "source", "source_port": "connection_2", "target": "valve", "target_port": "left", "source_handles": ["4515C"], "nominal_diameter": "DN50", "diameter_evidence": {"text_handle": "45353", "text": "DN50"}},
+        {"source": "valve", "source_port": "right", "target": "target", "target_port": "connection_1", "source_handles": ["4515E"]}
+      ]
+    },
+    {
+      "source_symbol_key": "dwg_gas_buffer_tank_capsule",
+      "target_symbol_key": "dwg_gas_membrane_compressor",
+      "insertions": [],
+      "segments": [
+        {"source": "source", "source_port": "connection_2", "target": "target", "target_port": "connection_1", "source_handles": ["45164", "45167"]}
+      ]
+    }
+  ],
+  "attachments": [
+    {
+      "host_symbol_key": "dwg_gas_buffer_tank_capsule",
+      "symbol_key": "dwg_gas_pressure_transmitter",
+      "generated_tag": "GEN-PT-01",
+      "source_port": "tap_pt",
+      "instrument_port": "process",
+      "instrument_type": "pressure",
+      "measurement": "pressure",
+      "evidence_handles": ["451A2", "3D0AC", "45160"]
+    }
+  ]
+}

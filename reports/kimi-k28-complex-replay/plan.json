@@ -1,0 +1,612 @@
+{
+  "plan_id": "2748811704cd4d97b4f095a4def73219",
+  "explanation": "按左→右主流程重新布置：waste_in(OPC IN)→V-101→E-101(heat_exchanger_horizontal_shell 管程)→V-102→waste_out(OPC OUT)，主工艺口对齐 y=300（由各符号目录端口偏移反推 position，而非统一 position.y）：waste_in.process(160,300)、v101.feed(240,300)/side_out(330,300)、e101.tube_in(560,300)/tube_out(710,300)、v102.feed(980,300)/side_out(1070,300)、waste_out.process(1190,300)。E-101 上游 c_v101_e101 上 x=400/500 处建立 PT-101/TE-101 两个 instrument_tap，下游 c_e101_v102 上 x=800/900 处建立 PT-102/TE-102，共四个真实 junction，branch_length=120 且方向向上，仪表与根部针型阀由 tap 自动生成，不另建重复仪表符号。冷却空气走壳程右→左：air_in 用旋转 180° 的 off_page_connector_in 置于 E-101 与 V-102 之间 (790,309)，process 口朝左落壳程 lane y=334 直连 shell_in(710,334)；air_out 用旋转 180° 的 off_page_connector_out 置于 V-101 与 E-101 之间 (380,309)，process 口朝右接 shell_out(560,334)；两路均无路径点、无穿越、不穿过设备。四个 OPC 全部连接 process 端口，properties.target_document_id 均为 doc_f7ec837c2502，connection_id 分别为 OPC-waste_in/OPC-waste_out/OPC-air_in/OPC-air_out，与目标图 peer 一一配对。位号(V-101/E-101/V-102)与名称(气体冷凝器，不含位号)为独立文字且避开管线与仪表支路；附两行工艺说明文字。全部连接经 connect_ports 完成，未用 add_element 画原始管线，无 waypoints、无交叉、无重复标签。",
+  "transaction": {
+    "operations": [
+      {
+        "op": "add_element",
+        "element": {
+          "id": "waste_in",
+          "layer_id": "layer_default",
+          "system_id": "system_default",
+          "style": {
+            "stroke": "#111827",
+            "fill": "none",
+            "stroke_width": 1.5,
+            "opacity": 1.0,
+            "dash": []
+          },
+          "name": "",
+          "metadata": {},
+          "type": "symbol",
+          "symbol_key": "off_page_connector_in",
+          "position": {
+            "x": 60.0,
+            "y": 275.0
+          },
+          "width": 100.0,
+          "height": 50.0,
+          "rotation": 0.0,
+          "label": "",
+          "properties": {
+            "target_document_id": "doc_fecdb5114cbf",
+            "connection_id": "OPC-waste_in"
+          }
+        }
+      },
+      {
+        "op": "add_element",
+        "element": {
+          "id": "v101",
+          "layer_id": "layer_default",
+          "system_id": "system_default",
+          "style": {
+            "stroke": "#111827",
+            "fill": "none",
+            "stroke_width": 1.5,
+            "opacity": 1.0,
+            "dash": []
+          },
+          "name": "",
+          "metadata": {},
+          "type": "symbol",
+          "symbol_key": "separator_vessel",
+          "position": {
+            "x": 240.0,
+            "y": 235.0
+          },
+          "width": 90.0,
+          "height": 140.0,
+          "rotation": 0.0,
+          "label": "",
+          "properties": {}
+        }
+      },
+      {
+        "op": "add_element",
+        "element": {
+          "id": "e101",
+          "layer_id": "layer_default",
+          "system_id": "system_default",
+          "style": {
+            "stroke": "#111827",
+            "fill": "none",
+            "stroke_width": 1.5,
+            "opacity": 1.0,
+            "dash": []
+          },
+          "name": "",
+          "metadata": {},
+          "type": "symbol",
+          "symbol_key": "heat_exchanger_horizontal_shell",
+          "position": {
+            "x": 560.0,
+            "y": 272.0
+          },
+          "width": 150.0,
+          "height": 90.0,
+          "rotation": 0.0,
+          "label": "",
+          "properties": {}
+        }
+      },
+      {
+        "op": "add_element",
+        "element": {
+          "id": "v102",
+          "layer_id": "layer_default",
+          "system_id": "system_default",
+          "style": {
+            "stroke": "#111827",
+            "fill": "none",
+            "stroke_width": 1.5,
+            "opacity": 1.0,
+            "dash": []
+          },
+          "name": "",
+          "metadata": {},
+          "type": "symbol",
+          "symbol_key": "separator_vessel",
+          "position": {
+            "x": 980.0,
+            "y": 235.0
+          },
+          "width": 90.0,
+          "height": 140.0,
+          "rotation": 0.0,
+          "label": "",
+          "properties": {}
+        }
+      },
+      {
+        "op": "add_element",
+        "element": {
+          "id": "waste_out",
+          "layer_id": "layer_default",
+          "system_id": "system_default",
+          "style": {
+            "stroke": "#111827",
+            "fill": "none",
+            "stroke_width": 1.5,
+            "opacity": 1.0,
+            "dash": []
+          },
+          "name": "",
+          "metadata": {},
+          "type": "symbol",
+          "symbol_key": "off_page_connector_out",
+          "position": {
+            "x": 1190.0,
+            "y": 275.0
+          },
+          "width": 100.0,
+          "height": 50.0,
+          "rotation": 0.0,
+          "label": "",
+          "properties": {
+            "target_document_id": "doc_fecdb5114cbf",
+            "connection_id": "OPC-waste_out"
+          }
+        }
+      },
+      {
+        "op": "add_element",
+        "element": {
+          "id": "air_in",
+          "layer_id": "layer_default",
+          "system_id": "system_default",
+          "style": {
+            "stroke": "#111827",
+            "fill": "none",
+            "stroke_width": 1.5,
+            "opacity": 1.0,
+            "dash": []
+          },
+          "name": "",
+          "metadata": {},
+          "type": "symbol",
+          "symbol_key": "off_page_connector_in",
+          "position": {
+            "x": 790.0,
+            "y": 309.0
+          },
+          "width": 100.0,
+          "height": 50.0,
+          "rotation": 180.0,
+          "label": "",
+          "properties": {
+            "target_document_id": "doc_fecdb5114cbf",
+            "connection_id": "OPC-air_in"
+          }
+        }
+      },
+      {
+        "op": "add_element",
+        "element": {
+          "id": "air_out",
+          "layer_id": "layer_default",
+          "system_id": "system_default",
+          "style": {
+            "stroke": "#111827",
+            "fill": "none",
+            "stroke_width": 1.5,
+            "opacity": 1.0,
+            "dash": []
+          },
+          "name": "",
+          "metadata": {},
+          "type": "symbol",
+          "symbol_key": "off_page_connector_out",
+          "position": {
+            "x": 380.0,
+            "y": 309.0
+          },
+          "width": 100.0,
+          "height": 50.0,
+          "rotation": 180.0,
+          "label": "",
+          "properties": {
+            "target_document_id": "doc_fecdb5114cbf",
+            "connection_id": "OPC-air_out"
+          }
+        }
+      },
+      {
+        "op": "connect_ports",
+        "connector_id": "c_waste_v101",
+        "source_element_id": "waste_in",
+        "source_port_id": "process",
+        "target_element_id": "v101",
+        "target_port_id": "feed",
+        "routing": "orthogonal",
+        "waypoints": [],
+        "process_tag": "",
+        "medium": "waste_gas",
+        "nominal_diameter": "",
+        "flow_direction": "forward",
+        "arrow_position": "middle",
+        "crossing_style": "none",
+        "jump_radius": 7.0,
+        "layer_id": null,
+        "system_id": null,
+        "style": null,
+        "name": "",
+        "metadata": {}
+      },
+      {
+        "op": "connect_ports",
+        "connector_id": "c_v101_e101",
+        "source_element_id": "v101",
+        "source_port_id": "side_out",
+        "target_element_id": "e101",
+        "target_port_id": "tube_in",
+        "routing": "orthogonal",
+        "waypoints": [],
+        "process_tag": "",
+        "medium": "waste_gas",
+        "nominal_diameter": "",
+        "flow_direction": "forward",
+        "arrow_position": "middle",
+        "crossing_style": "none",
+        "jump_radius": 7.0,
+        "layer_id": null,
+        "system_id": null,
+        "style": null,
+        "name": "",
+        "metadata": {}
+      },
+      {
+        "op": "connect_ports",
+        "connector_id": "c_e101_v102",
+        "source_element_id": "e101",
+        "source_port_id": "tube_out",
+        "target_element_id": "v102",
+        "target_port_id": "feed",
+        "routing": "orthogonal",
+        "waypoints": [],
+        "process_tag": "",
+        "medium": "waste_gas",
+        "nominal_diameter": "",
+        "flow_direction": "forward",
+        "arrow_position": "middle",
+        "crossing_style": "none",
+        "jump_radius": 7.0,
+        "layer_id": null,
+        "system_id": null,
+        "style": null,
+        "name": "",
+        "metadata": {}
+      },
+      {
+        "op": "connect_ports",
+        "connector_id": "c_v102_waste",
+        "source_element_id": "v102",
+        "source_port_id": "side_out",
+        "target_element_id": "waste_out",
+        "target_port_id": "process",
+        "routing": "orthogonal",
+        "waypoints": [],
+        "process_tag": "",
+        "medium": "waste_gas",
+        "nominal_diameter": "",
+        "flow_direction": "forward",
+        "arrow_position": "middle",
+        "crossing_style": "none",
+        "jump_radius": 7.0,
+        "layer_id": null,
+        "system_id": null,
+        "style": null,
+        "name": "",
+        "metadata": {}
+      },
+      {
+        "op": "connect_ports",
+        "connector_id": "c_air_e101",
+        "source_element_id": "air_in",
+        "source_port_id": "process",
+        "target_element_id": "e101",
+        "target_port_id": "shell_in",
+        "routing": "orthogonal",
+        "waypoints": [],
+        "process_tag": "",
+        "medium": "cooling_air",
+        "nominal_diameter": "",
+        "flow_direction": "forward",
+        "arrow_position": "middle",
+        "crossing_style": "none",
+        "jump_radius": 7.0,
+        "layer_id": null,
+        "system_id": null,
+        "style": null,
+        "name": "",
+        "metadata": {}
+      },
+      {
+        "op": "connect_ports",
+        "connector_id": "c_e101_air",
+        "source_element_id": "e101",
+        "source_port_id": "shell_out",
+        "target_element_id": "air_out",
+        "target_port_id": "process",
+        "routing": "orthogonal",
+        "waypoints": [],
+        "process_tag": "",
+        "medium": "cooling_air",
+        "nominal_diameter": "",
+        "flow_direction": "forward",
+        "arrow_position": "middle",
+        "crossing_style": "none",
+        "jump_radius": 7.0,
+        "layer_id": null,
+        "system_id": null,
+        "style": null,
+        "name": "",
+        "metadata": {}
+      },
+      {
+        "op": "instrument_tap",
+        "main_connector_id": "c_v101_e101",
+        "junction_point": {
+          "x": 400.0,
+          "y": 300.0
+        },
+        "direction": "up",
+        "branch_length": 120.0,
+        "measurement": "pressure",
+        "instrument_label": "PT-101",
+        "instrument_symbol_key": "dwg_gas_pressure_transmitter",
+        "instrument_port_id": "process",
+        "root_valve_symbol_key": "needle_valve",
+        "root_valve_in_port_id": "in",
+        "root_valve_out_port_id": "out",
+        "root_valve_label": "",
+        "junction_id": "j_pt101",
+        "downstream_connector_id": "dc_pt101",
+        "root_valve_id": "rv_pt101",
+        "instrument_id": "pt101",
+        "junction_to_valve_connector_id": "c_j_pt101_rv",
+        "valve_to_instrument_connector_id": "c_rv_pt101",
+        "layer_id": null,
+        "system_id": null,
+        "style": null,
+        "metadata": {}
+      },
+      {
+        "op": "instrument_tap",
+        "main_connector_id": "c_v101_e101",
+        "junction_point": {
+          "x": 500.0,
+          "y": 300.0
+        },
+        "direction": "up",
+        "branch_length": 120.0,
+        "measurement": "temperature",
+        "instrument_label": "TE-101",
+        "instrument_symbol_key": "temperature_transmitter",
+        "instrument_port_id": "process",
+        "root_valve_symbol_key": "needle_valve",
+        "root_valve_in_port_id": "in",
+        "root_valve_out_port_id": "out",
+        "root_valve_label": "",
+        "junction_id": "j_te101",
+        "downstream_connector_id": "dc_te101",
+        "root_valve_id": "rv_te101",
+        "instrument_id": "te101",
+        "junction_to_valve_connector_id": "c_j_te101_rv",
+        "valve_to_instrument_connector_id": "c_rv_te101",
+        "layer_id": null,
+        "system_id": null,
+        "style": null,
+        "metadata": {}
+      },
+      {
+        "op": "instrument_tap",
+        "main_connector_id": "c_e101_v102",
+        "junction_point": {
+          "x": 800.0,
+          "y": 300.0
+        },
+        "direction": "up",
+        "branch_length": 120.0,
+        "measurement": "pressure",
+        "instrument_label": "PT-102",
+        "instrument_symbol_key": "dwg_gas_pressure_transmitter",
+        "instrument_port_id": "process",
+        "root_valve_symbol_key": "needle_valve",
+        "root_valve_in_port_id": "in",
+        "root_valve_out_port_id": "out",
+        "root_valve_label": "",
+        "junction_id": "j_pt102",
+        "downstream_connector_id": "dc_pt102",
+        "root_valve_id": "rv_pt102",
+        "instrument_id": "pt102",
+        "junction_to_valve_connector_id": "c_j_pt102_rv",
+        "valve_to_instrument_connector_id": "c_rv_pt102",
+        "layer_id": null,
+        "system_id": null,
+        "style": null,
+        "metadata": {}
+      },
+      {
+        "op": "instrument_tap",
+        "main_connector_id": "c_e101_v102",
+        "junction_point": {
+          "x": 900.0,
+          "y": 300.0
+        },
+        "direction": "up",
+        "branch_length": 120.0,
+        "measurement": "temperature",
+        "instrument_label": "TE-102",
+        "instrument_symbol_key": "temperature_transmitter",
+        "instrument_port_id": "process",
+        "root_valve_symbol_key": "needle_valve",
+        "root_valve_in_port_id": "in",
+        "root_valve_out_port_id": "out",
+        "root_valve_label": "",
+        "junction_id": "j_te102",
+        "downstream_connector_id": "dc_te102",
+        "root_valve_id": "rv_te102",
+        "instrument_id": "te102",
+        "junction_to_valve_connector_id": "c_j_te102_rv",
+        "valve_to_instrument_connector_id": "c_rv_te102",
+        "layer_id": null,
+        "system_id": null,
+        "style": null,
+        "metadata": {}
+      },
+      {
+        "op": "add_element",
+        "element": {
+          "id": "t_v101_tag",
+          "layer_id": "layer_default",
+          "system_id": "system_default",
+          "style": {
+            "stroke": "#111827",
+            "fill": "none",
+            "stroke_width": 1.5,
+            "opacity": 1.0,
+            "dash": []
+          },
+          "name": "",
+          "metadata": {},
+          "type": "text",
+          "position": {
+            "x": 285.0,
+            "y": 212.0
+          },
+          "text": "V-101",
+          "font_size": 14.0,
+          "anchor": "middle"
+        }
+      },
+      {
+        "op": "add_element",
+        "element": {
+          "id": "t_e101_tag",
+          "layer_id": "layer_default",
+          "system_id": "system_default",
+          "style": {
+            "stroke": "#111827",
+            "fill": "none",
+            "stroke_width": 1.5,
+            "opacity": 1.0,
+            "dash": []
+          },
+          "name": "",
+          "metadata": {},
+          "type": "text",
+          "position": {
+            "x": 635.0,
+            "y": 250.0
+          },
+          "text": "E-101",
+          "font_size": 14.0,
+          "anchor": "middle"
+        }
+      },
+      {
+        "op": "add_element",
+        "element": {
+          "id": "t_e101_name",
+          "layer_id": "layer_default",
+          "system_id": "system_default",
+          "style": {
+            "stroke": "#111827",
+            "fill": "none",
+            "stroke_width": 1.5,
+            "opacity": 1.0,
+            "dash": []
+          },
+          "name": "",
+          "metadata": {},
+          "type": "text",
+          "position": {
+            "x": 635.0,
+            "y": 388.0
+          },
+          "text": "气体冷凝器",
+          "font_size": 14.0,
+          "anchor": "middle"
+        }
+      },
+      {
+        "op": "add_element",
+        "element": {
+          "id": "t_v102_tag",
+          "layer_id": "layer_default",
+          "system_id": "system_default",
+          "style": {
+            "stroke": "#111827",
+            "fill": "none",
+            "stroke_width": 1.5,
+            "opacity": 1.0,
+            "dash": []
+          },
+          "name": "",
+          "metadata": {},
+          "type": "text",
+          "position": {
+            "x": 1025.0,
+            "y": 212.0
+          },
+          "text": "V-102",
+          "font_size": 14.0,
+          "anchor": "middle"
+        }
+      },
+      {
+        "op": "add_element",
+        "element": {
+          "id": "t_process_note_1",
+          "layer_id": "layer_default",
+          "system_id": "system_default",
+          "style": {
+            "stroke": "#111827",
+            "fill": "none",
+            "stroke_width": 1.5,
+            "opacity": 1.0,
+            "dash": []
+          },
+          "name": "",
+          "metadata": {},
+          "type": "text",
+          "position": {
+            "x": 60.0,
+            "y": 540.0
+          },
+          "text": "工艺说明：上游废气经 V-101 缓冲后进入 E-101 管程冷凝，再经 V-102 气液分离后送尾气处理接口。",
+          "font_size": 14.0,
+          "anchor": "start"
+        }
+      },
+      {
+        "op": "add_element",
+        "element": {
+          "id": "t_process_note_2",
+          "layer_id": "layer_default",
+          "system_id": "system_default",
+          "style": {
+            "stroke": "#111827",
+            "fill": "none",
+            "stroke_width": 1.5,
+            "opacity": 1.0,
+            "dash": []
+          },
+          "name": "",
+          "metadata": {},
+          "type": "text",
+          "position": {
+            "x": 60.0,
+            "y": 570.0
+          },
+          "text": "冷却空气由壳程右侧进入、左侧流出；E-101 上下游各设 PT/TE 引压测温点。",
+          "font_size": 14.0,
+          "anchor": "start"
+        }
+      }
+    ],
+    "expected_revision": 0,
+    "label": "复杂冷凝流程图（修正版）：废气 V-101→E-101→V-102 尾气 + 壳程右向左冷却空气 + 4 点仪表引压"
+  }
+}

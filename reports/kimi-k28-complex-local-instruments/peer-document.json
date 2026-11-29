@@ -1,0 +1,143 @@
+{
+  "id": "doc_1b5d21d00236",
+  "name": "Complex OPC peer",
+  "revision": 1,
+  "canvas": {
+    "width": 1600.0,
+    "height": 900.0,
+    "grid_size": 20.0,
+    "background": "#ffffff"
+  },
+  "layers": [
+    {
+      "id": "layer_default",
+      "name": "Default",
+      "visible": true,
+      "locked": false
+    }
+  ],
+  "systems": [
+    {
+      "id": "system_default",
+      "name": "Default",
+      "visible": true
+    }
+  ],
+  "elements": [
+    {
+      "id": "peer_waste_in",
+      "layer_id": "layer_default",
+      "system_id": "system_default",
+      "style": {
+        "stroke": "#111827",
+        "fill": "none",
+        "stroke_width": 1.5,
+        "opacity": 1.0,
+        "dash": []
+      },
+      "name": "",
+      "metadata": {},
+      "type": "symbol",
+      "symbol_key": "off_page_connector_out",
+      "position": {
+        "x": 100.0,
+        "y": 100.0
+      },
+      "width": 100.0,
+      "height": 50.0,
+      "rotation": 0.0,
+      "label": "",
+      "properties": {
+        "target_document_id": "doc_fb57ed005554",
+        "connection_id": "OPC-waste_in"
+      }
+    },
+    {
+      "id": "peer_waste_out",
+      "layer_id": "layer_default",
+      "system_id": "system_default",
+      "style": {
+        "stroke": "#111827",
+        "fill": "none",
+        "stroke_width": 1.5,
+        "opacity": 1.0,
+        "dash": []
+      },
+      "name": "",
+      "metadata": {},
+      "type": "symbol",
+      "symbol_key": "off_page_connector_in",
+      "position": {
+        "x": 300.0,
+        "y": 100.0
+      },
+      "width": 100.0,
+      "height": 50.0,
+      "rotation": 0.0,
+      "label": "",
+      "properties": {
+        "target_document_id": "doc_fb57ed005554",
+        "connection_id": "OPC-waste_out"
+      }
+    },
+    {
+      "id": "peer_air_in",
+      "layer_id": "layer_default",
+      "system_id": "system_default",
+      "style": {
+        "stroke": "#111827",
+        "fill": "none",
+        "stroke_width": 1.5,
+        "opacity": 1.0,
+        "dash": []
+      },
+      "name": "",
+      "metadata": {},
+      "type": "symbol",
+      "symbol_key": "off_page_connector_out",
+      "position": {
+        "x": 100.0,
+        "y": 260.0
+      },
+      "width": 100.0,
+      "height": 50.0,
+      "rotation": 0.0,
+      "label": "",
+      "properties": {
+        "target_document_id": "doc_fb57ed005554",
+        "connection_id": "OPC-air_in"
+      }
+    },
+    {
+      "id": "peer_air_out",
+      "layer_id": "layer_default",
+      "system_id": "system_default",
+      "style": {
+        "stroke": "#111827",
+        "fill": "none",
+        "stroke_width": 1.5,
+        "opacity": 1.0,
+        "dash": []
+      },
+      "name": "",
+      "metadata": {},
+      "type": "symbol",
+      "symbol_key": "off_page_connector_in",
+      "position": {
+        "x": 300.0,
+        "y": 260.0
+      },
+      "width": 100.0,
+      "height": 50.0,
+      "rotation": 0.0,
+      "label": "",
+      "properties": {
+        "target_document_id": "doc_fb57ed005554",
+        "connection_id": "OPC-air_out"
+      }
+    }
+  ],
+  "metadata": {},
+  "created_at": "2026-11-16T04:51:09.115133Z",
+  "updated_at": "2026-11-16T04:51:09.116195Z"
+}

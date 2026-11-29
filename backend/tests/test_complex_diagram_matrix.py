@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from agentcad.agent_semantic_models import (
     ConnectPortsOperation,
     InstrumentTapOperation,
@@ -9,7 +11,12 @@ from agentcad.agent_semantic_models import (
     SemanticAgentPlan,
     SemanticTransaction,
 )
-from agentcad.model_acceptance import ModelMatrixRequest, run_model_matrix
+from agentcad.llm import OpenAICompatiblePlanner
+from agentcad.model_acceptance import (
+    ModelMatrixRequest,
+    _seed_complex_opc_peer,
+    run_model_matrix,
+)
 from agentcad.models import (
     AddElementOperation,
     CreateDocumentRequest,
@@ -30,6 +37,22 @@ def _provider() -> ProviderConfig:
     return ProviderConfig(base_url="http://model.test/v1", model="complex-matrix")
 
 
+@pytest.fixture(autouse=True)
+def _stub_minimum_completion(monkeypatch):
+    monkeypatch.setattr(
+        OpenAICompatiblePlanner,
+        "test_provider",
+        lambda self, override: {
+            "ok": True,
+            "method": "chat_completion",
+            "model_available": True,
+            "available_model_count": 1,
+            "latency_ms": 1.0,
+            "message": "local minimum completion fixture",
+        },
+    )
+
+
 def _symbol(symbols, element_id, key, x, y, label="", rotation=0):
     definition = symbols.get(key)
     return SymbolElement(
@@ -43,7 +66,7 @@ def _symbol(symbols, element_id, key, x, y, label="", rotation=0):
     )
 
 
-def _complex_operations(planner: SemanticAgentPlanner):
+def _complex_operations(planner: SemanticAgentPlanner, document_id: str):
     symbols = planner.symbols
     operations = [
         AddElementOperation(
@@ -205,6 +228,14 @@ def _complex_operations(planner: SemanticAgentPlanner):
                 )
             )
         )
+    peer = next(item for item in planner.service.list_documents() if item.id != document_id)
+    for operation in operations:
+        if (
+            isinstance(operation, AddElementOperation)
+            and getattr(operation.element, "symbol_key", "").startswith("off_page_connector")
+        ):
+            operation.element.properties["target_document_id"] = peer.id
+            operation.element.properties["connection_id"] = f"OPC-{operation.element.id}"
     return operations
 
 
@@ -212,7 +243,7 @@ def _matrix_plan(self, document_id, request):
     revision = self.service.get_document(document_id).revision
     prompt = request.prompt
     if "复杂冷凝流程图" in prompt:
-        operations = _complex_operations(self)
+        operations = _complex_operations(self, document_id)
     elif "added_valve" in prompt:
         definition = self.symbols.get("ball_valve")
         operations = [
@@ -274,11 +305,12 @@ def test_complex_operations_compile_to_polished_transaction(tmp_path):
     symbols = SymbolRegistry()
     service = DocumentService(SQLiteDocumentStore(tmp_path / "complex.db"), symbols)
     document = service.create_document(CreateDocumentRequest(name="Complex"), source="system")
+    _seed_complex_opc_peer(service, symbols, document.id)
     planner = SemanticAgentPlanner(service, symbols)
     transaction = SemanticTransaction(
         expected_revision=document.revision,
         label="Complex full diagram",
-        operations=_complex_operations(planner),
+        operations=_complex_operations(planner, document.id),
     )
     compiled = SemanticTransactionCompiler(service).compile(document.id, transaction)
 
@@ -332,3 +364,94 @@ def test_optional_complex_matrix_adds_one_49_element_case(monkeypatch):
     assert complex_case.status == "passed"
     assert complex_case.attempts == 0
     assert complex_case.message == "topology assertion passed"
+
+
+def test_complex_matrix_supplies_cross_document_context_before_planning(monkeypatch):
+    def plan_with_project_context(self, document_id, request):
+        peers = [item for item in self.service.list_documents() if item.id != document_id]
+        assert len(peers) == 1, "the matrix must seed the OPC peer before model planning"
+        peer = self.service.get_document(peers[0].id)
+        assert len(peer.elements) == 4
+        for element in peer.elements:
+            assert element.properties["target_document_id"] == document_id
+            assert peer.id in request.prompt
+            assert element.properties["connection_id"] in request.prompt
+        for element_id in (
+            "waste_in",
+            "v101",
+            "e101",
+            "v102",
+            "waste_out",
+            "air_in",
+            "air_out",
+            "j_pt101",
+            "j_te101",
+            "j_pt102",
+            "j_te102",
+            "pt101",
+            "te101",
+            "pt102",
+            "te102",
+        ):
+            assert f"`{element_id}`" in request.prompt
+        return _matrix_plan(self, document_id, request)
+
+    monkeypatch.setattr(SemanticAgentPlanner, "plan", plan_with_project_context)
+    report = run_model_matrix(
+        ModelMatrixRequest(
+            provider=_provider(),
+            repetitions=1,
+            max_replans=0,
+            include_complex_diagram=True,
+        ),
+        SymbolRegistry(),
+    )
+
+    complex_case = next(case for case in report.cases if case.scenario == "complex_full_diagram")
+    assert complex_case.status == "passed", complex_case.message
+
+
+def test_full_diagram_compiler_separates_overlapping_nodes(tmp_path):
+    symbols = SymbolRegistry()
+    service = DocumentService(SQLiteDocumentStore(tmp_path / "overlap.db"), symbols)
+    document = service.create_document(CreateDocumentRequest(name="Overlap repair"))
+    definition = symbols.get("ball_valve")
+    operations = [
+        AddElementOperation(
+            element=SymbolElement(
+                id=element_id,
+                symbol_key="ball_valve",
+                position=Point(x=200, y=200),
+                width=definition.width,
+                height=definition.height,
+            )
+        )
+        for element_id in ("v1", "v2")
+    ]
+    operations.append(
+        ConnectPortsOperation(
+            connector_id="pipe",
+            source_element_id="v1",
+            source_port_id="out",
+            target_element_id="v2",
+            target_port_id="in",
+            medium="waste_gas",
+            flow_direction="forward",
+        )
+    )
+
+    compiled = SemanticTransactionCompiler(service).compile(
+        document.id,
+        SemanticTransaction(expected_revision=document.revision, operations=operations),
+    )
+
+    assert compiled.assessment.valid, compiled.assessment.model_dump_json(indent=2)
+    assert compiled.transaction is not None
+    assert compiled.diagram_quality is not None
+    assert compiled.diagram_quality.metrics.node_overlaps == 0
+    result = service.apply_transaction(document.id, compiled.transaction)
+    pipe = next(element for element in result.document.elements if element.id == "pipe")
+    assert pipe.source.element_id == "v1"
+    assert pipe.source.port_id == "out"
+    assert pipe.target.element_id == "v2"
+    assert pipe.target.port_id == "in"

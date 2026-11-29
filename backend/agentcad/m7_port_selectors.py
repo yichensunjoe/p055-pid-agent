@@ -174,9 +174,14 @@ def parse_selector(raw: str) -> ParsedSelector | None:
     _ALL_VOCAB_TOKENS = frozenset(token for token, _ in _SEGMENT_TOKENS)
     if text not in _ALL_VOCAB_TOKENS:
         # A whole-phrase vocabulary token (进口, 顶部管口's parts...) is never a suffix
-        # casualty; stripping applies only when the phrase itself claims no token.
+        # casualty. A declared token at the end must also survive: removing 口 from
+        # 侧面出口 before segmentation would destroy the 出口 direction predicate.
         for suffix in _NAME_SUFFIXES:
-            if text.endswith(suffix) and len(text) > len(suffix):
+            if (
+                text.endswith(suffix)
+                and len(text) > len(suffix)
+                and not any(text.endswith(token) for token in _ALL_VOCAB_TOKENS)
+            ):
                 text = text[: -len(suffix)]
                 break
     predicates: list[SelectorPredicate] = []
@@ -374,6 +379,25 @@ def resolve_with_selector(
             for predicate in selector.predicates
         )
     )
+    if not surviving:
+        # 侧面 is a generic modifier, not a left/right claim. A direct name match still
+        # wins (侧面进口); only a unique result from the remaining predicates may fall back.
+        relaxed = tuple(
+            predicate
+            for predicate in selector.predicates
+            if not (predicate.kind == "name_token" and predicate.value == "侧面")
+        )
+        if len(relaxed) < len(selector.predicates):
+            relaxed_surviving = tuple(
+                port
+                for port in compatible
+                if all(
+                    _port_satisfies(port, predicate, width=width, height=height)
+                    for predicate in relaxed
+                )
+            )
+            if len(relaxed_surviving) == 1:
+                surviving = relaxed_surviving
     return surviving, candidate_hints(ports=compatible, width=width, height=height)
 
 

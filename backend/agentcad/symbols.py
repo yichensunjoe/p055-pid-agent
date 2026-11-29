@@ -7,7 +7,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from .models import SymbolDefinition
+from .models import SymbolDefinition, SymbolMigration
 
 HIDDEN_BUILTIN_SYMBOL_KEYS: dict[str, frozenset[str]] = {
     "symbols.json": frozenset({"system_interface"}),
@@ -58,6 +58,73 @@ class SymbolCatalogLoadError(ValueError):
         self.symbol_key = symbol_key
 
 
+def _declared_migrations(
+    symbol: SymbolDefinition, file_path: Path, entry_index: int
+) -> list[SymbolMigration]:
+    declarations = symbol.metadata.get("migrations", [])
+    if not isinstance(declarations, list):
+        raise SymbolCatalogLoadError(
+            "SYMBOL_MIGRATION_INVALID",
+            f"migrations for {symbol.key!r} must be a list",
+            path=file_path,
+            entry_index=entry_index,
+            symbol_key=symbol.key,
+        )
+    migrations: list[SymbolMigration] = []
+    target_port_ids = {port.id for port in symbol.ports}
+    for declaration in declarations:
+        source_key = declaration.get("from") if isinstance(declaration, dict) else None
+        if (
+            not isinstance(source_key, str)
+            or not source_key.strip()
+            or source_key.strip() != source_key
+            or set(declaration) - {"from", "port_mapping"}
+        ):
+            raise SymbolCatalogLoadError(
+                "SYMBOL_MIGRATION_INVALID",
+                f"invalid migration declaration for {symbol.key!r}",
+                path=file_path,
+                entry_index=entry_index,
+                symbol_key=source_key if isinstance(source_key, str) else symbol.key,
+            )
+        port_mapping = declaration.get("port_mapping", {})
+        if not isinstance(port_mapping, dict) or any(
+            not isinstance(old, str)
+            or not old.strip()
+            or old.strip() != old
+            or not isinstance(new, str)
+            or not new.strip()
+            or new.strip() != new
+            for old, new in port_mapping.items()
+        ):
+            raise SymbolCatalogLoadError(
+                "SYMBOL_MIGRATION_INVALID",
+                f"invalid port mapping for {source_key!r}",
+                path=file_path,
+                entry_index=entry_index,
+                symbol_key=source_key,
+            )
+        unknown_targets = sorted(set(port_mapping.values()) - target_port_ids)
+        if unknown_targets:
+            raise SymbolCatalogLoadError(
+                "SYMBOL_MIGRATION_PORT_INVALID",
+                f"migration {source_key!r} targets unknown ports: {unknown_targets}",
+                path=file_path,
+                entry_index=entry_index,
+                symbol_key=source_key,
+            )
+        migrations.append(
+            SymbolMigration.model_validate(
+                {
+                    "from": source_key,
+                    "to_key": symbol.key,
+                    "port_mapping": port_mapping,
+                }
+            )
+        )
+    return migrations
+
+
 class SymbolRegistry:
     def __init__(self, search_paths: list[Path] | None = None):
         package_data = Path(__file__).parent / "data"
@@ -65,6 +132,7 @@ class SymbolRegistry:
             package_data / "symbols.json",
             package_data / "standard_symbols.json",
             package_data / "flow_symbols.json",
+            package_data / "gas_system_symbols.json",
         ]
         configured = os.getenv("PID_AGENT_SYMBOL_PATHS", os.getenv("AGENTCAD_SYMBOL_PATHS", ""))
         env_paths = [Path(item) for item in configured.split(os.pathsep) if item]
@@ -76,6 +144,7 @@ class SymbolRegistry:
     def reload(self) -> None:
         symbols: dict[str, SymbolDefinition] = {}
         hidden_keys: set[str] = set()
+        migration_candidates: dict[str, list[tuple[SymbolMigration, Path, int]]] = {}
         for path in self._search_paths:
             if not path.exists():
                 continue
@@ -160,12 +229,29 @@ class SymbolRegistry:
                             }
                         )
                     symbols[symbol.key] = symbol
+                    migration_candidates[symbol.key] = [
+                        (migration, file_path, entry_index)
+                        for migration in _declared_migrations(symbol, file_path, entry_index)
+                    ]
                     if symbol.key in HIDDEN_BUILTIN_SYMBOL_KEYS.get(file_path.name, frozenset()):
                         hidden_keys.add(symbol.key)
                     else:
                         hidden_keys.discard(symbol.key)
+        migrations: dict[str, SymbolMigration] = {}
+        for target_key in symbols:
+            for migration, file_path, entry_index in migration_candidates.get(target_key, []):
+                if migration.from_key in symbols or migration.from_key in migrations:
+                    raise SymbolCatalogLoadError(
+                        "SYMBOL_MIGRATION_CONFLICT",
+                        f"migration source {migration.from_key!r} is duplicated or still active",
+                        path=file_path,
+                        entry_index=entry_index,
+                        symbol_key=migration.from_key,
+                    )
+                migrations[migration.from_key] = migration
         self._symbols = symbols
         self._hidden_keys = hidden_keys
+        self._migrations = migrations
 
     def fingerprint(self) -> str:
         """A stable hash of the catalog validators actually consult.
@@ -209,6 +295,11 @@ class SymbolRegistry:
 
         return key in self._hidden_keys
 
+    def migration_for(self, key: str) -> SymbolMigration | None:
+        """Return an explicitly declared migration without making the old key an alias."""
+
+        return self._migrations.get(key)
+
     def get(self, key: str) -> SymbolDefinition:
         try:
             return self._symbols[key]
@@ -222,7 +313,8 @@ class SymbolRegistry:
             "- ball_valve: explicit ball valve or generic quick isolation only; gate_valve: gate/full-bore isolation; globe_valve: globe/manual throttling; control_valve: actuated process control; check_valve: one-way non-return; butterfly_valve: butterfly/large-line isolation; needle_valve: instrument root or fine throttling; safety_relief_valve: overpressure protection.",
             "- Port direction is process semantics. Forward flow is out/bidirectional → in/bidirectional. Port side is spatial geometry and controls how the pipe must leave/approach the symbol.",
             "- Build connectivity with real ports and semantic connectors; never draw decorative pipes or standalone arrow text.",
-            "- Use off_page_connector_in/out for cross-drawing boundaries and set properties.target_document_id.",
+            "- Use off_page_connector_in/out for cross-drawing boundaries. Pair opposite directions with reciprocal properties.target_document_id; when several peers share a target, declare the same unique properties.connection_id on each matching pair.",
+            "- For legacy symbols, use only explicit metadata.migrations to drive replace_symbol with the current key and declared port_mapping; never treat a legacy key as a current symbol or infer a lookalike replacement.",
             "- Preserve unrelated elements, document identity and expected_revision.",
             "",
             "Available symbols:",
@@ -239,6 +331,9 @@ class SymbolRegistry:
                 if key in {"capability", "opc_direction"}
             )
             suffix = f"; capabilities={capabilities}" if capabilities else ""
+            migrations = symbol.metadata.get("migrations")
+            if migrations:
+                suffix += f"; migrations={json.dumps(migrations, ensure_ascii=False, sort_keys=True)}"
             rows.append(
                 f"- {symbol.key}: {symbol.name} / {symbol.category}; "
                 f"size={symbol.width}x{symbol.height}; ports={ports}{suffix}; {symbol.description}"

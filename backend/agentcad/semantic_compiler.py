@@ -13,9 +13,11 @@ from .agent_semantic import (
 )
 from .agent_semantic_models import (
     ConnectPortsOperation,
+    InlineSymbolOperation,
     InstrumentTapOperation,
     SemanticOperation,
 )
+from .diagram_quality import _element_rect, port_outward_normal
 from .models import (
     AddElementOperation,
     ConnectorElement,
@@ -37,6 +39,8 @@ class SemanticTransactionCompiler(BaseSemanticTransactionCompiler):
         operation: SemanticOperation,
         index: int,
     ) -> list[Operation]:
+        if isinstance(operation, InlineSymbolOperation):
+            return self._insert_inline_symbol(document, operation, index)
         if isinstance(operation, InstrumentTapOperation):
             return self._instrument_tap(document, operation, index)
         if isinstance(operation, ConnectPortsOperation) and operation.waypoints:
@@ -101,6 +105,254 @@ class SemanticTransactionCompiler(BaseSemanticTransactionCompiler):
             metadata=deepcopy(operation.metadata),
         )
         return [AddElementOperation(element=connector)]
+
+    def _insert_inline_symbol(
+        self,
+        document: Document,
+        operation: InlineSymbolOperation,
+        index: int,
+    ) -> list[Operation]:
+        main = _element(document, operation.connector_id)
+        if main is None:
+            raise AgentCompileError(
+                _issue(
+                    index=index,
+                    operation=operation.op,
+                    code="connector_not_found",
+                    message=f"connector not found: {operation.connector_id}",
+                    connector_id=operation.connector_id,
+                    suggestions=["使用当前文档中真实存在的 connector id。"],
+                )
+            )
+        if main.type != "connector":
+            raise AgentCompileError(
+                _issue(
+                    index=index,
+                    operation=operation.op,
+                    code="element_type_mismatch",
+                    message=f"inline insertion requires a connector, got {main.type}",
+                    connector_id=main.id,
+                )
+            )
+        locked_layers = {layer.id for layer in document.layers if layer.locked}
+        if main.metadata.get("drafting_lock") is True or main.layer_id in locked_layers:
+            raise AgentCompileError(
+                _issue(
+                    index=index,
+                    operation=operation.op,
+                    code="inline_connector_locked",
+                    message=f"inline insertion connector is locked: {main.id}",
+                    connector_id=main.id,
+                    suggestions=["解锁目标管段后再插入；不得通过重画绕过人工锁定。"],
+                )
+            )
+        generated_ids = [
+            operation.element_id,
+            operation.upstream_connector_id,
+            operation.downstream_connector_id,
+        ]
+        collisions = sorted({element.id for element in document.elements}.intersection(generated_ids))
+        if collisions:
+            raise AgentCompileError(
+                _issue(
+                    index=index,
+                    operation=operation.op,
+                    code="duplicate_id",
+                    message=f"inline insertion generated ids already exist: {collisions}",
+                    available_values={"duplicate_ids": collisions},
+                    suggestions=["为新阀门和两段管线提供唯一 id。"],
+                )
+            )
+        duplicate_tag = any(
+            str(element.label or element.properties.get("tag", "")).strip().casefold()
+            == operation.tag.strip().casefold()
+            for element in document.elements
+            if element.type == "symbol"
+        )
+        if duplicate_tag:
+            raise AgentCompileError(
+                _issue(
+                    index=index,
+                    operation=operation.op,
+                    code="duplicate_engineering_tag",
+                    message=f"inline insertion tag already exists: {operation.tag}",
+                    suggestions=["为新阀门使用唯一位号，保持既有设备身份不变。"],
+                )
+            )
+        if len(main.points) != 2 or not self._axis_aligned(main.points[0], main.points[1]):
+            raise AgentCompileError(
+                _issue(
+                    index=index,
+                    operation=operation.op,
+                    code="inline_route_not_supported",
+                    message="inline insertion v1 requires one horizontal or vertical straight segment",
+                    connector_id=main.id,
+                    suggestions=["先把目标整理为单条直线管段；不会退回整图重画。"],
+                )
+            )
+        definition = self._symbol_definition(operation.symbol_key, operation, index, "symbol_key")
+        port_ids = {port.id for port in definition.ports}
+        if not {"in", "out"}.issubset(port_ids):
+            raise AgentCompileError(
+                _issue(
+                    index=index,
+                    operation=operation.op,
+                    code="unknown_port",
+                    message=f"inline insertion requires in/out ports on {definition.key}",
+                    field_path=f"operations[{index}].symbol_key",
+                    available_values={"port_ids": sorted(port_ids)},
+                    suggestions=["选择具有明确入口和出口的阀门图例。"],
+                )
+            )
+
+        upstream_port = "out" if main.flow_direction == "reverse" else "in"
+        downstream_port = "in" if main.flow_direction == "reverse" else "out"
+        source, target = main.points
+        center = Point(x=(source.x + target.x) / 2, y=(source.y + target.y) / 2)
+        grid = max(5.0, document.canvas.grid_size)
+        candidates = []
+        for rotation in (0.0, 90.0, 180.0, 270.0):
+            symbol = SymbolElement(
+                id=operation.element_id,
+                symbol_key=definition.key,
+                position=Point(x=center.x - definition.width / 2, y=center.y - definition.height / 2),
+                width=definition.width,
+                height=definition.height,
+                rotation=rotation,
+                label=operation.tag,
+                properties={"tag": operation.tag},
+                layer_id=main.layer_id,
+                system_id=main.system_id,
+                style=deepcopy(main.style),
+                name=operation.tag,
+                metadata={"engineering_id": operation.tag, "inline_inserted": True},
+            )
+            upstream_point = self.service._symbol_port_point(symbol, upstream_port)
+            downstream_point = self.service._symbol_port_point(symbol, downstream_port)
+            symbol = symbol.model_copy(
+                update={
+                    "position": Point(
+                        x=symbol.position.x + center.x - (upstream_point.x + downstream_point.x) / 2,
+                        y=symbol.position.y + center.y - (upstream_point.y + downstream_point.y) / 2,
+                    )
+                },
+                deep=True,
+            )
+            inserted_rect = _element_rect(symbol)
+            if inserted_rect is None:
+                continue
+            collision = False
+            for other in document.elements:
+                if other.id == main.id:
+                    continue
+                other_rect = _element_rect(other)
+                if other_rect is None:
+                    continue
+                if (
+                    min(inserted_rect.x2, other_rect.x2) - max(inserted_rect.x1, other_rect.x1) > 0
+                    and min(inserted_rect.y2, other_rect.y2) - max(inserted_rect.y1, other_rect.y1) > 0
+                ):
+                    collision = True
+                    break
+            if collision:
+                continue
+            upstream_point = self.service._symbol_port_point(symbol, upstream_port)
+            downstream_point = self.service._symbol_port_point(symbol, downstream_port)
+            upstream_normal = port_outward_normal(symbol, upstream_port, self.service.symbols)
+            downstream_normal = port_outward_normal(symbol, downstream_port, self.service.symbols)
+            if upstream_normal is None or downstream_normal is None:
+                continue
+            upstream_delta = (source.x - upstream_point.x, source.y - upstream_point.y)
+            downstream_delta = (target.x - downstream_point.x, target.y - downstream_point.y)
+            if (
+                upstream_delta[0] * upstream_normal[0] + upstream_delta[1] * upstream_normal[1] <= 0
+                or downstream_delta[0] * downstream_normal[0]
+                + downstream_delta[1] * downstream_normal[1]
+                <= 0
+                or abs(upstream_delta[0] * upstream_normal[1] - upstream_delta[1] * upstream_normal[0])
+                > 1e-6
+                or abs(
+                    downstream_delta[0] * downstream_normal[1]
+                    - downstream_delta[1] * downstream_normal[0]
+                )
+                > 1e-6
+            ):
+                continue
+            if (
+                abs(source.x - upstream_point.x) + abs(source.y - upstream_point.y) < grid
+                or abs(target.x - downstream_point.x) + abs(target.y - downstream_point.y) < grid
+            ):
+                continue
+            candidates.append((symbol, upstream_point, downstream_point))
+        if not candidates:
+            raise AgentCompileError(
+                _issue(
+                    index=index,
+                    operation=operation.op,
+                    code="inline_no_clear_route",
+                    message=(
+                        f"cannot insert {operation.tag} on {main.id} without overlap, "
+                        f"wrong port approach or sub-grid legs (minimum leg {grid:g})"
+                    ),
+                    connector_id=main.id,
+                    suggestions=["为阀门及两段管线留出足够直线空间，或先局部调整布局。"],
+                )
+            )
+
+        symbol, upstream_point, downstream_point = candidates[0]
+
+        def split_connector(
+            connector_id: str,
+            source_endpoint: ConnectorEndpoint | None,
+            target_endpoint: ConnectorEndpoint,
+            points: list[Point],
+        ) -> ConnectorElement:
+            return ConnectorElement(
+                id=connector_id,
+                points=points,
+                source=source_endpoint,
+                target=target_endpoint,
+                routing="manual",
+                process_tag=main.process_tag,
+                medium=main.medium,
+                nominal_diameter=main.nominal_diameter,
+                flow_direction=main.flow_direction,
+                arrow_position=main.arrow_position,
+                crossing_style=main.crossing_style,
+                jump_radius=main.jump_radius,
+                layer_id=main.layer_id,
+                system_id=main.system_id,
+                style=deepcopy(main.style),
+                name=main.name,
+                metadata={**deepcopy(main.metadata), "main_route_id": main.id},
+            )
+
+        upstream = split_connector(
+            operation.upstream_connector_id,
+            deepcopy(main.source),
+            ConnectorEndpoint(
+                element_id=symbol.id,
+                port_id=upstream_port,
+                point=upstream_point,
+            ),
+            [source, upstream_point],
+        )
+        downstream = split_connector(
+            operation.downstream_connector_id,
+            ConnectorEndpoint(
+                element_id=symbol.id,
+                port_id=downstream_port,
+                point=downstream_point,
+            ),
+            deepcopy(main.target),
+            [downstream_point, target],
+        )
+        return [
+            DeleteElementOperation(element_id=main.id),
+            AddElementOperation(element=symbol),
+            AddElementOperation(element=upstream),
+            AddElementOperation(element=downstream),
+        ]
 
     def _instrument_tap(
         self,
@@ -263,11 +515,24 @@ class SemanticTransactionCompiler(BaseSemanticTransactionCompiler):
             index,
             "root_valve_symbol_key",
         )
-        instrument_key = operation.instrument_symbol_key or {
+        default_instrument_key = {
             "pressure": "pressure_indicator",
             "temperature": "temperature_indicator",
             "flow": "flow_indicator",
         }[operation.measurement]
+        instrument_key = default_instrument_key
+        if operation.instrument_symbol_key:
+            requested_definition = self._symbol_definition(
+                operation.instrument_symbol_key,
+                operation,
+                index,
+                "instrument_symbol_key",
+            )
+            requested_text = (
+                f"{operation.instrument_symbol_key} {requested_definition.name}"
+            ).casefold()
+            if "transmitter" not in requested_text and "变送器" not in requested_text:
+                instrument_key = operation.instrument_symbol_key
         instrument_definition = self._symbol_definition(
             instrument_key,
             operation,

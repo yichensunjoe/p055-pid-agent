@@ -60,6 +60,7 @@ from agentcad.models import (
     Document,
     Point,
     SystemGroup,
+    TextElement,
     TransactionRequest,
     UpdateLayerOperation,
 )
@@ -75,6 +76,13 @@ TAGS = {
     "el_purifier": "X-201",
     "el_pt_101": "PT-101",
     "el_recycle": "X-301",
+}
+EXPECTED_LABELS = {
+    **TAGS,
+    "el_ar_tank": "氩气储罐\nV-101",
+    "el_purifier": "纯化器\nX-201",
+    "el_pt_101": "压力指示仪\nPT-101",
+    "el_recycle": "覆盖气回用净化\nX-301",
 }
 
 
@@ -342,6 +350,20 @@ def test_a_re_origined_canvas_is_a_different_drawing() -> None:
     assert [row["x"] for row in second.rows] != [row["x"] for row in first.rows]
 
 
+def test_finalized_layout_measures_the_derived_name_and_tag() -> None:
+    from agentcad.api_semantic_agent import _finalize_spec_layout
+    from agentcad.m7_diagram_spec import load_diagram_spec
+
+    plan = _finalize_spec_layout(load_diagram_spec(fixture_a_payload()))
+    text = label_text_for(plan, "el_ar_tank")
+    annotation = next(
+        row for row in plan.annotations if row["engineering_id"] == "el_ar_tank"
+    )
+
+    assert text == "氩气储罐\nV-101"
+    assert _label_box_matches_text(annotation, text)
+
+
 def test_a_drawing_cannot_carry_words_its_geometry_was_not_measured_for() -> None:
     """A re-tagged plan is refused *here* too, independently of the layout's own gate.
 
@@ -365,15 +387,15 @@ def test_a_drawing_cannot_carry_words_its_geometry_was_not_measured_for() -> Non
         )
 
     with pytest.raises(MaterializationLabelError) as raised:
-        materialized_from(retagged("V-1011"))
+        materialized_from(retagged("V-101-EXTRA"))
     assert "does not measure" in str(raised.value)
     same_length = retagged("V-102")
-    assert len(label_text_for(same_length, "el_ar_tank")) == len(TAGS["el_ar_tank"])
+    assert len(label_text_for(same_length, "el_ar_tank")) == len(EXPECTED_LABELS["el_ar_tank"])
     assert _label_box_matches_text(
         next(
             row for row in same_length.annotations if str(row["engineering_id"]) == "el_ar_tank"
         ),
-        "V-102",
+        "氩气储罐\nV-102",
     )
 
 
@@ -445,8 +467,8 @@ def test_there_is_no_label_override_channel() -> None:
 
 def test_the_label_text_is_derived_from_the_engineering_row() -> None:
     plan, _topology = finalized_layout()
-    for node_id, tag in TAGS.items():
-        assert label_text_for(plan, node_id) == tag
+    for node_id in TAGS:
+        assert label_text_for(plan, node_id) == EXPECTED_LABELS[node_id]
     with pytest.raises(MaterializationLabelError):
         label_text_for(plan, "el_ghost")
 
@@ -454,7 +476,7 @@ def test_the_label_text_is_derived_from_the_engineering_row() -> None:
 def test_the_materialized_text_is_the_tag_its_geometry_was_measured_for() -> None:
     layout, _plan, _topology = materialized()
     texts = {row["engineering_id"]: row["text"] for row in layout.rows if row["kind"] == "annotation"}
-    assert texts == TAGS
+    assert texts == EXPECTED_LABELS
     for row in layout.rows:
         if row["kind"] != "annotation":
             continue
@@ -486,8 +508,8 @@ def test_a_label_box_that_does_not_fit_the_tag_is_refused() -> None:
     assert node_id in str(raised.value) and "does not measure" in str(raised.value)
 
 
-def test_an_entity_without_a_tag_has_no_label_to_write() -> None:
-    """An annotated node whose engineering row carries no tag has no text the box was for."""
+def test_an_entity_without_a_tag_falls_back_to_its_name() -> None:
+    """The name is still engineering information when no tag is supplied."""
 
     plan, _topology = finalized_layout()
     node_id = "el_ar_tank"
@@ -498,9 +520,7 @@ def test_an_entity_without_a_tag_has_no_label_to_write() -> None:
             for fact in plan.engineering_entities
         ),
     )
-    with pytest.raises(MaterializationLabelError) as raised:
-        materialized_from(untagged)
-    assert "carries no tag" in str(raised.value)
+    assert label_text_for(untagged, node_id) == "氩气储罐"
 
 
 def test_the_symbol_label_field_is_left_empty(tmp_path: Path) -> None:
@@ -696,8 +716,8 @@ def test_a_row_whose_written_text_was_edited_is_reported(tmp_path: Path) -> None
     label_id = layout.element_id_for("el_ar_tank", LABEL_ELEMENT_ROLE)
     for element in document.elements:
         if element.id == label_id:
-            assert len(element.text) == len(TAGS["el_ar_tank"])
-            element.text = "V-999"
+            assert element.text == EXPECTED_LABELS["el_ar_tank"]
+            element.text = "氩气储罐\nV-999"
     problems = materialization_matches_document(layout, document)
     assert any("V-999" in problem for problem in problems), problems
 
@@ -1230,6 +1250,77 @@ def _tap_probe_spec(hosted: bool = True):
     )
 
 
+def _level_probe_spec():
+    spec = _tap_probe_spec()
+    spec.entities[1] = spec.entities[1].model_copy(
+        update={
+            "engineering_id": "el_LCV_101",
+            "tag": "LCV-101",
+            "name": "控制阀",
+            "symbol_key": "control_valve",
+        }
+    )
+    spec.entities[2] = spec.entities[2].model_copy(
+        update={
+            "engineering_id": "el_LG_101",
+            "tag": "LG-101",
+            "name": "液位计",
+            "instrument_type": "gauge",
+            "symbol_key": "level_gauge",
+        }
+    )
+    spec.connections[0] = spec.connections[0].model_copy(
+        update={"target_engineering_id": "el_LCV_101", "target_port_id": "in"}
+    )
+    return spec
+
+
+def test_level_attachment_moves_clear_of_host_and_uses_an_orthogonal_route(tmp_path: Path) -> None:
+    from agentcad.api_semantic_agent import _finalize_spec_layout
+    from agentcad.diagram_quality import analyze_diagram_quality
+
+    finalized = _finalize_spec_layout(_level_probe_spec())
+    layout = materialize_canonical_layout(finalized, document_id="doc_level")
+    service = make_service(tmp_path)
+    document_id = seed_document(service, layout)
+    result = service.apply_transaction(
+        document_id,
+        materialized_transaction(replace(layout, document_id=document_id), expected_revision=0),
+        source="system",
+    )
+    elements = {element.id: element for element in result.document.elements}
+    tank = elements["el_symbol_el_V_101"]
+    gauge = elements["el_symbol_el_LG_101"]
+    tap = elements["el_connector_tap_el_LG_101"]
+
+    assert gauge.position.x == tank.position.x + tank.width + 48
+    assert len(tap.points) == 4
+    assert tap.source is not None and tap.source.port_id == "tap_level"
+    assert tap.target is not None and tap.target.port_id == "lower"
+    codes = {issue.code for issue in analyze_diagram_quality(result.document, service.symbols).issues}
+    assert "EXCESSIVE_BENDS" not in codes
+    assert "PORT_EXIT_MISMATCH" not in codes
+
+
+def test_level_attachment_alignment_keeps_original_placement_when_it_would_overlap() -> None:
+    import agentcad.auto_layout_geometry as geometry
+    from agentcad.api_semantic_agent import _finalize_spec_layout
+    from agentcad.m7_symbol_geometry import freeze_symbol_geometry
+
+    plan = _finalize_spec_layout(_level_probe_spec())
+    snapshot = freeze_symbol_geometry(dict(plan.node_symbols).values())
+    rows = [dict(row) for row in plan.placement]
+    tank = next(row for row in rows if row["engineering_id"] == "el_V_101")
+    gauge = next(row for row in rows if row["engineering_id"] == "el_LG_101")
+    blocker = next(row for row in rows if row["engineering_id"] == "el_LCV_101")
+    blocker["x"] = tank["x"] + tank["width"] + 48
+    blocker["y"] = gauge["y"]
+    align = getattr(geometry, "_align_attached_instrument_positions", None)
+    assert align is not None
+
+    assert align(plan, rows, snapshot) == rows
+
+
 def test_attachment_tap_materializes_commits_and_reconciles(tmp_path: Path) -> None:
     """Q2R3-B2 durable regression: the governed tap connector lands in the document,
     reconciles against the layout row, and the instrument's signal port stays
@@ -1260,7 +1351,7 @@ def test_attachment_tap_materializes_commits_and_reconciles(tmp_path: Path) -> N
         for element in result.document.elements
         if element.id == "el_connector_tap_el_TT_101"
     )
-    assert len(tap_element.points) == 3  # start, elbow, end -- endpoints reconciled
+    assert len(tap_element.points) == 4  # outward stubs and elbow, with endpoints reconciled
     signal = next(
         element for element in result.document.elements if "el_TT_101" in element.id
     )
@@ -1348,3 +1439,90 @@ def test_connectionless_drawing_without_attachments_is_still_refused() -> None:
     spec = _tap_probe_spec(hosted=False).model_copy(update={"connections": ()})
     with pytest.raises(StepThreeError, match="would have to guess ports"):
         _finalize_spec_layout(spec)
+
+
+def test_long_label_materialization_uses_the_same_multiline_measurement() -> None:
+    from agentcad.annotation_layout import text_bounds, wrap_annotation_lines
+    from agentcad.auto_layout_geometry import ANNOTATION_FONT_SIZE
+
+    text = "WQG-A-102B 高温干式过滤（备用列）"
+    wrapped = "\n".join(wrap_annotation_lines(text, ANNOTATION_FONT_SIZE, 180.0))
+    bounds = text_bounds(TextElement(
+        id="long-label",
+        position=Point(x=0, y=ANNOTATION_FONT_SIZE),
+        text=wrapped,
+        font_size=ANNOTATION_FONT_SIZE,
+        anchor="start",
+    ))
+    box = {
+        "x": bounds.x1,
+        "y": bounds.y1,
+        "width": bounds.x2 - bounds.x1,
+        "height": bounds.y2 - bounds.y1,
+    }
+    assert _label_box_matches_text(box, text)
+
+
+def test_attachment_routes_are_visible_to_annotation_placement() -> None:
+    from agentcad.api_semantic_agent import _finalize_spec_layout
+    from agentcad.auto_layout_geometry import Rect, _segment_crosses_rect
+
+    finalized = _finalize_spec_layout(_tap_probe_spec())
+    assert any(
+        str(row["engineering_id"]).startswith("tap_") for row in finalized.routing
+    ), "the derived tap must be routed before annotations are placed"
+    segments = [
+        (start, end)
+        for route in finalized.routing
+        for start, end in zip(
+            [(route["x"], route["y"]), *route["ordered_waypoints"]],
+            [*route["ordered_waypoints"]],
+            strict=False,
+        )
+    ]
+    for label in finalized.annotations:
+        box = Rect(label["x"], label["y"], label["width"], label["height"])
+        assert all(
+            not _segment_crosses_rect(start, end, box.expanded(6))
+            for start, end in segments
+        )
+
+
+def test_attachment_materialization_preserves_the_validated_detour() -> None:
+    from agentcad.api_semantic_agent import _finalize_spec_layout
+
+    finalized = _finalize_spec_layout(_tap_probe_spec())
+    tap = next(row for row in finalized.routing if row["engineering_id"] == "tap_el_TT_101")
+    start = (tap["x"], tap["y"])
+    end = tuple(tap["ordered_waypoints"][-1])
+    detour_y = start[1] - 36.0
+    detour = {
+        **tap,
+        "ordered_waypoints": [[start[0], detour_y], [end[0], detour_y], list(end)],
+    }
+    changed = replace(
+        finalized,
+        routing=tuple(detour if row["engineering_id"] == tap["engineering_id"] else row for row in finalized.routing),
+    )
+
+    layout = materialize_canonical_layout(changed, document_id="doc_tap_detour")
+    row = next(row for row in layout.rows if row["engineering_id"] == "tap_el_TT_101")
+    canvas = finalized.canonical_projection_envelope["canvas_bounds"]
+    origin_x, origin_y = canvas["x"], canvas["y"]
+    assert row["waypoints"] == [
+        [start[0] - origin_x, detour_y - origin_y],
+        [end[0] - origin_x, detour_y - origin_y],
+        [end[0] - origin_x, end[1] - origin_y],
+    ]
+
+
+def test_attachment_materialization_requires_the_validated_route() -> None:
+    from agentcad.api_semantic_agent import _finalize_spec_layout
+
+    finalized = _finalize_spec_layout(_tap_probe_spec())
+    changed = replace(
+        finalized,
+        routing=tuple(row for row in finalized.routing if row["engineering_id"] != "tap_el_TT_101"),
+    )
+    with pytest.raises(MaterializationError, match="validated tap route is missing"):
+        materialize_canonical_layout(changed, document_id="doc_tap_missing")

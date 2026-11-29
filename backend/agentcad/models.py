@@ -299,6 +299,10 @@ class DeleteSystemOperation(StrictModel):
     move_elements_to: str = "system_default"
 
 
+class CheckpointOperation(StrictModel):
+    op: Literal["checkpoint"] = "checkpoint"
+
+
 class ClearDocumentOperation(StrictModel):
     op: Literal["clear_document"] = "clear_document"
 
@@ -313,6 +317,7 @@ Operation = Annotated[
     | AddSystemOperation
     | UpdateSystemOperation
     | DeleteSystemOperation
+    | CheckpointOperation
     | ClearDocumentOperation,
     Field(discriminator="op"),
 ]
@@ -376,6 +381,12 @@ class SymbolDefinition(StrictModel):
     ports: list[SymbolPort] = Field(default_factory=list)
     shapes: list[dict[str, Any]] = Field(default_factory=list)
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class SymbolMigration(StrictModel):
+    from_key: str = Field(alias="from", min_length=1)
+    to_key: str = Field(min_length=1)
+    port_mapping: dict[str, str] = Field(default_factory=dict)
 
 
 class ProviderConfig(StrictModel):

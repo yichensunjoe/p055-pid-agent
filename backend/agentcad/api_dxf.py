@@ -86,6 +86,7 @@ def create_dxf_router(
                 "Content-Disposition": (
                     f'attachment; filename="{document.id}-{export_range}-{units}.dxf"'
                 ),
+                "X-PID-Agent-Revision": str(document.revision),
                 "X-PID-Agent-DXF-Version": "AC1027",
                 "X-PID-Agent-DXF-Entity-Count": str(result.entity_count),
                 "X-PID-Agent-DXF-Layer-Count": str(result.layer_count),

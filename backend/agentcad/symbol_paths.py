@@ -280,7 +280,7 @@ def arc_center_parameters(
     )
     centre_y = (
         sin_rotation * coefficient * rx * y1 / ry
-        + cos_rotation * coefficient * ry * x1 / rx
+        - cos_rotation * coefficient * ry * x1 / rx
         + (start[1] + end[1]) / 2
     )
 
@@ -467,7 +467,7 @@ def arc_extent_corners(
     )
     centre_y = (
         sin_rotation * coefficient * rx * y1 / ry
-        + cos_rotation * coefficient * ry * x1 / rx
+        - cos_rotation * coefficient * ry * x1 / rx
         + (start[1] + end[1]) / 2
     )
     half_x = math.sqrt((rx * cos_rotation) ** 2 + (ry * sin_rotation) ** 2)

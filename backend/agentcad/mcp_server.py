@@ -1,32 +1,52 @@
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any
 
+from fastapi import HTTPException, Response
+
 from . import __version__
 from .agent_semantic import analyze_transaction as analyze_low_level
-from .agent_semantic_models import SemanticTransaction
+from .agent_semantic_models import AgentTransactionApplyResult, SemanticTransaction
+from .api_dxf import create_dxf_router
+from .api_export import create_export_router
+from .api_project import create_project_router
+from .api_semantic_agent import create_semantic_agent_router
 from .audit import request_audit_context
 from .auto_layout_engine import AutoLayoutEngine
 from .config import Settings
 from .diagnostics import DiagnosticLogger
 from .drafting_engine import DraftingEngine
-from .drafting_models import DraftingRequest
+from .drafting_models import DraftingApplyResult, DraftingRequest
 from .engineering_ir import build_engineering_graph
-from .harness import AgentHarnessService
+from .export_surface_models import (
+    DocumentExportRequest,
+    DocumentExportResult,
+    DxfDocumentExportRequest,
+    PdfDocumentExportRequest,
+    ProjectPackageExportRequest,
+    ProjectPackageExportResult,
+)
+from .harness import AgentHarnessService, ToolApprovalRequiredError
 from .harness_models import (
     AgentSessionCreateRequest,
     ToolApprovalCreateRequest,
     ToolApprovalResolveRequest,
 )
-from .layout_models import AutoLayoutRequest
-from .models import CreateDocumentRequest, TransactionRequest
+from .layout_models import AutoLayoutApplyResult, AutoLayoutRequest
+from .models import CreateDocumentRequest, TransactionRequest, TransactionResult
+from .nl_surface_models import TextEditRequest, TextPlanRequest, TextPlanResult
 from .project_index import ProjectIndexService, rebuild_with_evidence
+from .project_package import verify_project_package
 from .revision_diagnostics import emit_revision_diagnostics
 from .semantic_compiler_engine import SemanticTransactionCompiler
 from .semantic_diff import preview_transaction_semantic_diff
+from .semantic_planner import SemanticAgentPlanner
 from .service import DocumentService, InvalidOperationError
 from .store import SQLiteDocumentStore
 from .symbols import SymbolRegistry
@@ -97,6 +117,9 @@ def _run_repair(
     permits_creation: bool,
     as_of: str,
     apply_enabled: bool,
+    harness: AgentHarnessService | None = None,
+    session_id: str | None = None,
+    approval_id: str | None = None,
 ) -> dict:
     """One repair, for both MCP tools, through the server-side orchestrator.
 
@@ -104,6 +127,8 @@ def _run_repair(
     governed write is allowed, so an agent cannot be shown one plan and given another.
     """
 
+    from . import models as document_models
+    from .audit_models import AuditContext
     from .repair_models import repair_payload
     from .repair_orchestrator import repair_document_finding
     from .validation_profile import load_profile
@@ -111,20 +136,79 @@ def _run_repair(
     moment = _parse_as_of(as_of)
     profile = load_profile()
     document = service.get_document(document_id)
-    run = repair_document_finding(
-        service,
-        profile,
-        document.id,
-        target_code=code or None,
-        validator_id=validator_id,
-        element_ids=element_ids or None,
-        hop=hop,
-        declared_by="surface_request",
-        permits_creation=permits_creation,
-        max_created_ids=1 if permits_creation else 0,
-        apply_enabled=apply_enabled,
-        now=moment,
-    )
+    authorized = None
+    write_started = False
+    write = None
+    intent = {
+        "code": code,
+        "validator_id": validator_id,
+        "element_ids": element_ids,
+        "hop": hop,
+        "permits_creation": permits_creation,
+        "as_of": as_of,
+    }
+    if apply_enabled:
+        if harness is None:
+            raise ToolApprovalRequiredError("repair requires a harness and exact approval")
+        authorized = harness.authorize(
+            session_id=session_id,
+            tool_name="repair_finding",
+            document_id=document_id,
+            intent=intent,
+            approval_id=approval_id or None,
+            base_revision=document.revision,
+            metadata={"surface": "mcp"},
+        )
+
+        def write(
+            transaction: document_models.TransactionRequest,
+            audit: AuditContext,
+        ) -> document_models.TransactionResult:
+            nonlocal write_started
+            write_started = True
+            assert authorized is not None
+            return harness.apply_authorized(
+                authorized,
+                document_id,
+                transaction,
+                metadata=audit.metadata,
+                validation_evidence=audit.validation_evidence,
+            )
+
+    try:
+        run = repair_document_finding(
+            service,
+            profile,
+            document.id,
+            target_code=code or None,
+            validator_id=validator_id,
+            element_ids=element_ids or None,
+            hop=hop,
+            declared_by="surface_request",
+            permits_creation=permits_creation,
+            max_created_ids=1 if permits_creation else 0,
+            apply_enabled=apply_enabled,
+            now=moment,
+            write=write,
+        )
+    except Exception as exc:
+        if authorized is not None and not write_started:
+            harness.fail_tool_call(
+                authorized,
+                error_code=getattr(exc, "code", type(exc).__name__),
+            )
+        raise
+    if authorized is not None and not write_started:
+        harness.complete_tool_call(
+            authorized,
+            result_revision=document.revision,
+            metadata={"applied": False},
+        )
+        harness.complete_session(
+            authorized.session.id,
+            end_revision=document.revision,
+            status="completed",
+        )
     return repair_payload(run)
 
 
@@ -257,6 +341,127 @@ def _apply_governed(
     return result.model_dump(mode="json")
 
 
+def _mcp_http_error(exc: HTTPException) -> InvalidOperationError:
+    return InvalidOperationError(
+        json.dumps(
+            {"status_code": exc.status_code, "detail": exc.detail},
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+    )
+
+
+def _call_nl_endpoint(
+    endpoint: Any,
+    document_id: str,
+    request: TextPlanRequest | TextEditRequest,
+) -> dict[str, Any]:
+    try:
+        result: TextPlanResult = endpoint(
+            document_id=document_id,
+            request=request,
+            http_response=Response(),
+        )
+    except HTTPException as exc:
+        raise _mcp_http_error(exc) from exc
+    return result.model_dump(mode="json")
+
+
+def _call_export_endpoint(
+    pdf_endpoint: Any,
+    dxf_endpoint: Any,
+    document_id: str,
+    request: DocumentExportRequest,
+) -> dict[str, Any]:
+    endpoint = pdf_endpoint if isinstance(request, PdfDocumentExportRequest) else dxf_endpoint
+    try:
+        response: Response = endpoint(
+            document_id=document_id,
+            **request.model_dump(exclude={"format"}),
+        )
+    except HTTPException as exc:
+        raise _mcp_http_error(exc) from exc
+    payload = bytes(response.body)
+    headers = response.headers
+    disposition = headers.get("Content-Disposition", "")
+    filename_match = re.search(r'filename="([^"]+)"', disposition)
+    result = DocumentExportResult(
+        document_id=document_id,
+        revision=int(headers["X-PID-Agent-Revision"]),
+        format=request.format,
+        export_range=request.export_range,
+        filename=(
+            filename_match.group(1)
+            if filename_match is not None
+            else f"{document_id}.{request.format}"
+        ),
+        media_type=response.media_type or f"application/{request.format}",
+        size_bytes=len(payload),
+        sha256=hashlib.sha256(payload).hexdigest(),
+        content_base64=base64.b64encode(payload).decode("ascii"),
+        page_count=(
+            int(headers["X-PID-Agent-PDF-Page-Count"])
+            if isinstance(request, PdfDocumentExportRequest)
+            else None
+        ),
+        paper_size=headers.get("X-PID-Agent-PDF-Paper-Size", ""),
+        orientation=headers.get("X-PID-Agent-PDF-Orientation", ""),
+        layout=headers.get("X-PID-Agent-PDF-Layout", ""),
+        entity_count=(
+            int(headers["X-PID-Agent-DXF-Entity-Count"])
+            if isinstance(request, DxfDocumentExportRequest)
+            else None
+        ),
+        layer_count=(
+            int(headers["X-PID-Agent-DXF-Layer-Count"])
+            if isinstance(request, DxfDocumentExportRequest)
+            else None
+        ),
+        units=headers.get("X-PID-Agent-DXF-Units", ""),
+        scale=(
+            float(headers["X-PID-Agent-DXF-Scale"])
+            if isinstance(request, DxfDocumentExportRequest)
+            else None
+        ),
+    )
+    return result.model_dump(mode="json")
+
+
+def _call_project_package_endpoint(
+    endpoint: Any,
+    project_id: str,
+    request: ProjectPackageExportRequest,
+) -> dict[str, Any]:
+    try:
+        response: Response = endpoint(
+            project_id=project_id,
+            evaluation_as_of=request.evaluation_as_of,
+            pins=json.dumps(request.member_pins, separators=(",", ":"), sort_keys=True),
+        )
+    except HTTPException as exc:
+        raise _mcp_http_error(exc) from exc
+    payload = bytes(response.body)
+    verify_project_package(payload)
+    disposition = response.headers.get("Content-Disposition", "")
+    filename_match = re.search(r'filename="([^"]+)"', disposition)
+    result = ProjectPackageExportResult(
+        project_id=project_id,
+        evaluation_as_of=request.evaluation_as_of,
+        member_pins=dict(request.member_pins),
+        member_count=len(request.member_pins),
+        filename=(
+            filename_match.group(1)
+            if filename_match is not None
+            else f"{project_id}-package.zip"
+        ),
+        media_type=response.media_type or "application/zip",
+        size_bytes=len(payload),
+        sha256=hashlib.sha256(payload).hexdigest(),
+        content_base64=base64.b64encode(payload).decode("ascii"),
+    )
+    return result.model_dump(mode="json")
+
+
 def build_mcp_server(settings: Settings | None = None) -> tuple[Any, str]:
     """Build the MCP server and every tool it publishes, without starting a transport.
 
@@ -288,6 +493,26 @@ def build_mcp_server(settings: Settings | None = None) -> tuple[Any, str]:
     diagnostics = DiagnosticLogger(diagnostics_path, service_version=__version__)
     transport = os.getenv("PID_AGENT_MCP_TRANSPORT", os.getenv("AGENTCAD_MCP_TRANSPORT", "stdio"))
     mcp = FastMCP("P&ID-Agent")
+    nl_router = create_semantic_agent_router(
+        service,
+        SemanticAgentPlanner(service, service.symbols, diagnostics),
+        diagnostics,
+        harness,
+        nl_actor="mcp-agent",
+        nl_surface="mcp",
+    )
+    nl_endpoints = {route.path: route.endpoint for route in nl_router.routes}
+    pdf_endpoints = {
+        route.path: route.endpoint
+        for route in create_export_router(service, diagnostics).routes
+    }
+    dxf_endpoints = {
+        route.path: route.endpoint for route in create_dxf_router(service, diagnostics).routes
+    }
+    project_endpoints = {
+        route.path: route.endpoint
+        for route in create_project_router(service.store, service).routes
+    }
     diagnostics.emit(
         "mcp.runtime.created",
         transport=transport,
@@ -313,11 +538,19 @@ def build_mcp_server(settings: Settings | None = None) -> tuple[Any, str]:
 
     @mcp.tool()
     def create_document(
-        name: str = "Untitled P&ID", width: float = 1600, height: float = 900
+        name: str = "Untitled P&ID",
+        width: float = 1600,
+        height: float = 900,
+        metadata: dict[str, Any] | None = None,
     ) -> dict:
         """Create a new editable P&ID document."""
         document = service.create_document(
-            CreateDocumentRequest(name=name, width=width, height=height),
+            CreateDocumentRequest(
+                name=name,
+                width=width,
+                height=height,
+                metadata=metadata or {},
+            ),
             source="mcp",
             audit=request_audit_context(
                 "create_document",
@@ -328,6 +561,77 @@ def build_mcp_server(settings: Settings | None = None) -> tuple[Any, str]:
             ),
         )
         return document.model_dump(mode="json")
+
+    @mcp.tool()
+    def draw_text_plan(document_id: str, request: TextPlanRequest) -> dict[str, Any]:
+        """Prepare a natural-language P&ID draw, or apply its exact approved intent.
+
+        A dry run returns the complete planning receipt without an engineering write. A
+        non-empty target is refused. To commit, resolve the returned approval through the
+        human approval surface, then pass the same approval id and unchanged intent here.
+        """
+        return _call_nl_endpoint(
+            nl_endpoints["/api/v2/documents/{document_id}/agent/text-plan"],
+            document_id,
+            request,
+        )
+
+    @mcp.tool()
+    def edit_text_plan(document_id: str, request: TextEditRequest) -> dict[str, Any]:
+        """Prepare a semantic-source P&ID edit, or apply its exact approved intent.
+
+        The request binds the expected document revision and base specification digest.
+        Stale sources, foreign drawing drift and incomplete edits are refused before write.
+        """
+        return _call_nl_endpoint(
+            nl_endpoints["/api/v2/documents/{document_id}/agent/text-edit"],
+            document_id,
+            request,
+        )
+
+    @mcp.tool()
+    def get_nl_source(document_id: str) -> dict[str, Any]:
+        """Read the current NL source revision/digest needed to prepare the next edit.
+
+        This is the same read-only contract as REST: unavailable sources answer available=false;
+        historical rows never substitute for a missing current source, and no state is written.
+        """
+        try:
+            result = nl_endpoints["/api/v2/documents/{document_id}/nl-source"](document_id)
+        except HTTPException as exc:
+            raise _mcp_http_error(exc) from exc
+        return result.model_dump(mode="json")
+
+    @mcp.tool()
+    def export_document(document_id: str, request: DocumentExportRequest) -> dict[str, Any]:
+        """Export real PDF or DXF bytes without changing the document or local filesystem.
+
+        The result carries base64 content, the exact source revision, byte count, SHA-256,
+        renderer metadata and a suggested filename. The caller chooses whether and where to
+        save the decoded bytes; this tool never opens a caller-provided path.
+        """
+        return _call_export_endpoint(
+            pdf_endpoints["/api/v2/documents/{document_id}/export-v2.pdf"],
+            dxf_endpoints["/api/v2/documents/{document_id}/export-v2.dxf"],
+            document_id,
+            request,
+        )
+
+    @mcp.tool()
+    def export_project_package(
+        project_id: str,
+        request: ProjectPackageExportRequest,
+    ) -> dict[str, Any]:
+        """Export a verified project ZIP at explicit member pins and evaluation time.
+
+        The package builder rechecks every current member and active link. The returned bytes
+        are independently verified and carry their SHA-256; no caller-provided path is opened.
+        """
+        return _call_project_package_endpoint(
+            project_endpoints["/api/v2/projects/{project_id}/package.zip"],
+            project_id,
+            request,
+        )
 
     @mcp.tool()
     def import_cad_drawing(
@@ -530,6 +834,8 @@ def build_mcp_server(settings: Settings | None = None) -> tuple[Any, str]:
     @mcp.tool()
     def repair_finding(
         document_id: str,
+        session_id: str,
+        approval_id: str,
         code: str = "",
         validator_id: str = "",
         element_ids: list[str] | None = None,
@@ -557,6 +863,9 @@ def build_mcp_server(settings: Settings | None = None) -> tuple[Any, str]:
             permits_creation=permits_creation,
             as_of=as_of,
             apply_enabled=True,
+            harness=harness,
+            session_id=session_id,
+            approval_id=approval_id,
         )
 
     @mcp.tool()
@@ -734,7 +1043,10 @@ def build_mcp_server(settings: Settings | None = None) -> tuple[Any, str]:
         compiled = semantic_compiler.compile(document_id, transaction)
         if compiled.transaction is None:
             harness.fail_tool_call(authorized, error_code="semantic_compile_invalid")
-            return {"applied": False, "assessment": compiled.assessment.model_dump(mode="json")}
+            return AgentTransactionApplyResult(
+                applied=False,
+                assessment=compiled.assessment,
+            ).model_dump(mode="json", exclude_none=True)
         try:
             result = _apply_governed(
                 harness,
@@ -750,11 +1062,11 @@ def build_mcp_server(settings: Settings | None = None) -> tuple[Any, str]:
                 error_code=getattr(exc, "code", type(exc).__name__),
             )
             raise
-        return {
-            "applied": True,
-            "assessment": compiled.assessment.model_dump(mode="json"),
-            "result": result,
-        }
+        return AgentTransactionApplyResult(
+            applied=True,
+            assessment=compiled.assessment,
+            result=result,
+        ).model_dump(mode="json", exclude_none=True)
 
     @mcp.tool()
     def preview_auto_layout(document_id: str, options: AutoLayoutRequest) -> dict[str, Any]:
@@ -807,7 +1119,10 @@ def build_mcp_server(settings: Settings | None = None) -> tuple[Any, str]:
                 end_revision=preview.current_revision,
                 status="completed",
             )
-            return {"applied": False, "preview": preview.model_dump(mode="json")}
+            return AutoLayoutApplyResult(
+                applied=False,
+                preview=preview,
+            ).model_dump(mode="json", exclude_none=True)
         try:
             result = _apply_governed(
                 harness,
@@ -823,11 +1138,11 @@ def build_mcp_server(settings: Settings | None = None) -> tuple[Any, str]:
                 error_code=getattr(exc, "code", type(exc).__name__),
             )
             raise
-        return {
-            "applied": True,
-            "preview": preview.model_dump(mode="json"),
-            "result": result,
-        }
+        return AutoLayoutApplyResult(
+            applied=True,
+            preview=preview,
+            result=result,
+        ).model_dump(mode="json", exclude_none=True)
 
     @mcp.tool()
     def get_drafting_report(
@@ -906,7 +1221,10 @@ def build_mcp_server(settings: Settings | None = None) -> tuple[Any, str]:
                 end_revision=preview.current_revision,
                 status="completed",
             )
-            return {"applied": False, "preview": preview.model_dump(mode="json", by_alias=True)}
+            return DraftingApplyResult(
+                applied=False,
+                preview=preview,
+            ).model_dump(mode="json", by_alias=True, exclude_none=True)
         try:
             result = _apply_governed(
                 harness,
@@ -927,11 +1245,11 @@ def build_mcp_server(settings: Settings | None = None) -> tuple[Any, str]:
                 error_code=getattr(exc, "code", type(exc).__name__),
             )
             raise
-        return {
-            "applied": True,
-            "preview": preview.model_dump(mode="json", by_alias=True),
-            "result": result,
-        }
+        return DraftingApplyResult(
+            applied=True,
+            preview=preview,
+            result=result,
+        ).model_dump(mode="json", by_alias=True, exclude_none=True)
 
     def _apply_low_level_with_approval(
         document_id: str,
@@ -951,14 +1269,16 @@ def build_mcp_server(settings: Settings | None = None) -> tuple[Any, str]:
             metadata={"surface": "mcp", "legacy_tool": tool_surface},
         )
         try:
-            return _apply_governed(
-                harness,
-                diagnostics,
-                document_id,
-                transaction,
-                authorized=authorized,
-                metadata={"legacy_tool": tool_surface},
-            )
+            return TransactionResult.model_validate(
+                _apply_governed(
+                    harness,
+                    diagnostics,
+                    document_id,
+                    transaction,
+                    authorized=authorized,
+                    metadata={"legacy_tool": tool_surface},
+                )
+            ).model_dump(mode="json")
         except Exception as exc:
             harness.fail_tool_call(
                 authorized,

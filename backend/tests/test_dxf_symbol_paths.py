@@ -11,6 +11,8 @@ geometry must actually survive into the DXF.
 
 from __future__ import annotations
 
+import math
+
 import pytest
 from fastapi.testclient import TestClient
 from nl_approval_helpers import nl_commit
@@ -84,9 +86,12 @@ def test_the_shared_grammar_reproduces_the_frozen_point_sets_exactly() -> None:
     point, what the freeze measured before the extraction. This is the proof that
     deduplication moved the grammar without changing any path's meaning."""
 
-    for symbol_key, shape_index, described in _builtin_path_shapes():
-        key = f"{symbol_key}#{shape_index}"
-        assert [list(p) for p in shared_path_points(described)] == GOLDEN_PATH_POINTS[key], (
+    current_paths = {
+        f"{symbol_key}#{shape_index}": described
+        for symbol_key, shape_index, described in _builtin_path_shapes()
+    }
+    for key, expected in GOLDEN_PATH_POINTS.items():
+        assert [list(p) for p in shared_path_points(current_paths[key])] == expected, (
             f"{key}: shared grammar changed what a frozen path means"
         )
 
@@ -113,6 +118,46 @@ def test_a_genuinely_broken_path_is_still_refused() -> None:
 
     with pytest.raises(SymbolShapeOutOfBoundsError):
         unstroked_shape_bounds({"type": "path", "d": "M 0 35 L 70 Z 10"})
+
+
+@pytest.mark.parametrize("large_arc", [False, True])
+@pytest.mark.parametrize("sweep", [False, True])
+def test_arc_center_is_equidistant_from_both_endpoints(large_arc: bool, sweep: bool) -> None:
+    from agentcad.symbol_paths import arc_center_parameters
+
+    result = arc_center_parameters(
+        start=(0.0, 0.0),
+        end=(50.0, 50.0),
+        radius_x=50.0,
+        radius_y=50.0,
+        rotation=0.0,
+        large_arc=large_arc,
+        sweep=sweep,
+    )
+    assert result is not None
+    center, rx, ry, *_ = result
+    assert math.hypot(0.0-center[0], 0.0-center[1]) == pytest.approx(rx)
+    assert math.hypot(50.0-center[0], 50.0-center[1]) == pytest.approx(ry)
+
+
+def test_arc_sampling_and_extent_use_the_same_correct_center() -> None:
+    from agentcad.symbol_paths import arc_center_parameters, arc_extent_corners
+
+    center, *_ = arc_center_parameters(
+        start=(0.0, 0.0), end=(50.0, 50.0), radius_x=50.0, radius_y=50.0,
+        rotation=0.0, large_arc=False, sweep=False,
+    )
+    assert center == pytest.approx((50.0, 0.0))
+    assert all(
+        math.hypot(x-center[0], y-center[1]) == pytest.approx(50.0)
+        for x, y in sample_symbol_path("M 0 0 A 50 50 0 0 0 50 50")
+    )
+    corners = arc_extent_corners(
+        start=(0.0, 0.0), end=(50.0, 50.0), radius_x=50.0, radius_y=50.0,
+        rotation=0.0, large_arc=False, sweep=False,
+    )
+    assert corners[0] == pytest.approx((0.0, -50.0))
+    assert corners[1] == pytest.approx((100.0, 50.0))
 
 
 # ---------------------------------------------------------------------------------------------

@@ -12,27 +12,13 @@ from pathlib import Path
 
 import pytest
 
-from agentcad.auto_layout_canvas import derive_semantic_canvas
-from agentcad.auto_layout_geometry import (
-    annotate_semantic_layout,
-    materialize_semantic_layout,
-    route_semantic_layout,
-)
-from agentcad.auto_layout_identity import finalize_semantic_layout
-from agentcad.auto_layout_semantic import (
-    STEP_4,
-    STEP_5,
-    place_semantic_layout,
-    plan_semantic_layout,
-)
+from agentcad.auto_layout_semantic import STEP_5
 from agentcad.device_phrases import candidate_symbols, split_clauses
-from agentcad.m7_diagram_adapter import adapt
 from agentcad.m7_diagram_spec import load_diagram_spec, reject_geometry
 from agentcad.m7_layout_materialization import (
     LABEL_ELEMENT_ROLE,
     materialize_canonical_layout,
 )
-from agentcad.m7_symbol_geometry import freeze_symbol_geometry
 from agentcad.m7_text_planner import (
     UNTAGGED_TAG_TEMPLATE,
     DiagramSpecPlanningError,
@@ -167,6 +153,11 @@ def test_a_fully_delivered_sentence_is_complete() -> None:
     plan = _planner(_Recorder()).plan(SENTENCE, typesafe_config=_config())
     assert plan.completeness == "complete"
     assert plan.undelivered == ()
+    assert plan.requirements
+    assert all(row.status == "fulfilled" for row in plan.requirements)
+    assert {object_id for row in plan.requirements for object_id in row.object_ids} >= {
+        "el_V_101", "el_P_101", "cn_1"
+    }
 
 
 def test_a_skipped_device_makes_the_plan_partial_and_receipts_everything_it_dropped() -> None:
@@ -180,6 +171,11 @@ def test_a_skipped_device_makes_the_plan_partial_and_receipts_everything_it_drop
     # ...while the spec itself stays structurally coherent, which is exactly the trap: a
     # coherent spec that is not the whole sentence.
     assert plan.spec.problems() == []
+    skipped_device = next(row for row in plan.requirements if row.evidence.get("tag") == "P-101")
+    assert skipped_device.status == "needs_confirmation"
+    skipped_connection = next(row for row in plan.requirements if row.kind == "connect")
+    assert skipped_connection.status == "undelivered"
+    assert plan.completeness != "complete"
 
 
 def test_an_unknown_tag_makes_the_plan_partial() -> None:
@@ -367,20 +363,9 @@ def test_a_sentence_with_no_device_is_refused_with_the_sentence_in_the_message()
 def _finalized(spec) -> object:
     """The whole deterministic chain, as production runs it: spec -> step 5, no coordinates in."""
 
-    topology = adapt(load_diagram_spec(spec.model_dump(mode="json")))
-    snapshot = freeze_symbol_geometry(
-        entity.symbol_key for entity in spec.entities
-    )
-    staged = plan_semantic_layout(topology)
-    placed = place_semantic_layout(staged)
-    materialized = materialize_semantic_layout(placed, snapshot)
-    routed = route_semantic_layout(materialized, snapshot)
-    annotated = annotate_semantic_layout(
-        routed, {entity.engineering_id: entity.tag for entity in spec.entities}
-    )
-    canvassed = derive_semantic_canvas(annotated)
-    assert canvassed.produced_at_step == STEP_4
-    finalized = finalize_semantic_layout(canvassed, topology)
+    from agentcad.api_semantic_agent import _finalize_spec_layout
+
+    finalized = _finalize_spec_layout(spec)
     assert finalized.produced_at_step == STEP_5
     assert finalized.canonical_layout_digest
     return finalized
@@ -396,8 +381,8 @@ def test_the_generated_specification_reaches_the_finalized_canonical_layout() ->
     labels = {
         row["engineering_id"]: row["text"] for row in layout.rows if row["kind"] == "annotation"
     }
-    # The drawn words are the tags the sentence wrote, derived rather than supplied.
-    assert labels == {"el_V_101": "V-101", "el_P_101": "P-101"}
+    # Both the device name and the requested tag survive the native drawing chain.
+    assert labels == {"el_V_101": "缓冲罐\nV-101", "el_P_101": "燃料盐泵\nP-101"}
     assert layout.element_id_for("el_V_101", LABEL_ELEMENT_ROLE).startswith("el_label_")
     assert len(layout.operations) == len(layout.rows) + len(finalized.engineering_systems)
 
@@ -533,6 +518,15 @@ def test_instruments_attach_to_the_host_the_sentence_names() -> None:
             assert instrument.symbol_key == key
     # The relation is part of the semantic record the digest reads.
     assert "host_engineering_id" in plan.spec.model_dump()["entities"][1]
+    attachments = [row for row in plan.requirements if row.kind == "attachment"]
+    assert len(attachments) == 3
+    by_instrument = {row.evidence["instrument_tag"]: row for row in attachments}
+    assert by_instrument["TT-101"].status == "fulfilled"
+    assert by_instrument["TT-101"].object_ids == ["el_TT_101", "el_V_101"]
+    assert by_instrument["TT-101"].evidence["host_port_id"] == "tap_pt"
+    assert by_instrument["TT-101"].evidence["instrument_port_id"] == "process"
+    assert by_instrument["LIT-101"].status == "needs_confirmation"
+    assert by_instrument["PIT-101"].status == "needs_confirmation"
 
 
 def test_equipment_never_carries_a_host() -> None:
@@ -559,6 +553,11 @@ def test_undeclared_host_is_receipted_not_guessed() -> None:
     assert instrument.host_engineering_id is None
     assert plan.completeness == "partial"
     assert any("V-999" in item and "宿主" in item for item in plan.undelivered)
+    attachment = next(row for row in plan.requirements if row.kind == "attachment")
+    assert attachment.status == "undelivered"
+    assert attachment.reason_code == "attachment_host_not_declared"
+    assert attachment.object_ids == ["el_TT_101"]
+    assert attachment.evidence["host_tag"] == "V-999"
 
 
 def test_spec_problems_reject_illegal_host_relations() -> None:

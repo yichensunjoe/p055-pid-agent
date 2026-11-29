@@ -253,6 +253,7 @@ class EngineeringGraph(StrictModel):
     document_name: str
     revision: int
     content_hash: str
+    symbol_registry_fingerprint: str = ""
     counts: EngineeringGraphCounts
     objects: list[EngineeringObject]
     edges: list[TopologyEdge]
@@ -319,7 +320,7 @@ def document_content_hash(document: Document) -> str:
 
     Editor-only fields (style, timestamps, name) are excluded so a restyle does not
     invalidate the index, while any change to identity, connectivity or attributes
-    does. This is the staleness check for the project index.
+    does. Project-index freshness also compares the separate catalog fingerprint.
     """
 
     payload = {
@@ -1099,6 +1100,7 @@ def build_engineering_graph(document: Document, registry: SymbolRegistry) -> Eng
         document_name=document.name,
         revision=document.revision,
         content_hash=document_content_hash(document),
+        symbol_registry_fingerprint=registry.fingerprint(),
         counts=EngineeringGraphCounts(
             equipment=kind_count["equipment"],
             valves=kind_count["valve"],

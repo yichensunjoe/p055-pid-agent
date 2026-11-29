@@ -400,6 +400,7 @@ class DeterministicRepairPlanner:
             ("diagram-quality", "DUPLICATE_LABEL"): self._repair_duplicate_label,
             ("diagram-quality", "NODE_OVERLAP"): self._repair_node_overlap,
             ("diagram-quality", "ANNOTATION_OVERLAP"): self._repair_annotation_overlap,
+            ("diagram-quality", "ANNOTATION_OUT_OF_BOUNDS"): self._repair_annotation_out_of_bounds,
             ("diagram-quality", "UNBRIDGED_CROSSING"): self._repair_unbridged_crossing,
             ("diagram-quality", "PORT_DIRECTION_MISMATCH"): self._repair_port_direction,
             ("diagram-quality", "SYMBOL_OUT_OF_BOUNDS"): self._repair_symbol_out_of_bounds,
@@ -1253,6 +1254,46 @@ class DeterministicRepairPlanner:
         return [
             UpdateElementOperation(
                 element_id=mover.id, patch={"position": new_position.model_dump(mode="json")}
+            )
+        ]
+
+    def _repair_annotation_out_of_bounds(self, context: RepairContext) -> list[Any]:
+        from .annotation_layout import text_bounds
+
+        text = next(
+            (
+                element
+                for element_id in sorted(context.request.target.element_ids)
+                if isinstance((element := context.element(element_id)), TextElement)
+            ),
+            None,
+        )
+        if text is None:
+            return []
+        rect = text_bounds(text)
+        canvas = context.document.canvas
+        if rect.x2 - rect.x1 > canvas.width or rect.y2 - rect.y1 > canvas.height:
+            raise RepairDeclined(
+                "not_repairable",
+                "the annotation's measured text extent is larger than the canvas",
+                code="annotation_cannot_fit_canvas",
+            )
+        grid = max(5.0, canvas.grid_size)
+        x, y = text.position.x, text.position.y
+        if rect.x1 < 0:
+            x += math.ceil((-rect.x1 + grid) / grid) * grid
+        if rect.y1 < 0:
+            y += math.ceil((-rect.y1 + grid) / grid) * grid
+        if rect.x2 > canvas.width:
+            x -= math.ceil((rect.x2 - canvas.width + grid) / grid) * grid
+        if rect.y2 > canvas.height:
+            y -= math.ceil((rect.y2 - canvas.height + grid) / grid) * grid
+        if (x, y) == (text.position.x, text.position.y):
+            return []
+        return [
+            UpdateElementOperation(
+                element_id=text.id,
+                patch={"position": {"x": x, "y": y}},
             )
         ]
 

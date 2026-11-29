@@ -71,13 +71,13 @@ def _csv_payload(report: EngineeringReport, kind: ReportCsvKind) -> bytes:
     output = StringIO(newline="")
     writer = csv.writer(output, lineterminator="\r\n")
     if kind in {"equipment", "instruments"}:
-        writer.writerow(["element_id", "tag", "name", "symbol_key", "symbol_name", "category", "layer_id", "layer_name", "system_id", "system_name", "required_port_count", "connected_port_count", "properties_json"])
+        writer.writerow(["element_id", "tag", "name", "symbol_key", "symbol_name", "category", "layer_id", "layer_name", "system_id", "system_name", "required_port_count", "connected_port_count", "properties_json", "engineering_id", "identity_basis"])
         for row in getattr(report, kind):
-            writer.writerow([row.element_id, row.tag, row.name, row.symbol_key, row.symbol_name, row.category, row.layer_id, row.layer_name, row.system_id, row.system_name, row.required_port_count, row.connected_port_count, _json_cell(row.properties)])
+            writer.writerow([row.element_id, row.tag, row.name, row.symbol_key, row.symbol_name, row.category, row.layer_id, row.layer_name, row.system_id, row.system_name, row.required_port_count, row.connected_port_count, _json_cell(row.properties), row.engineering_id, row.identity_basis])
     elif kind == "lines":
-        writer.writerow(["element_id", "line_tag", "name", "medium", "nominal_diameter", "routing", "flow_direction", "layer_id", "layer_name", "system_id", "system_name", "source", "target", "metadata_json"])
+        writer.writerow(["element_id", "line_tag", "name", "medium", "nominal_diameter", "routing", "flow_direction", "layer_id", "layer_name", "system_id", "system_name", "source", "target", "metadata_json", "engineering_id", "identity_basis"])
         for row in report.lines:
-            writer.writerow([row.element_id, row.line_tag, row.name, row.medium, row.nominal_diameter, row.routing, row.flow_direction, row.layer_id, row.layer_name, row.system_id, row.system_name, row.source, row.target, _json_cell(row.metadata)])
+            writer.writerow([row.element_id, row.line_tag, row.name, row.medium, row.nominal_diameter, row.routing, row.flow_direction, row.layer_id, row.layer_name, row.system_id, row.system_name, row.source, row.target, _json_cell(row.metadata), row.engineering_id, row.identity_basis])
     else:
         writer.writerow(["severity", "code", "message", "element_ids", "details_json"])
         for row in report.findings:

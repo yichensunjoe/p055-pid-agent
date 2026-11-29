@@ -1227,6 +1227,7 @@ def snapshot(
         duplicate_label_count=metrics.duplicate_label_count,
         out_of_bounds_symbols=metrics.out_of_bounds_symbols,
         out_of_bounds_connector_points=metrics.out_of_bounds_connector_points,
+        out_of_bounds_annotation_count=metrics.out_of_bounds_annotation_count,
         reserved_region_intrusions=len(reserved),
         total_route_length=round(
             sum(

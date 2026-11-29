@@ -665,7 +665,7 @@ ADAPTER_TOPOLOGY_DIGEST_IS_NOT_THE_LAYOUT_DIGEST = True
 #: v2: the specification gained an explicit `symbol_key`, so the topology carries which
 #: catalogue symbol expresses each device. That is layout input, not engineering semantics --
 #: which is why the engineering digest is unchanged while this one moves.
-ADAPTER_TOPOLOGY_DIGEST_VERSION = "m7-adapter-topology-digest/3"
+ADAPTER_TOPOLOGY_DIGEST_VERSION = "m7-adapter-topology-digest/4"
 ADAPTER_TOPOLOGY_DIGEST_INPUTS: tuple[str, ...] = (
     "adapter_topology_digest_version",
     "adapter_topology_projection",
@@ -687,6 +687,7 @@ ADAPTER_TOPOLOGY_PROJECTION_FIELDS: tuple[str, ...] = (
     "measurement",
     "ports",
     "medium",
+    "nominal_diameter",
     "source_engineering_id",
     "target_engineering_id",
     "source_port_id",
@@ -715,6 +716,7 @@ ADAPTER_TOPOLOGY_DIGEST_VERSION_FIELD_SET: tuple[str, ...] = (
     "measurement",
     "ports",
     "medium",
+    "nominal_diameter",
     "source_engineering_id",
     "target_engineering_id",
     "source_port_id",
@@ -1067,7 +1069,7 @@ PHASE_1_MAY_CHANGE_PRODUCTION_DRAWING_BEHAVIOUR = False
 #: drawings that differ because a symbol definition changed and two that differ because the
 #: spacing rules changed are different events, and a single version number cannot tell them
 #: apart.
-SYMBOL_GEOMETRY_CATALOG_DIGEST_VERSION = "m7-symbol-geometry-catalog-digest/1"
+SYMBOL_GEOMETRY_CATALOG_DIGEST_VERSION = "m7-symbol-geometry-catalog-digest/2"
 
 #: Every fact a frozen symbol carries, in the order the row is written. The list is closed on
 #: purpose: a new fact is a new snapshot version, not an extra key nobody reviews.
@@ -1338,7 +1340,7 @@ ROUTING_MAY_RE_GUESS_A_PORT = False
 ANNOTATION_TEXT_EXTENT_IS_DETERMINISTIC = True
 ANNOTATION_TEXT_EXTENT_RULE_SOURCE = "agentcad.annotation_layout.text_bounds"
 ANNOTATION_TEXT_EXTENT_CHARACTER_FACTOR = 0.6
-ANNOTATION_TEXT_METRICS_POLICY = "deterministic_codepoint_extent_v1"
+ANNOTATION_TEXT_METRICS_POLICY = "deterministic_codepoint_extent_v2"
 ANNOTATION_TEXT_METRICS_CHANGE_REQUIRES_LAYOUT_RULES_VERSION_BUMP = True
 TEXT_METRICS_IS_NOT_A_SEPARATE_DIGEST_INPUT = True
 ANNOTATION_PLACEMENT_READS_BROWSER_FONT_METRICS = False
@@ -1759,8 +1761,8 @@ PHASE_5_REPLACE_REQUIRES_EXACT_PRIOR_MATERIALIZATION = True
 
 #: Two versions, for the same reason the layout has two: the materializer is a program and the
 #: digest describes what it digested.
-MATERIALIZER_VERSION = "m7-materializer/1"
-MATERIALIZATION_DIGEST_VERSION = "m7-materialization-digest/1"
+MATERIALIZER_VERSION = "m7-materializer/2"
+MATERIALIZATION_DIGEST_VERSION = "m7-materialization-digest/2"
 MATERIALIZATION_DIGEST_IS_NOT_THE_LAYOUT_DIGEST = True
 MATERIALIZATION_DIGEST_INPUTS: tuple[str, ...] = (
     "materialization_digest_version",
@@ -1787,10 +1789,10 @@ MATERIALIZATION_DOES_NOT_READ_A_CLOCK = True
 
 #: The label text is not an input. The layout places a label *box*; that box was measured
 #: against one specific string, so the materializer derives the string from the engineering
-#: identity's tag and refuses unless the box the layout placed is exactly the box that text
+#: identity's name and tag and refuses unless the box the layout placed is exactly the box that text
 #: measures to. A caller-supplied label would make "one finalized layout -> one drawing" stop
 #: being a function: the same canonical_layout_digest could name two drawings.
-MATERIALIZATION_LABEL_TEXT_SOURCE = "the engineering identity's tag, from the finalized layout"
+MATERIALIZATION_LABEL_TEXT_SOURCE = "the engineering identity's name and tag, from the finalized layout and symbol catalog"
 MATERIALIZATION_LABEL_TEXT_IS_DERIVED_FROM_THE_FINALIZED_LAYOUT = True
 MATERIALIZATION_ACCEPTS_CALLER_SUPPLIED_LABEL_TEXT = False
 MATERIALIZATION_PROVES_THE_LABEL_BOX_MATCHES_THE_DERIVED_TEXT = True
@@ -1808,6 +1810,7 @@ MATERIALIZATION_RECONCILIATION_COVERS: tuple[str, ...] = (
     "tag",
     "symbol_key",
     "system_id",
+    "nominal_diameter",
     "text",
     "label",
     "x",

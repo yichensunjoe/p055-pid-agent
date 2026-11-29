@@ -144,6 +144,7 @@ def plan_engineering_rows(plan: SemanticLayoutPlan) -> dict[str, Any]:
                 "source_port_id": connection.source_port_id,
                 "target_port_id": connection.target_port_id,
                 "medium": connection.medium,
+                "nominal_diameter": connection.nominal_diameter,
                 "tag": connection.tag,
             }
             for connection in plan.connections
@@ -313,9 +314,14 @@ def geometry_coverage_problems(plan: SemanticLayoutPlan) -> list[str]:
                 f"the layout dropped {kind} {node_id!r}: it is declared and never placed"
             )
 
+    derived_tap_ids = {
+        f"tap_{fact.engineering_id}"
+        for fact in plan.engineering_entities
+        if fact.kind == "instrument" and fact.host_engineering_id
+    }
     routed = [str(row["engineering_id"]) for row in plan.routing]
     for connection_id in sorted(set(routed)):
-        if connection_id not in connection_ids:
+        if connection_id not in connection_ids and connection_id not in derived_tap_ids:
             problems.append(f"the layout routed {connection_id!r}, which nobody declared")
         elif routed.count(connection_id) != 1:
             problems.append(
@@ -328,14 +334,34 @@ def geometry_coverage_problems(plan: SemanticLayoutPlan) -> list[str]:
                 f"the layout dropped connection {connection_id!r}: it is declared and never routed"
             )
 
+    from .m7_annotation_roles import DIAMETER_ANNOTATION_SUFFIX
+
     for row in plan.annotations:
         node_id = str(row["engineering_id"])
-        if node_id not in kinds:
+        if node_id.endswith(DIAMETER_ANNOTATION_SUFFIX):
+            connection_id = node_id.removesuffix(DIAMETER_ANNOTATION_SUFFIX)
+            if connection_id not in connection_ids or connection_id not in routed:
+                problems.append(f"the layout annotated unrouted connection {connection_id!r}")
+        elif node_id not in kinds:
             problems.append(f"the layout annotated {node_id!r}, which nobody declared")
         elif node_id not in placed:
             problems.append(
                 f"the layout annotated {node_id!r} without placing it: a label belongs to an "
                 "entity that exists"
+            )
+    diameter_annotation_ids = [
+        str(row["engineering_id"])
+        for row in plan.annotations
+        if str(row["engineering_id"]).endswith(DIAMETER_ANNOTATION_SUFFIX)
+    ]
+    for connection in plan.connections:
+        if not connection.nominal_diameter.strip():
+            continue
+        expected = f"{connection.connection_id}{DIAMETER_ANNOTATION_SUFFIX}"
+        if diameter_annotation_ids.count(expected) != 1:
+            problems.append(
+                f"connection {connection.connection_id!r} declares nominal diameter "
+                f"{connection.nominal_diameter!r} but has no single visible diameter annotation"
             )
     return problems
 

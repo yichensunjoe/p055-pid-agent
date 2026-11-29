@@ -58,6 +58,18 @@ MANIFEST_VERSION = "1"
 FROZEN_DIR = Path(__file__).with_name("frozen")
 FROZEN_MANIFEST = FROZEN_DIR / f"m4-validation-semantics-{M4_ACCEPTED_SHA[:7]}.json"
 
+#: Additive rules extend the frozen baseline without rewriting it. Each entry is a required,
+#: enabled rule with a pinned definition; removing it or changing its severity still fails.
+DECLARATION_EXTENSIONS: dict[str, dict[str, Any]] = {
+    "diagram-quality.ANNOTATION_OUT_OF_BOUNDS": {
+        "rule_id": "diagram-quality.ANNOTATION_OUT_OF_BOUNDS",
+        "validator_id": "diagram-quality",
+        "code": "ANNOTATION_OUT_OF_BOUNDS",
+        "default_severity": "error",
+        "threshold": None,
+    }
+}
+
 
 # -- the fixture corpus ------------------------------------------------------ #
 
@@ -80,24 +92,42 @@ def _apply_semantic(
 ) -> None:
     """Build fixture content the way the product does: semantics in, governed write out.
 
-    The fixture corpus is only worth freezing if it is made of drawings the real path can
-    produce, so it goes through the semantic compiler rather than around it.
+    Valid fixtures use the semantic compiler. The intentional duplicate-tag negative oracle
+    needs an invalid drawing, so it uses the low-level compiler and the same annotation polish
+    rather than weakening the production rejection or hand-editing persisted state.
     """
 
     from .agent_semantic_models import SemanticTransaction
     from .semantic_compiler_engine import SemanticTransactionCompiler
 
     document = service.get_document(document_id)
-    compiled = SemanticTransactionCompiler(service).compile(
-        document_id,
-        SemanticTransaction(
-            operations=operations, expected_revision=document.revision, label=label
-        ),
+    transaction = SemanticTransaction(
+        operations=operations, expected_revision=document.revision, label=label
     )
-    assert compiled.assessment.valid and compiled.transaction is not None, [
-        issue.message for issue in compiled.assessment.issues
-    ]
-    service.apply_transaction(document_id, compiled.transaction, source="system")
+    compiled = SemanticTransactionCompiler(service).compile(document_id, transaction)
+    if compiled.assessment.valid and compiled.transaction is not None:
+        service.apply_transaction(document_id, compiled.transaction, source="system")
+        return
+    assert all(
+        issue.code in {"TAG_DUPLICATE", "IR_DUPLICATE_IDENTITY"}
+        for issue in compiled.assessment.issues
+    ), [issue.message for issue in compiled.assessment.issues]
+
+    from .annotation_layout import polish_full_diagram_transaction
+    from .semantic_compiler import SemanticTransactionCompiler as BaseSemanticTransactionCompiler
+
+    raw = BaseSemanticTransactionCompiler(service).compile(document_id, transaction)
+    assert raw.transaction is not None
+    candidate, metrics = polish_full_diagram_transaction(service, document_id, raw.transaction)
+    overlap_count = (
+        metrics.after.duplicate_label_count
+        + metrics.after.text_text_overlaps
+        + metrics.after.text_symbol_overlaps
+        + metrics.after.text_connector_intersections
+    )
+    if overlap_count:
+        candidate, _ = polish_full_diagram_transaction(service, document_id, candidate)
+    service.apply_transaction(document_id, candidate, source="system")
 
 
 def _valve_pair(service: DocumentService, registry: SymbolRegistry, document_id: str, tags: tuple[str, str]) -> None:
@@ -383,6 +413,25 @@ def load_frozen_manifest(path: Path | None = None) -> dict[str, Any]:
     return json.loads(manifest_path.read_text(encoding="utf-8"))
 
 
+def _without_declaration_extensions(manifest: dict[str, Any]) -> dict[str, Any]:
+    projected = json.loads(json.dumps(manifest))
+    catalog = projected["rule_catalog"]
+    catalog[:] = [
+        rule for rule in catalog if rule["rule_id"] not in DECLARATION_EXTENSIONS
+    ]
+    projected["canonical"]["rule_catalog_size"] = len(catalog)
+    for field_name in ("enabled_rules", "disabled_rules"):
+        projected[field_name] = [
+            rule_id
+            for rule_id in projected[field_name]
+            if rule_id not in DECLARATION_EXTENSIONS
+        ]
+    thresholds = projected["thresholds"]["rule_thresholds"]
+    for rule_id in DECLARATION_EXTENSIONS:
+        thresholds.pop(rule_id, None)
+    return projected
+
+
 @dataclass(frozen=True)
 class InvarianceFinding:
     path: str
@@ -413,6 +462,7 @@ class InvarianceReport:
     frozen_sha: str
     findings: list[InvarianceFinding]
     fixture_deltas: list[FixtureDelta] = field(default_factory=list)
+    declaration_extensions: list[str] = field(default_factory=list)
 
     def codes(self) -> list[str]:
         return [finding.path for finding in self.findings]
@@ -434,6 +484,7 @@ class InvarianceReport:
             "gate": "m4_validation_semantics_invariance",
             "ok": self.ok,
             "m4_accepted_sha": self.frozen_sha,
+            "declaration_extensions": self.declaration_extensions,
             "declaration_finding_count": len(self.findings),
             "declaration_findings": [
                 {"path": finding.path, "frozen": finding.frozen, "current": finding.current}
@@ -491,10 +542,26 @@ def compare_declarations(frozen: dict[str, Any], current: dict[str, Any]) -> lis
     The distinction matters. A declaration is a *promise about the rules* — which rules exist,
     what severity they carry, which validators are required — and no correction to a tag
     conclusion has any business changing one. A conclusion is an *observation about a drawing*,
-    and this fix's whole point is that one observation was wrong.
+    and this fix's whole point is that one observation was wrong. Explicit additive extensions
+    are required additions, not permission to remove or redefine anything already frozen.
     """
 
     findings: list[InvarianceFinding] = []
+    for rule_id, expected in DECLARATION_EXTENSIONS.items():
+        matches = [
+            rule for rule in current["rule_catalog"] if rule["rule_id"] == rule_id
+        ]
+        actual = matches[0] if len(matches) == 1 else matches
+        if actual != expected:
+            findings.append(
+                InvarianceFinding(f"declaration_extensions[{rule_id}]", expected, actual)
+            )
+        if rule_id not in current["enabled_rules"]:
+            findings.append(
+                InvarianceFinding(f"declaration_extensions[{rule_id}].enabled", True, False)
+            )
+    frozen = _without_declaration_extensions(frozen)
+    current = _without_declaration_extensions(current)
     for key in sorted(set(frozen) | set(current)):
         if key == "fixture_projections":
             continue
@@ -717,6 +784,7 @@ def run_gate(path: Path | None = None) -> InvarianceReport:
         frozen_sha=str(frozen.get("m4_accepted_sha", "")),
         findings=findings,
         fixture_deltas=deltas,
+        declaration_extensions=sorted(DECLARATION_EXTENSIONS),
     )
 
 

@@ -1866,6 +1866,7 @@ def _cad_import_case(symbols: SymbolRegistry) -> QualityHarnessCaseResult:
 #: renamed, removed or added changes the meaning of every stored profile that references
 #: it, so it must be a deliberate, reviewed edit to this line rather than a side effect.
 EXPECTED_RULE_CATALOG: tuple[str, ...] = (
+    "diagram-quality.ANNOTATION_OUT_OF_BOUNDS",
     "diagram-quality.ANNOTATION_OVERLAP",
     "diagram-quality.CONNECTOR_OUT_OF_BOUNDS",
     "diagram-quality.DUPLICATE_LABEL",

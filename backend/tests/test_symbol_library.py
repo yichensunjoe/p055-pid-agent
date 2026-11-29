@@ -3,7 +3,18 @@ from pathlib import Path
 
 import pytest
 
-from agentcad.models import Document, Point, SymbolDefinition, SymbolElement
+from agentcad.agent_semantic_models import ReplaceSymbolOperation, SemanticTransaction
+from agentcad.models import (
+    ConnectorElement,
+    ConnectorEndpoint,
+    Document,
+    Point,
+    SymbolDefinition,
+    SymbolElement,
+)
+from agentcad.semantic_compiler_engine import SemanticTransactionCompiler
+from agentcad.service import DocumentService
+from agentcad.store import SQLiteDocumentStore, StoredDocument
 from agentcad.svg import render_svg
 from agentcad.symbols import SymbolCatalogLoadError, SymbolRegistry
 
@@ -12,6 +23,7 @@ BUILTIN_FILES = (
     DATA_DIR / "symbols.json",
     DATA_DIR / "standard_symbols.json",
     DATA_DIR / "flow_symbols.json",
+    DATA_DIR / "gas_system_symbols.json",
 )
 
 LEGACY_KEYS = {
@@ -269,3 +281,207 @@ def test_standard_library_covers_core_pid_categories_and_symbols(monkeypatch):
     assert REQUIRED_STANDARD_KEYS <= keys
     assert REQUIRED_CATEGORIES <= categories
     assert len(symbols) >= 56
+
+
+def _migration_symbol(key="company_filter", migrations=None):
+    return {
+        "key": key,
+        "name": "单位过滤器",
+        "category": "过滤设备",
+        "description": "用于验证显式图例迁移。",
+        "width": 100,
+        "height": 60,
+        "ports": [
+            {"id": "in", "name": "入口", "x": 0, "y": 30, "direction": "in"},
+            {"id": "out", "name": "出口", "x": 100, "y": 30, "direction": "out"},
+        ],
+        "shapes": [{"type": "line", "x1": 0, "y1": 30, "x2": 100, "y2": 30}],
+        "metadata": {} if migrations is None else {"migrations": migrations},
+    }
+
+
+def _migration_catalog(tmp_path: Path, symbols):
+    path = tmp_path / "company-v2.json"
+    path.write_text(
+        json.dumps(
+            {
+                "library": {"name": "单位测试图例", "version": "2"},
+                "symbols": symbols,
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_explicit_symbol_migration_is_queryable_without_a_shadow_alias(tmp_path: Path):
+    catalog = _migration_catalog(
+        tmp_path,
+        [
+            _migration_symbol(
+                migrations=[
+                    {
+                        "from": "legacy_filter",
+                        "port_mapping": {"inlet": "in", "outlet": "out"},
+                    }
+                ]
+            )
+        ],
+    )
+    registry = SymbolRegistry(search_paths=[catalog])
+
+    migration = registry.migration_for("legacy_filter")
+    assert migration is not None
+    assert migration.from_key == "legacy_filter"
+    assert migration.to_key == "company_filter"
+    assert migration.port_mapping == {"inlet": "in", "outlet": "out"}
+    assert registry.migration_for("company_filter") is None
+    assert registry.migration_for("unknown_filter") is None
+    assert registry.exists("legacy_filter") is False
+    with pytest.raises(KeyError):
+        registry.get("legacy_filter")
+    assert "legacy_filter" not in {symbol.key for symbol in registry.list()}
+
+
+def test_declared_migration_uses_governed_replacement_and_undo_redo(tmp_path: Path):
+    catalog = _migration_catalog(
+        tmp_path,
+        [
+            _migration_symbol(
+                migrations=[
+                    {
+                        "from": "legacy_filter",
+                        "port_mapping": {"inlet": "in", "outlet": "out"},
+                    }
+                ]
+            )
+        ],
+    )
+    registry = SymbolRegistry(search_paths=[catalog])
+    service = DocumentService(SQLiteDocumentStore(tmp_path / "migration.db"), registry)
+    definition = registry.get("company_filter")
+    legacy = SymbolElement(
+        id="legacy",
+        symbol_key="legacy_filter",
+        position=Point(x=100, y=100),
+        width=100,
+        height=60,
+        label="F-100",
+        properties={"material": "ss316"},
+    )
+    current = SymbolElement(
+        id="current",
+        symbol_key=definition.key,
+        position=Point(x=400, y=100),
+        width=definition.width,
+        height=definition.height,
+        label="F-101",
+    )
+    document = Document(
+        id="legacy_migration",
+        name="Historical symbol migration",
+        elements=[
+            legacy,
+            current,
+            ConnectorElement(
+                id="line",
+                points=[Point(x=200, y=130), Point(x=400, y=130)],
+                source=ConnectorEndpoint(
+                    element_id="legacy",
+                    port_id="outlet",
+                    point=Point(x=200, y=130),
+                ),
+                target=ConnectorEndpoint(
+                    element_id="current",
+                    port_id="in",
+                    point=Point(x=400, y=130),
+                ),
+                routing="manual",
+                flow_direction="forward",
+            ),
+        ],
+    )
+    service.store.save(StoredDocument(document=document, undo_stack=[], redo_stack=[]))
+    migration = registry.migration_for("legacy_filter")
+    assert migration is not None
+
+    compiled = SemanticTransactionCompiler(service).compile(
+        document.id,
+        SemanticTransaction(
+            expected_revision=0,
+            operations=[
+                ReplaceSymbolOperation(
+                    element_id="legacy",
+                    symbol_key=migration.to_key,
+                    port_mapping=migration.port_mapping,
+                )
+            ],
+            label="Migrate company symbol v1 to v2",
+        ),
+    )
+    assert compiled.assessment.valid, compiled.assessment.issues
+    assert compiled.transaction is not None
+    applied = service.apply_transaction(document.id, compiled.transaction).document
+
+    assert applied.revision == 1
+    elements = {element.id: element for element in applied.elements}
+    assert elements["legacy"].symbol_key == "company_filter"
+    assert elements["legacy"].properties == {"material": "ss316"}
+    assert elements["legacy"].position == legacy.position
+    assert elements["line"].source.port_id == "out"
+    assert elements["line"].target.port_id == "in"
+    assert elements["line"].points == [Point(x=200, y=130), Point(x=400, y=130)]
+    assert elements["current"].symbol_key == "company_filter"
+    assert "<svg" in render_svg(applied, registry)
+
+    undone = service.undo(document.id, expected_revision=1)
+    undone_elements = {element.id: element for element in undone.elements}
+    assert undone.revision == 2
+    assert undone_elements["legacy"].symbol_key == "legacy_filter"
+    assert undone_elements["line"].source.port_id == "outlet"
+    redone = service.redo(document.id, expected_revision=2)
+    redone_elements = {element.id: element for element in redone.elements}
+    assert redone.revision == 3
+    assert redone_elements["legacy"].symbol_key == "company_filter"
+    assert redone_elements["line"].source.port_id == "out"
+
+
+def test_symbol_migration_rejects_duplicate_sources_and_live_key_conflicts(tmp_path: Path):
+    duplicate = _migration_catalog(
+        tmp_path,
+        [
+            _migration_symbol("filter_a", [{"from": "legacy_shared", "port_mapping": {}}]),
+            _migration_symbol("filter_b", [{"from": "legacy_shared", "port_mapping": {}}]),
+        ],
+    )
+    with pytest.raises(SymbolCatalogLoadError) as raised:
+        SymbolRegistry(search_paths=[duplicate])
+    assert raised.value.code == "SYMBOL_MIGRATION_CONFLICT"
+    assert raised.value.symbol_key == "legacy_shared"
+
+    live_conflict = _migration_catalog(
+        tmp_path,
+        [_migration_symbol(migrations=[{"from": "company_filter", "port_mapping": {}}])],
+    )
+    with pytest.raises(SymbolCatalogLoadError) as raised:
+        SymbolRegistry(search_paths=[live_conflict])
+    assert raised.value.code == "SYMBOL_MIGRATION_CONFLICT"
+    assert raised.value.symbol_key == "company_filter"
+
+
+def test_symbol_migration_rejects_unknown_target_ports(tmp_path: Path):
+    catalog = _migration_catalog(
+        tmp_path,
+        [
+            _migration_symbol(
+                migrations=[{"from": "legacy_filter", "port_mapping": {"inlet": "missing"}}]
+            )
+        ],
+    )
+
+    with pytest.raises(SymbolCatalogLoadError) as raised:
+        SymbolRegistry(search_paths=[catalog])
+
+    assert raised.value.code == "SYMBOL_MIGRATION_PORT_INVALID"
+    assert raised.value.symbol_key == "legacy_filter"

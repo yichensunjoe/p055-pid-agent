@@ -91,10 +91,16 @@ def _polished_pair(service: DocumentService, tags: tuple[str, str]) -> str:
         document.id,
         SemanticTransaction(operations=operations, expected_revision=0, label="tag fixture"),
     )
-    assert compiled.assessment.valid and compiled.transaction is not None, [
-        issue.message for issue in compiled.assessment.issues
-    ]
-    service.apply_transaction(document.id, compiled.transaction, source="system")
+    if compiled.assessment.valid and compiled.transaction is not None:
+        service.apply_transaction(document.id, compiled.transaction, source="system")
+        return document.id
+    assert all(
+        issue.code in {"TAG_DUPLICATE", "IR_DUPLICATE_IDENTITY"}
+        for issue in compiled.assessment.issues
+    ), [issue.message for issue in compiled.assessment.issues]
+    from agentcad.m4_invariance import _apply_semantic
+
+    _apply_semantic(service, document.id, operations, "tag fixture")
     return document.id
 
 

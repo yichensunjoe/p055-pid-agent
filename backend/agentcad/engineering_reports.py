@@ -6,6 +6,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .engineering_ir import EngineeringObject, IdentityBasis, build_engineering_graph
 from .exporting import visible_elements
 from .models import ConnectorElement, Document, Element, Point, SymbolElement
 from .symbols import SymbolRegistry
@@ -21,6 +22,8 @@ class ReportModel(BaseModel):
 
 class EquipmentScheduleRow(ReportModel):
     element_id: str
+    engineering_id: str
+    identity_basis: IdentityBasis
     tag: str
     name: str
     symbol_key: str
@@ -37,6 +40,8 @@ class EquipmentScheduleRow(ReportModel):
 
 class LineScheduleRow(ReportModel):
     element_id: str
+    engineering_id: str
+    identity_basis: IdentityBasis
     line_tag: str
     name: str
     medium: str
@@ -54,6 +59,8 @@ class LineScheduleRow(ReportModel):
 
 class InstrumentScheduleRow(ReportModel):
     element_id: str
+    engineering_id: str
+    identity_basis: IdentityBasis
     tag: str
     name: str
     symbol_key: str
@@ -156,6 +163,7 @@ def _schedule_symbol(
     document: Document,
     registry: SymbolRegistry,
     connections: dict[tuple[str, str], set[str]],
+    engineering: EngineeringObject,
 ) -> EquipmentScheduleRow | InstrumentScheduleRow:
     definition = registry.get(symbol.symbol_key)
     layer_names = {layer.id: layer.name for layer in document.layers}
@@ -164,6 +172,8 @@ def _schedule_symbol(
     connected_port_count = sum(1 for port in required_ports if connections.get((symbol.id, port.id)))
     payload = {
         "element_id": symbol.id,
+        "engineering_id": engineering.engineering_id,
+        "identity_basis": engineering.identity_basis,
         # The tag column reads through the canonical resolver, exactly as ``TAG_MISSING`` and
         # ``TAG_DUPLICATE`` do: the production polish moves a symbol's fixed label into an
         # editable annotation and clears the field, so the raw label is empty on every drawing
@@ -185,11 +195,15 @@ def _schedule_symbol(
     return model.model_validate(payload)
 
 
-def _line_row(connector: ConnectorElement, document: Document) -> LineScheduleRow:
+def _line_row(
+    connector: ConnectorElement, document: Document, engineering: EngineeringObject
+) -> LineScheduleRow:
     layer_names = {layer.id: layer.name for layer in document.layers}
     system_names = {system.id: system.name for system in document.systems}
     return LineScheduleRow(
         element_id=connector.id,
+        engineering_id=engineering.engineering_id,
+        identity_basis=engineering.identity_basis,
         line_tag=connector.process_tag.strip(),
         name=connector.name,
         medium=connector.medium.strip(),
@@ -304,14 +318,20 @@ def _rule_findings(
 
 def build_engineering_report(document: Document, registry: SymbolRegistry, *, scope: ReportScope = "visible") -> EngineeringReport:
     selected = _selected_elements(document, scope)
+    graph = build_engineering_graph(document, registry)
+    identities = {
+        element_id: engineering
+        for engineering in graph.objects
+        for element_id in engineering.element_ids
+    }
     connectors = [element for element in selected if element.type == "connector"]
     connections = _port_connections(connectors)
     equipment: list[EquipmentScheduleRow] = []
     instruments: list[InstrumentScheduleRow] = []
     for symbol in (element for element in selected if element.type == "symbol"):
-        row = _schedule_symbol(symbol, document, registry, connections)
+        row = _schedule_symbol(symbol, document, registry, connections, identities[symbol.id])
         (instruments if isinstance(row, InstrumentScheduleRow) else equipment).append(row)
-    lines = [_line_row(connector, document) for connector in connectors]
+    lines = [_line_row(connector, document, identities[connector.id]) for connector in connectors]
     equipment.sort(key=lambda row: (row.tag.casefold(), row.symbol_name.casefold(), row.element_id))
     instruments.sort(key=lambda row: (row.tag.casefold(), row.symbol_name.casefold(), row.element_id))
     lines.sort(key=lambda row: (row.line_tag.casefold(), row.element_id))

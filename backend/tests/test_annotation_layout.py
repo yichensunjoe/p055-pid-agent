@@ -11,10 +11,12 @@ from agentcad.models import (
     ConnectorElement,
     ConnectorEndpoint,
     CreateDocumentRequest,
+    Document,
     Point,
     SymbolElement,
     TextElement,
     TransactionRequest,
+    UpdateElementOperation,
 )
 from agentcad.semantic_compiler_engine import SemanticTransactionCompiler
 from agentcad.service import DocumentService
@@ -305,3 +307,214 @@ def test_annotation_polish_failure_returns_original_valid_transaction(tmp_path, 
     assert operation.op == "add_element"
     assert operation.element.type == "symbol"
     assert operation.element.label == "V-101"
+
+
+def test_text_bounds_measure_cjk_and_multiline_content() -> None:
+    from agentcad.annotation_layout import text_bounds
+
+    single = TextElement(
+        id="single", position=Point(x=100, y=100), text="高温", font_size=12, anchor="middle"
+    )
+    multi = single.model_copy(update={"text": "高温\nA"})
+    single_bounds = text_bounds(single)
+    multi_bounds = text_bounds(multi)
+    assert single_bounds.x2 - single_bounds.x1 == 24
+    assert multi_bounds.x2 - multi_bounds.x1 == 24
+    assert multi_bounds.y2 - multi_bounds.y1 > single_bounds.y2 - single_bounds.y1
+
+
+def test_wrapping_normalizes_whitespace_before_measuring() -> None:
+    from agentcad.annotation_layout import annotation_text_width, text_bounds, wrap_annotation_lines
+
+    lines = wrap_annotation_lines(
+        "  高温\t  干式  过滤\u00a0装置 \r\n  备用列  ",
+        10,
+        60,
+    )
+
+    assert lines
+    assert all(line == " ".join(line.split()) and line == line.strip() for line in lines)
+    assert all(annotation_text_width(line, 10) <= 60 for line in lines)
+    wrapped = TextElement(
+        id="normalized",
+        position=Point(x=100, y=100),
+        text="\n".join(lines),
+        font_size=10,
+    )
+    assert text_bounds(wrapped).x2 - text_bounds(wrapped).x1 <= 60
+    assert "\n".join(wrap_annotation_lines(wrapped.text, 10, 60)) == wrapped.text
+
+
+def test_long_adjacent_chinese_labels_wrap_without_overlap(tmp_path):
+    from agentcad.annotation_layout import text_bounds
+
+    service = _service(tmp_path)
+    document = service.create_document(CreateDocumentRequest(name="Long labels"), source="system")
+    labels = {
+        "first": "WQG-A-102A 高温干式过滤",
+        "second": "WQG-A-102B 高温干式过滤（备用列）",
+    }
+    transaction = TransactionRequest(
+        expected_revision=document.revision,
+        label="Long adjacent labels",
+        source="llm",
+        operations=[
+            AddElementOperation(element=_valve("first", 160, labels["first"])),
+            AddElementOperation(element=_valve("second", 300, labels["second"])),
+        ],
+    )
+    polished, _metrics = polish_full_diagram_transaction(service, document.id, transaction)
+    result = service.apply_transaction(document.id, polished, source="llm").document
+    annotations = [
+        element for element in result.elements
+        if element.type == "text" and element.metadata.get("annotation_role") == "symbol_label"
+    ]
+    assert len(annotations) == 2
+    assert any("\n" in annotation.text for annotation in annotations)
+    for annotation in annotations:
+        expected = labels[str(annotation.metadata["parent_element_id"])]
+        assert annotation.text.replace("\n", " ") == expected
+        bounds = text_bounds(annotation)
+        assert bounds.x1 >= 0 and bounds.x2 <= result.canvas.width
+    quality = measure_annotation_quality(result, service.symbols)
+    assert quality.text_text_overlaps == 0
+    assert quality.text_symbol_overlaps == 0
+
+
+def test_long_free_annotation_wraps_inside_the_canvas(tmp_path):
+    from agentcad.annotation_layout import text_bounds
+
+    service = _service(tmp_path)
+    document = service.create_document(CreateDocumentRequest(name="Boundary note"), source="system")
+    note = TextElement(
+        id="note",
+        position=Point(x=1290, y=96),
+        text="PSV-301 → 泄放至专用回收母管；整定值 0.12/0.32/0.38 三口径未裁（D-A24-02）",
+        font_size=10,
+        anchor="start",
+    )
+    transaction = TransactionRequest(
+        expected_revision=document.revision,
+        label="Long boundary note",
+        source="llm",
+        operations=[AddElementOperation(element=note)],
+    )
+    polished, _metrics = polish_full_diagram_transaction(service, document.id, transaction)
+    result = service.apply_transaction(document.id, polished, source="llm").document
+    annotation = next(element for element in result.elements if element.id == "note")
+    assert annotation.type == "text" and "\n" in annotation.text
+    assert text_bounds(annotation).x2 <= result.canvas.width
+
+
+def test_repeated_polish_preserves_wrapping_and_position(tmp_path):
+    service = _service(tmp_path)
+    document = service.create_document(CreateDocumentRequest(name="Repeat polish"), source="system")
+    operations = [
+        AddElementOperation(element=SymbolElement(
+            id="obstacle",
+            symbol_key="ball_valve",
+            position=Point(x=1320, y=60),
+            width=60,
+            height=160,
+        )),
+        AddElementOperation(element=TextElement(
+            id="note",
+            position=Point(x=1350, y=100),
+            text="PSV-301 → 泄放至专用回收母管；整定值 0.12/0.32/0.38 三口径未裁（D-A24-02）",
+            font_size=10,
+            anchor="start",
+        )),
+    ]
+    transaction = TransactionRequest(
+        expected_revision=document.revision, operations=operations, label="first", source="system"
+    )
+    polished, _ = polish_full_diagram_transaction(service, document.id, transaction)
+    first = service.apply_transaction(document.id, polished, source="system").document
+    repeat_operation = UpdateElementOperation(element_id="note", patch={})
+    repeated, _ = polish_full_diagram_transaction(
+        service,
+        document.id,
+        TransactionRequest(
+            expected_revision=first.revision,
+            operations=[repeat_operation],
+            label="repeat",
+            source="system",
+        ),
+    )
+    assert repeated.operations == [repeat_operation]
+
+
+def test_repeated_polish_reuses_existing_leader_lines(tmp_path):
+    service = _service(tmp_path)
+    document = service.create_document(CreateDocumentRequest(name="Repeat leaders"), source="system")
+    texts = [
+        "WQG-A-102A 高温干式过滤" + "长标签需要避让" * 10,
+        "WQG-A-102B 高温干式过滤（备用列）" + "长标签需要避让" * 10,
+        "WQG-A-103A 干法碱性固体吸附" + "长标签需要避让" * 10,
+    ]
+    polished, _ = polish_full_diagram_transaction(
+        service,
+        document.id,
+        TransactionRequest(
+            expected_revision=document.revision,
+            operations=[
+                AddElementOperation(element=_valve(f"v{index}", 160 + (index - 1) * 140, text))
+                for index, text in enumerate(texts, 1)
+            ],
+            label="first",
+            source="system",
+        ),
+    )
+    first = service.apply_transaction(document.id, polished, source="system").document
+    assert any(element.type == "line" for element in first.elements)
+    repeat_operation = UpdateElementOperation(element_id="v2__label", patch={})
+    repeated, _ = polish_full_diagram_transaction(
+        service,
+        document.id,
+        TransactionRequest(
+            expected_revision=first.revision,
+            operations=[repeat_operation],
+            label="repeat",
+            source="system",
+        ),
+    )
+    assert repeated.operations == [repeat_operation]
+
+
+def test_tall_annotation_is_relocated_inside_the_canvas(tmp_path):
+    from agentcad.annotation_layout import text_bounds
+
+    service = _service(tmp_path)
+    document = service.create_document(CreateDocumentRequest(name="Tall note"), source="system")
+    note = TextElement(
+        id="tall-note",
+        position=Point(x=100, y=890),
+        text="底部注释：" + "高温干式过滤与放射性包容边界。" * 16,
+        font_size=12,
+        anchor="start",
+    )
+    transaction = TransactionRequest(
+        expected_revision=document.revision,
+        operations=[AddElementOperation(element=note)],
+        label="bottom note",
+        source="system",
+    )
+    polished, _ = polish_full_diagram_transaction(service, document.id, transaction)
+    result = service.apply_transaction(document.id, polished, source="system").document
+    placed = next(element for element in result.elements if element.id == "tall-note")
+    assert placed.type == "text"
+    bounds = text_bounds(placed)
+    assert bounds.x1 >= 0 and bounds.y1 >= 0
+    assert bounds.x2 <= result.canvas.width and bounds.y2 <= result.canvas.height
+    assert measure_annotation_quality(result, service.symbols).out_of_bounds_annotation_count == 0
+
+
+def test_annotation_out_of_bounds_is_a_visible_quality_error() -> None:
+    from agentcad.diagram_quality import analyze_diagram_quality
+
+    document = Document(
+        name="outside",
+        elements=[TextElement(id="outside", position=Point(x=100, y=950), text="越界文字")],
+    )
+    report = analyze_diagram_quality(document, SymbolRegistry())
+    assert any(issue.code == "ANNOTATION_OUT_OF_BOUNDS" for issue in report.issues)

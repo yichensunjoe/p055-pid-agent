@@ -508,6 +508,7 @@ def create_export_router(
                 **_export_fields(export_range, bounds),
             )
         headers = _pdf_headers(plan)
+        headers["X-PID-Agent-Revision"] = str(document.revision)
         headers["Content-Disposition"] = (
             f'attachment; filename="{document.id}-{paper_size}-{orientation}-{layout}.pdf"'
         )

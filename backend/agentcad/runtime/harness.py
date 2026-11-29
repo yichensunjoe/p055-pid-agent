@@ -324,6 +324,12 @@ class AgentHarnessRuntime:
         )
         return approval
 
+    def _close_terminal_refusal(self, session: AgentSession, *, status: str) -> None:
+        if session.metadata.get("terminal_on_refusal") is not True or session.status != "active":
+            return
+        revision = self.adapter.document_context(document_id=session.document_id).revision
+        self.transit_session(session.id, status=status, end_revision=revision)
+
     def resolve_approval(
         self,
         approval_id: str,
@@ -333,6 +339,14 @@ class AgentHarnessRuntime:
         if approval is None:
             raise ToolApprovalNotFoundError(f"tool approval not found: {approval_id}")
         if approval.status != "pending":
+            session = self.get_session(approval.session_id)
+            if (
+                approval.status == "rejected"
+                and session.metadata.get("terminal_on_refusal") is True
+                and session.status == "active"
+            ):
+                self._close_terminal_refusal(session, status="cancelled")
+                return approval
             raise HarnessError(
                 f"approval {approval.id} is already {approval.status}",
                 code="tool_approval_already_resolved",
@@ -356,9 +370,39 @@ class AgentHarnessRuntime:
             status=updated.status,
             resolved_by=updated.resolved_by,
         )
+        if not request.approved:
+            self._close_terminal_refusal(self.get_session(updated.session_id), status="cancelled")
         return updated
 
     # ------------------------------------------------------------- authorization
+
+    def reject(
+        self,
+        *,
+        session_id: str,
+        tool_name: str,
+        document_id: str,
+        intent: Any,
+        approval_id: str | None = None,
+        base_revision: int | None = None,
+        error_code: str,
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
+        definition = self.registry.require(tool_name)
+        session = self.ensure_session(document_id, session_id=session_id)
+        canonical_intent = self.adapter.canonicalize_intent(tool_name, intent)
+        intent_hash = tool_intent_hash(tool_name, document_id, canonical_intent)
+        self._record_rejected_call(
+            session,
+            definition,
+            document_id,
+            intent_hash,
+            approval_id,
+            base_revision,
+            error_code,
+            metadata,
+        )
+        self._close_terminal_refusal(session, status="failed")
 
     def authorize(
         self,
@@ -388,6 +432,7 @@ class AgentHarnessRuntime:
                 "tool_permission_denied",
                 metadata,
             )
+            self._close_terminal_refusal(session, status="failed")
             raise ToolPermissionDeniedError(f"tool is denied by policy: {tool_name}")
 
         def deny(error_code: str, error: Exception) -> None:
@@ -408,6 +453,7 @@ class AgentHarnessRuntime:
                 error_code,
                 metadata,
             )
+            self._close_terminal_refusal(session, status="failed")
             raise error
 
         if definition.permission == "ask":

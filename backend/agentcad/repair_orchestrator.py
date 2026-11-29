@@ -29,6 +29,7 @@ from __future__ import annotations
 import hashlib
 import json
 import time
+from collections.abc import Callable
 from copy import deepcopy
 from datetime import UTC, datetime
 from typing import Any
@@ -37,7 +38,7 @@ from .agent_semantic import SemanticTransactionCompiler
 from .audit_models import AuditContext
 from .drafting_geometry import drafting_content_hash
 from .llm import LLMPlanValidationError, LLMResponseError, PlannerError
-from .models import Document, TransactionRequest
+from .models import Document, TransactionRequest, TransactionResult
 from .repair_models import (
     MAX_REPAIR_ATTEMPTS,
     RepairApplyProof,
@@ -76,6 +77,8 @@ from .service import EDITOR_LOCK_KEY, DocumentService, RevisionConflictError
 from .validation_engine import run_validation
 from .validation_models import ValidationIssue, ValidationResult
 from .validation_profile import EffectiveProfile
+
+RepairWrite = Callable[[TransactionRequest, AuditContext], TransactionResult]
 
 #: The surface a repair writes through. Audited like every other governed write.
 REPAIR_SURFACE_ACTOR = "agent-self-repair"
@@ -230,6 +233,7 @@ class RepairOrchestrator:
         planner: RepairPlanner | None = None,
         apply_enabled: bool = True,
         prove_undo: bool = True,
+        write: RepairWrite | None = None,
     ) -> None:
         self.service = service
         self.profile = profile
@@ -237,6 +241,7 @@ class RepairOrchestrator:
         self.planner = planner or DeterministicRepairPlanner()
         self.apply_enabled = apply_enabled
         self.prove_undo = prove_undo
+        self._write = write
         #: Timings of the attempt currently being evaluated; published with the run so a slow
         #: model names the phase it was slow in rather than "the repair took 40 seconds".
         self._last_timings = RepairTimings()
@@ -807,16 +812,17 @@ class RepairOrchestrator:
                 "selected_attempt": selected_attempt,
             },
         )
+        transaction = TransactionRequest(
+            operations=operations,
+            expected_revision=request.revision,
+            label="Agent self-repair",
+            source="llm",
+        )
         try:
-            applied = self.service.apply_transaction(
-                request.document_id,
-                TransactionRequest(
-                    operations=operations,
-                    expected_revision=request.revision,
-                    label="Agent self-repair",
-                    source="llm",
-                ),
-                audit=audit,
+            applied = (
+                self.service.apply_transaction(request.document_id, transaction, audit=audit)
+                if self._write is None
+                else self._write(transaction, audit)
             )
         except RevisionConflictError:
             return RepairApplyProof(applied=False, base_revision=request.revision), "revision_conflict"
@@ -1036,6 +1042,7 @@ def repair_document_finding(
     permits_deletion: bool = False,
     max_deleted_ids: int = 0,
     now: datetime | None = None,
+    write: RepairWrite | None = None,
 ) -> RepairRunResult:
     """Convenience entry point used by the CLI, MCP and REST surfaces.
 
@@ -1082,7 +1089,7 @@ def repair_document_finding(
         max_deleted_ids=max_deleted_ids,
     )
     orchestrator = RepairOrchestrator(
-        service, profile, planner=planner, apply_enabled=apply_enabled
+        service, profile, planner=planner, apply_enabled=apply_enabled, write=write
     )
     return orchestrator.run(request)
 

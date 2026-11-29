@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from collections import defaultdict
 from dataclasses import dataclass
 from html import escape
@@ -11,7 +12,12 @@ from .exporting import ExportBounds, elements_in_bounds, visible_elements
 from .models import ConnectorElement, Document, Element, Point, Style
 from .symbols import SymbolRegistry
 
-SVG_FONT_FAMILY = "Noto Sans CJK SC, Noto Sans CJK, DejaVu Sans, sans-serif"
+SVG_FONT_FAMILY = (
+    ("PingFang SC, Hiragino Sans GB, " if sys.platform == "darwin" else "")
+    + ("Microsoft YaHei, " if os.name == "nt" else "")
+    + "Noto Sans CJK SC, Noto Sans CJK, PingFang SC, Hiragino Sans GB, "
+    "Microsoft YaHei, DejaVu Sans, sans-serif"
+)
 
 
 def load_cairosvg():
@@ -138,11 +144,19 @@ def _render_element(element: Element, registry: SymbolRegistry) -> str:
             f'cy="{element.center.y}" r="{element.radius}"{attrs}{common} />'
         )
     if element.type == "text":
+        content = escape(element.text)
+        if "\n" in element.text:
+            content = "".join(
+                f'<tspan x="{element.position.x}" '
+                f'dy="{0 if index == 0 else element.font_size * 1.35:g}">'
+                f'{escape(line)}</tspan>'
+                for index, line in enumerate(element.text.split("\n"))
+            )
         return (
             f'<text id="{escape(element.id, quote=True)}" x="{element.position.x}" '
             f'y="{element.position.y}" font-size="{element.font_size}" '
             f'text-anchor="{element.anchor}" fill="{escape(element.style.stroke, quote=True)}" '
-            f'opacity="{element.style.opacity}"{common}>{escape(element.text)}</text>'
+            f'opacity="{element.style.opacity}"{common}>{content}</text>'
         )
     if element.type == "junction":
         label = ""

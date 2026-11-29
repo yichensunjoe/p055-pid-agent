@@ -138,6 +138,11 @@ def _display_name(payload: dict[str, Any] | None, entity_id: str, kind: str) -> 
         if isinstance(value, str) and value.strip():
             normalized = " ".join(value.strip().split())
             return normalized[:120]
+    properties = payload.get("properties")
+    if isinstance(properties, dict):
+        tag = properties.get("tag")
+        if isinstance(tag, str) and tag.strip():
+            return " ".join(tag.strip().split())[:120]
     if kind == "pipeline":
         medium = payload.get("medium")
         if isinstance(medium, str) and medium.strip():
@@ -298,11 +303,11 @@ def build_semantic_diff(
     return semantic_diff_from_history_details(before.id, history_details, symbols)
 
 
-def preview_transaction_semantic_diff(
+def preview_transaction_evidence(
     service,
     document_id: str,
     request: TransactionRequest,
-) -> SemanticDiffReport:
+) -> tuple[SemanticDiffReport, Document]:
     current = service.get_document(document_id)
     if request.expected_revision is not None and request.expected_revision != current.revision:
         raise RevisionConflictError(
@@ -332,4 +337,12 @@ def preview_transaction_semantic_diff(
         request.operations,
         action="preview",
     )
-    return build_semantic_diff(current, working, details, service.symbols)
+    return build_semantic_diff(current, working, details, service.symbols), working
+
+
+def preview_transaction_semantic_diff(
+    service,
+    document_id: str,
+    request: TransactionRequest,
+) -> SemanticDiffReport:
+    return preview_transaction_evidence(service, document_id, request)[0]

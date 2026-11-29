@@ -275,3 +275,31 @@ def test_dxf_api_download_info_and_validation(tmp_path: Path, monkeypatch):
     assert detail["error"] == "dxf_entity_limit_exceeded"
     assert detail["retryable"] is True
     assert detail["suggestions"]
+
+
+def test_multiline_text_exports_as_separately_positioned_dxf_lines():
+    document = Document(
+        name="multiline",
+        elements=[
+            TextElement(
+                id="multiline",
+                position=Point(x=100, y=100),
+                text="第一行\n第二行",
+                font_size=12,
+                anchor="start",
+            )
+        ],
+    )
+    result = render_dxf(
+        document,
+        SymbolRegistry(),
+        ExportBounds(0, 0, 300, 200),
+        DxfExportOptions(units="mm", scale=1),
+    )
+    entities = [entity for kind, entity in _entities(result.payload) if kind == "TEXT"]
+    assert len(entities) == 2
+    assert [_values(entity, 1)[0] for entity in entities] == ["第一行", "第二行"]
+    first_y = float(_values(entities[0], 20)[0])
+    second_y = float(_values(entities[1], 20)[0])
+    assert first_y > second_y
+    assert abs(first_y - second_y - 16.2) < 1e-6

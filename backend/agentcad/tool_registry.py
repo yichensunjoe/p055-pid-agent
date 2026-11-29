@@ -6,15 +6,29 @@ from typing import Any, Literal
 from pydantic import Field
 
 from .agent_semantic_models import (
+    AgentTransactionApplyResult,
     AgentTransactionAssessment,
     CompiledSemanticTransaction,
     SemanticTransaction,
 )
 from .cad_models import CadImportOptions, CadImportResult
-from .drafting_models import DraftingPreview, DraftingReport, DraftingRequest
+from .drafting_models import DraftingApplyResult, DraftingPreview, DraftingReport, DraftingRequest
 from .engineering_ir import EngineeringGraph, TraceResult
-from .layout_models import AutoLayoutPreview, AutoLayoutRequest
-from .models import Document, StrictModel, TransactionRequest
+from .export_surface_models import (
+    DocumentExportRequest,
+    DocumentExportResult,
+    ProjectPackageExportRequest,
+    ProjectPackageExportResult,
+)
+from .layout_models import AutoLayoutApplyResult, AutoLayoutPreview, AutoLayoutRequest
+from .models import (
+    CreateDocumentRequest,
+    Document,
+    StrictModel,
+    TransactionRequest,
+    TransactionResult,
+)
+from .nl_surface_models import NlSourceResult, TextEditRequest, TextPlanRequest, TextPlanResult
 from .project_index import EngineeringObjectMatch, ProjectEngineeringGraph, RebuildReport
 from .semantic_diff_models import SemanticDiffReport
 
@@ -47,16 +61,35 @@ class RepairFindingToolInput(DocumentToolInput):
     as_of: str = ""
 
 
+class RepairFindingApplyToolInput(RepairFindingToolInput):
+    session_id: str
+    approval_id: str
+
+
 class LowLevelTransactionToolInput(DocumentToolInput):
     transaction: TransactionRequest
+
+
+class LowLevelTransactionApplyToolInput(LowLevelTransactionToolInput):
+    session_id: str
+    approval_id: str
 
 
 class SemanticTransactionToolInput(DocumentToolInput):
     transaction: SemanticTransaction
 
 
+class SemanticTransactionApplyToolInput(SemanticTransactionToolInput):
+    session_id: str
+    approval_id: str
+
+
 class AutoLayoutToolInput(DocumentToolInput):
     options: AutoLayoutRequest
+
+
+class AutoLayoutApplyToolInput(AutoLayoutToolInput):
+    session_id: str | None = None
 
 
 class DraftingToolInput(DocumentToolInput):
@@ -68,6 +101,27 @@ class DraftingToolInput(DocumentToolInput):
     """
 
     request: DraftingRequest = Field(default_factory=DraftingRequest)
+
+
+class DraftingApplyToolInput(DraftingToolInput):
+    session_id: str | None = None
+
+
+class TextPlanToolInput(DocumentToolInput):
+    request: TextPlanRequest
+
+
+class TextEditToolInput(DocumentToolInput):
+    request: TextEditRequest
+
+
+class DocumentExportToolInput(DocumentToolInput):
+    request: DocumentExportRequest
+
+
+class ProjectPackageExportToolInput(StrictModel):
+    project_id: str
+    request: ProjectPackageExportRequest
 
 
 class CadImportToolInput(StrictModel):
@@ -191,7 +245,7 @@ def get_default_tool_registry() -> ToolRegistry:
             ToolDefinition(
                 name="create_document",
                 description="Create a new empty engineering document.",
-                input_schema=_object_schema("Document name and canvas size."),
+                input_schema=CreateDocumentRequest.model_json_schema(),
                 output_schema=Document.model_json_schema(),
                 permission="allow",
                 risk="draft_edit",
@@ -353,7 +407,7 @@ def get_default_tool_registry() -> ToolRegistry:
                     "audited revision, and only after a shadow candidate passed the success "
                     "oracle. Cannot waive a finding or approve a release."
                 ),
-                input_schema=RepairFindingToolInput.model_json_schema(),
+                input_schema=RepairFindingApplyToolInput.model_json_schema(),
                 output_schema=_object_schema("Canonical self-repair result (one write, or none)."),
                 permission="ask",
                 risk="engineering_change",
@@ -547,8 +601,8 @@ def get_default_tool_registry() -> ToolRegistry:
                     "Apply an already compiled and validated low-level Agent transaction "
                     "through the atomic DocumentService write boundary."
                 ),
-                input_schema=LowLevelTransactionToolInput.model_json_schema(),
-                output_schema=_object_schema("Applied TransactionResult and provenance."),
+                input_schema=LowLevelTransactionApplyToolInput.model_json_schema(),
+                output_schema=TransactionResult.model_json_schema(),
                 permission="ask",
                 risk="engineering_change",
                 has_side_effect=True,
@@ -563,10 +617,8 @@ def get_default_tool_registry() -> ToolRegistry:
                 description=(
                     "Compile, validate and atomically apply a semantic P&ID transaction."
                 ),
-                input_schema=SemanticTransactionToolInput.model_json_schema(),
-                output_schema=_object_schema(
-                    "Application result containing assessment and TransactionResult."
-                ),
+                input_schema=SemanticTransactionApplyToolInput.model_json_schema(),
+                output_schema=AgentTransactionApplyResult.model_json_schema(),
                 permission="ask",
                 risk="engineering_change",
                 has_side_effect=True,
@@ -596,8 +648,8 @@ def get_default_tool_registry() -> ToolRegistry:
                 description=(
                     "Apply a previously reproducible topology-aware layout transaction."
                 ),
-                input_schema=AutoLayoutToolInput.model_json_schema(),
-                output_schema=_object_schema("Auto-layout preview and apply result."),
+                input_schema=AutoLayoutApplyToolInput.model_json_schema(),
+                output_schema=AutoLayoutApplyResult.model_json_schema(),
                 permission="allow",
                 risk="draft_edit",
                 has_side_effect=True,
@@ -648,8 +700,8 @@ def get_default_tool_registry() -> ToolRegistry:
                     "Recompute and atomically apply a deterministic drafting run at an "
                     "expected revision through the governed write path."
                 ),
-                input_schema=DraftingToolInput.model_json_schema(),
-                output_schema=_object_schema("Drafting preview and apply result."),
+                input_schema=DraftingApplyToolInput.model_json_schema(),
+                output_schema=DraftingApplyResult.model_json_schema(),
                 permission="allow",
                 risk="draft_edit",
                 has_side_effect=True,
@@ -669,20 +721,15 @@ def get_default_tool_registry() -> ToolRegistry:
                     "The target document must be empty; an existing drawing is never overwritten. "
                     "A dry_run plans and finalizes without writing."
                 ),
-                input_schema=_object_schema(
-                    "Document id, the sentence, provider config, and the dry_run flag."
-                ),
-                output_schema=_object_schema(
-                    "The committed revision, the planned specification, layout identities, "
-                    "and the notes/skipped report."
-                ),
+                input_schema=TextPlanToolInput.model_json_schema(),
+                output_schema=TextPlanResult.model_json_schema(),
                 permission="ask",
                 risk="engineering_change",
                 has_side_effect=True,
                 preview_supported=True,
                 idempotency="depends_on_revision",
                 audit_event="tool.draw_text_plan",
-                surfaces=["rest"],
+                surfaces=["rest", "mcp"],
                 tags=["draw", "natural-language", "m7", "engineering-change"],
             ),
             ToolDefinition(
@@ -696,22 +743,63 @@ def get_default_tool_registry() -> ToolRegistry:
                     "is stale, or when the document drifted from the prior materialization. "
                     "A dry_run previews the edit and the redraw without writing."
                 ),
-                input_schema=_object_schema(
-                    "Document id, the sentence, expected revision, base spec digest, "
-                    "provider config, and the dry_run flag."
-                ),
-                output_schema=_object_schema(
-                    "The committed revision, the full edited specification, layout "
-                    "identities, redraw lineage, and the notes/skipped report."
-                ),
+                input_schema=TextEditToolInput.model_json_schema(),
+                output_schema=TextPlanResult.model_json_schema(),
                 permission="ask",
                 risk="engineering_change",
                 has_side_effect=True,
                 preview_supported=True,
                 idempotency="depends_on_revision",
                 audit_event="tool.edit_text_plan",
-                surfaces=["rest"],
+                surfaces=["rest", "mcp"],
                 tags=["draw", "natural-language", "m7", "redraw", "engineering-change"],
+            ),
+            ToolDefinition(
+                name="get_nl_source",
+                description=(
+                    "Read the current natural-language semantic source revision and digest "
+                    "needed by edit_text_plan after reconnecting. Never substitutes historical "
+                    "rows for a missing current source and never writes document state."
+                ),
+                input_schema=DocumentToolInput.model_json_schema(),
+                output_schema=NlSourceResult.model_json_schema(),
+                permission="allow",
+                risk="read",
+                audit_event="tool.get_nl_source",
+                surfaces=["rest", "mcp", "agent"],
+                tags=["inspect", "natural-language", "semantic-source", "read"],
+            ),
+            ToolDefinition(
+                name="export_document",
+                description=(
+                    "Export the current document as real PDF or DXF bytes through the same "
+                    "bounded renderers as REST. Returns base64 content with the source revision, "
+                    "filename, byte count and SHA-256; never writes a document or filesystem path."
+                ),
+                input_schema=DocumentExportToolInput.model_json_schema(),
+                output_schema=DocumentExportResult.model_json_schema(),
+                permission="allow",
+                risk="read",
+                idempotency="idempotent",
+                audit_event="tool.export_document",
+                surfaces=["rest", "mcp", "agent"],
+                tags=["export", "pdf", "dxf", "delivery", "read"],
+            ),
+            ToolDefinition(
+                name="export_project_package",
+                description=(
+                    "Build the deterministic project ZIP at caller-declared member revisions "
+                    "and an explicit evaluation time. Returns verified base64 bytes with pins, "
+                    "byte count and SHA-256; stale members or moving links refuse the export."
+                ),
+                input_schema=ProjectPackageExportToolInput.model_json_schema(),
+                output_schema=ProjectPackageExportResult.model_json_schema(),
+                permission="allow",
+                risk="read",
+                idempotency="idempotent",
+                audit_event="tool.export_project_package",
+                surfaces=["rest", "mcp", "agent"],
+                tags=["export", "project", "package", "delivery", "read"],
             ),
             ToolDefinition(
                 name="undo_document",

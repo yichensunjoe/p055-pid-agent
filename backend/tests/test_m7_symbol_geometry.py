@@ -424,7 +424,7 @@ def test_contract_is_coherent_and_declares_step_3() -> None:
     assert contract.DIGEST_VERSION_CONTRACT.digest_version == contract.LAYOUT_DIGEST_VERSION
     assert (
         contract.SYMBOL_GEOMETRY_CATALOG_DIGEST_VERSION
-        == "m7-symbol-geometry-catalog-digest/1"
+        == "m7-symbol-geometry-catalog-digest/2"
     )
 
 
@@ -447,7 +447,7 @@ def test_annotation_text_extent_is_pure_code() -> None:
     formula fails here instead of silently becoming a new canonical layout.
     """
 
-    factor = contract.ANNOTATION_TEXT_EXTENT_CHARACTER_FACTOR
+    expected_widths = {"V-101": 36.0, "氩气储罐出口": 60.0, "": 14.0}
     for text, font_size in (("V-101", 12.0), ("氩气储罐出口", 10.0), ("", 14.0)):
         element = TextElement(
             id="t1",
@@ -456,8 +456,7 @@ def test_annotation_text_extent_is_pure_code() -> None:
             font_size=font_size,
         )
         bounds = text_bounds(element)
-        expected_width = max(font_size, len(text) * font_size * factor)
-        assert bounds.x2 - bounds.x1 == pytest.approx(expected_width)
+        assert bounds.x2 - bounds.x1 == pytest.approx(expected_widths[text])
 
 
 def test_annotation_layout_never_measures_fonts() -> None:
@@ -616,3 +615,11 @@ def test_the_containment_rule_is_declared_and_proves_the_envelope_is_safe() -> N
     assert contract.SYMBOL_SHAPE_BOUNDS_ARE_CONSERVATIVE_FOR_CURVES is True
     assert contract.UNKNOWN_SYMBOL_SHAPE_KIND_IS_A_HARD_FAILURE is True
     assert "intrinsic_box_inflated_by" in contract.SYMBOL_PRESENTATION_ENVELOPE_RULE
+
+
+def test_normalized_port_anchors_keep_their_source_precision() -> None:
+    fact = freeze_symbol_geometry(["centrifugal_pump"]).require("centrifugal_pump")
+    suction = fact.port("suction")
+    assert suction is not None
+    assert suction.normalized_y == 38 / 70
+    assert suction.anchor(80, 70)[1] == 38

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter
@@ -7,10 +8,14 @@ from typing import Any, Literal
 
 from pydantic import Field
 
-from .agent_semantic_models import SemanticAgentReplanRequest
+from .agent_semantic_models import (
+    AgentOperationIssue,
+    AgentTransactionAssessment,
+    SemanticAgentReplanRequest,
+)
 from .annotation_layout import measure_annotation_quality
 from .diagram_quality import analyze_diagram_quality
-from .llm import PlannerError
+from .llm import OpenAICompatiblePlanner, PlannerError
 from .models import (
     AddElementOperation,
     AgentGenerateRequest,
@@ -34,8 +39,10 @@ MINIMUM_ACCEPTANCE_REPETITIONS = 3
 
 class ModelMatrixRequest(StrictModel):
     provider: ProviderConfig
+    provider_backend: Literal["openai_compatible", "kimi_cli"] = "openai_compatible"
     repetitions: int = Field(default=3, ge=1, le=5)
     max_replans: int = Field(default=3, ge=0, le=5)
+    provider_retries: int = Field(default=1, ge=0, le=3)
     include_complex_diagram: bool = False
 
 
@@ -51,9 +58,21 @@ class ModelMatrixCaseResult(StrictModel):
     message: str = ""
 
 
+class MinimumCompletionCheck(StrictModel):
+    ok: bool
+    method: Literal["chat_completion"]
+    model_available: bool | None = None
+    available_model_count: int | None = Field(default=None, ge=0)
+    latency_ms: float | None = Field(default=None, ge=0)
+    message: str = ""
+
+
 class ModelMatrixReport(StrictModel):
+    minimum_completion: MinimumCompletionCheck
     provider_base_url: str
     provider_model: str
+    provider_backend: Literal["openai_compatible", "kimi_cli"] = "openai_compatible"
+    thinking_level: Literal["low", "high", "max"] | None = None
     repetitions: int
     minimum_acceptance_repetitions: int = MINIMUM_ACCEPTANCE_REPETITIONS
     max_replans: int
@@ -131,6 +150,35 @@ def _seed(service: DocumentService, symbols: SymbolRegistry):
         source="system",
     )
     return result.document, primary, replacement
+
+
+def _seed_complex_opc_peer(service: DocumentService, symbols: SymbolRegistry, document_id: str):
+    peer = service.create_document(CreateDocumentRequest(name="Complex OPC peer"), source="system")
+    operations = []
+    for index, element_id in enumerate(("waste_in", "waste_out", "air_in", "air_out")):
+        direction = "out" if element_id in {"waste_in", "air_in"} else "in"
+        definition = symbols.get(f"off_page_connector_{direction}")
+        peer_symbol = _symbol(
+            f"peer_{element_id}",
+            definition,
+            100 + (index % 2) * 200,
+            100 + (index // 2) * 160,
+        )
+        peer_symbol.label = ""
+        peer_symbol.properties["target_document_id"] = document_id
+        peer_symbol.properties["connection_id"] = f"OPC-{element_id}"
+        operations.append(AddElementOperation(element=peer_symbol))
+    service.apply_transaction(
+        peer.id,
+        TransactionRequest(
+            expected_revision=peer.revision,
+            label="Seed complex OPC peer",
+            source="system",
+            operations=operations,
+        ),
+        source="system",
+    )
+    return peer
 
 
 def _complex_diagram_check(document, symbols: SymbolRegistry) -> bool:
@@ -257,8 +305,16 @@ def _complex_diagram_check(document, symbols: SymbolRegistry) -> bool:
     )
 
 
-def _scenario(name: str, primary, replacement, symbols: SymbolRegistry) -> tuple[str, Any]:
+def _scenario(
+    name: str,
+    primary,
+    replacement,
+    symbols: SymbolRegistry,
+    opc_peer_id: str = "",
+) -> tuple[str, Any]:
     if name == "complex_full_diagram":
+        if not opc_peer_id:
+            raise ValueError("complex_full_diagram requires a seeded OPC peer")
         prompt = (
             "生成复杂冷凝流程图：上游废气接口经 V-101、E-101、V-102 到尾气处理接口；"
             "E-101 上下游分别建立 PT 和 TE instrument_tap，共四个真实 junction；"
@@ -268,7 +324,14 @@ def _scenario(name: str, primary, replacement, symbols: SymbolRegistry) -> tuple
             "air_in 使用旋转 180 度的 off_page_connector_in，air_out 使用旋转 180 度的 "
             "off_page_connector_out；所有 OPC 都连接 process 端口；设备名称文字只写气体冷凝器，"
             "不要在名称中重复 E-101；添加工艺说明文字。"
-            "使用给定固定 element id，保持正交连接并避免重复标签。"
+            "保持正交连接并避免重复标签。固定 element id 为 `waste_in`、`v101`、`e101`、"
+            "`v102`、`waste_out`、`air_in`、`air_out`；V-101、E-101、V-102 分别对应 "
+            "`v101`、`e101`、`v102`。四个 instrument_tap 的 junction_id/instrument_id 固定为 "
+            "`j_pt101`/`pt101`、`j_te101`/`te101`、`j_pt102`/`pt102`、`j_te102`/`te102`。"
+            f"目标图纸已存在，document id 为 {opc_peer_id}。当前图四个 OPC 的 "
+            "properties.target_document_id 必须全部设为该 id；properties.connection_id 必须分别使用 "
+            "OPC-waste_in、OPC-waste_out、OPC-air_in、OPC-air_out，与目标图纸中的 "
+            "peer_waste_in、peer_waste_out、peer_air_in、peer_air_out 一一配对，不得复用连接身份。"
         )
         return prompt, lambda document: _complex_diagram_check(document, symbols)
     if name == "add_connect":
@@ -335,35 +398,57 @@ def _run_case(
     scenario: str,
     repetition: int,
     max_replans: int,
+    provider_retries: int,
     symbols: SymbolRegistry,
+    planner_factory: Callable[[DocumentService, SymbolRegistry], SemanticAgentPlanner],
 ) -> ModelMatrixCaseResult:
     started = perf_counter()
     try:
         with TemporaryDirectory(prefix="pid-agent-matrix-") as directory:
             service = DocumentService(SQLiteDocumentStore(Path(directory) / "matrix.db"), symbols)
+            opc_peer_id = ""
             if scenario == "complex_full_diagram":
                 primary, replacement = _symbol_choices(symbols)
                 document = service.create_document(
                     CreateDocumentRequest(name="Complex full diagram acceptance"),
                     source="system",
                 )
+                opc_peer_id = _seed_complex_opc_peer(service, symbols, document.id).id
             else:
                 document, primary, replacement = _seed(service, symbols)
-            planner = SemanticAgentPlanner(service, symbols)
+            planner = planner_factory(service, symbols)
             compiler = SemanticTransactionCompiler(service)
-            prompt, check = _scenario(scenario, primary, replacement, symbols)
+            prompt, check = _scenario(
+                scenario,
+                primary,
+                replacement,
+                symbols,
+                opc_peer_id=opc_peer_id,
+            )
             request = AgentGenerateRequest(
                 prompt=prompt,
                 context="Model acceptance matrix. Preserve unrelated elements.",
                 provider=provider,
                 expected_revision=document.revision,
             )
-            plan = planner.plan(document.id, request)
+            def with_provider_retry(call: Callable[[], Any]) -> Any:
+                retries_left = provider_retries
+                while True:
+                    try:
+                        return call()
+                    except PlannerError as exc:
+                        if not exc.retryable or retries_left == 0:
+                            raise
+                        retries_left -= 1
+
+            plan = with_provider_retry(lambda: planner.plan(document.id, request))
             compiled = compiler.compile(document.id, plan.transaction)
             attempts = 0
             issue_codes: list[str] = []
-            while not compiled.assessment.valid and attempts < max_replans:
-                issue_codes.extend(issue.code for issue in compiled.assessment.issues)
+
+            def queue_replan(failure: AgentTransactionAssessment) -> None:
+                nonlocal plan, compiled, attempts
+                issue_codes.extend(issue.code for issue in failure.issues)
                 attempts += 1
                 replan_request = SemanticAgentReplanRequest(
                     prompt=prompt,
@@ -373,8 +458,13 @@ def _run_case(
                     failed_plan=plan,
                     attempt=attempts,
                 )
-                plan = planner.replan(document.id, replan_request, compiled.assessment)
+                plan = with_provider_retry(
+                    lambda: planner.replan(document.id, replan_request, failure)
+                )
                 compiled = compiler.compile(document.id, plan.transaction)
+
+            while not compiled.assessment.valid and attempts < max_replans:
+                queue_replan(compiled.assessment)
             issue_codes.extend(issue.code for issue in compiled.assessment.issues)
             if not compiled.assessment.valid or compiled.transaction is None:
                 return ModelMatrixCaseResult(
@@ -386,10 +476,6 @@ def _run_case(
                     issue_codes=issue_codes,
                     message="semantic plan did not converge to a valid transaction",
                 )
-            result = service.apply_transaction(document.id, compiled.transaction, source="llm")
-            topology_passed = bool(check(result.document))
-            quality = analyze_diagram_quality(result.document, symbols)
-            quality_issue_codes = [issue.code for issue in quality.issues]
             structural_codes = {
                 "NON_ORTHOGONAL_SEGMENT",
                 "MICRO_SEGMENT",
@@ -402,26 +488,92 @@ def _run_case(
                 "PORT_FACING_MISMATCH",
                 "CONNECTOR_OUT_OF_BOUNDS",
             }
-            structural_quality_passed = not any(
-                issue.severity == "error" and issue.code in structural_codes
-                for issue in quality.issues
-            )
-            quality_passed = quality.passed if scenario == "complex_full_diagram" else structural_quality_passed
-            passed = topology_passed and quality_passed
+            while True:
+                staged = service._stage_mutation(  # noqa: SLF001
+                    service.get_document(document.id),
+                    compiled.transaction.operations,
+                )
+                topology_passed = bool(check(staged))
+                quality = analyze_diagram_quality(staged, symbols)
+                quality_issue_codes = [issue.code for issue in quality.issues]
+                structural_quality_passed = not any(
+                    issue.severity == "error" and issue.code in structural_codes
+                    for issue in quality.issues
+                )
+                quality_passed = (
+                    quality.passed
+                    if scenario == "complex_full_diagram"
+                    else structural_quality_passed
+                )
+                passed = topology_passed and quality_passed
+                if passed:
+                    break
+                assertion_code = (
+                    "topology_assertion_failed"
+                    if not topology_passed
+                    else "drafting_quality_assertion_failed"
+                )
+                if attempts >= max_replans:
+                    issue_codes.append(assertion_code)
+                    return ModelMatrixCaseResult(
+                        scenario=scenario,
+                        repetition=repetition,
+                        status="failed",
+                        attempts=attempts,
+                        duration_ms=round((perf_counter() - started) * 1000, 2),
+                        issue_codes=issue_codes,
+                        quality_score=quality.score,
+                        quality_issue_codes=quality_issue_codes,
+                        message="staged transaction failed final topology or drafting-quality assertion",
+                    )
+                assertion_failure = AgentTransactionAssessment(
+                    valid=False,
+                    stage="validate",
+                    document_id=document.id,
+                    current_revision=service.get_document(document.id).revision,
+                    next_revision=staged.revision,
+                    semantic_operation_count=len(plan.transaction.operations),
+                    compiled_operation_count=len(compiled.transaction.operations),
+                    resulting_element_count=len(staged.elements),
+                    issues=[
+                        AgentOperationIssue(
+                            operation="matrix_assertion",
+                            code=assertion_code,
+                            message="The staged result applied legally but failed the scenario assertion.",
+                            field_path="transaction.result",
+                            suggestions=[
+                                "Return a complete replacement plan that satisfies the scenario topology and drafting assertions."
+                            ],
+                        )
+                    ],
+                    operation_accounting="not_evaluated",
+                    global_failure_reason="matrix result assertion failed",
+                )
+                queue_replan(assertion_failure)
+                while not compiled.assessment.valid and attempts < max_replans:
+                    queue_replan(compiled.assessment)
+                issue_codes.extend(issue.code for issue in compiled.assessment.issues)
+                if not compiled.assessment.valid or compiled.transaction is None:
+                    return ModelMatrixCaseResult(
+                        scenario=scenario,
+                        repetition=repetition,
+                        status="failed",
+                        attempts=attempts,
+                        duration_ms=round((perf_counter() - started) * 1000, 2),
+                        issue_codes=issue_codes,
+                        message="semantic plan did not converge to a valid transaction",
+                    )
+            service.apply_transaction(document.id, compiled.transaction, source="llm")
             return ModelMatrixCaseResult(
                 scenario=scenario,
                 repetition=repetition,
-                status="passed" if passed else "failed",
+                status="passed",
                 attempts=attempts,
                 duration_ms=round((perf_counter() - started) * 1000, 2),
                 issue_codes=issue_codes,
                 quality_score=quality.score,
                 quality_issue_codes=quality_issue_codes,
-                message=(
-                    "topology assertion passed"
-                    if passed
-                    else "transaction applied but final topology or drafting-quality assertion failed"
-                ),
+                message="topology assertion passed",
             )
     except PlannerError as exc:
         return ModelMatrixCaseResult(
@@ -441,13 +593,40 @@ def _run_case(
         )
 
 
-def run_model_matrix(request: ModelMatrixRequest, symbols: SymbolRegistry) -> ModelMatrixReport:
+def run_model_matrix(
+    request: ModelMatrixRequest,
+    symbols: SymbolRegistry,
+    *,
+    planner_factory: Callable[[DocumentService, SymbolRegistry], SemanticAgentPlanner] = SemanticAgentPlanner,
+    probe_factory: Callable[[DocumentService, SymbolRegistry], OpenAICompatiblePlanner] = OpenAICompatiblePlanner,
+) -> ModelMatrixReport:
     provider = request.provider
+    with TemporaryDirectory(prefix="pid-agent-provider-check-") as directory:
+        probe = probe_factory(
+            service=DocumentService(SQLiteDocumentStore(Path(directory) / "check.db"), symbols),
+            symbols=symbols,
+        ).test_provider(provider)
+    minimum_completion = MinimumCompletionCheck(
+        ok=bool(probe.get("ok")),
+        method=probe["method"],
+        model_available=probe.get("model_available"),
+        available_model_count=probe.get("available_model_count"),
+        latency_ms=probe.get("latency_ms"),
+        message=str(probe.get("message", "")),
+    )
     scenarios = ["add_connect", "move", "replace", "reconnect", "delete"]
     if request.include_complex_diagram:
         scenarios.append("complex_full_diagram")
     cases = [
-        _run_case(provider, scenario, repetition, request.max_replans, symbols)
+        _run_case(
+            provider,
+            scenario,
+            repetition,
+            request.max_replans,
+            request.provider_retries,
+            symbols,
+            planner_factory,
+        )
         for repetition in range(1, request.repetitions + 1)
         for scenario in scenarios
     ]
@@ -460,14 +639,18 @@ def run_model_matrix(request: ModelMatrixRequest, symbols: SymbolRegistry) -> Mo
     pass_rate = passed / completed if completed else 0.0
     convergence_rate = repaired_passes / repair_candidates if repair_candidates else 1.0
     accepted = (
-        request.repetitions >= MINIMUM_ACCEPTANCE_REPETITIONS
+        minimum_completion.ok
+        and request.repetitions >= MINIMUM_ACCEPTANCE_REPETITIONS
         and blocked == 0
         and failed == 0
         and passed == len(cases)
     )
     return ModelMatrixReport(
+        minimum_completion=minimum_completion,
         provider_base_url=provider.base_url or "",
         provider_model=provider.model or "",
+        provider_backend=request.provider_backend,
+        thinking_level=provider.thinking_level,
         repetitions=request.repetitions,
         max_replans=request.max_replans,
         total_cases=len(cases),

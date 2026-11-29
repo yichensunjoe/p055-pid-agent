@@ -146,6 +146,29 @@ class AgentHarnessService:
     ) -> ToolApproval:
         return self._runtime.resolve_approval(approval_id, request)
 
+    def reject(
+        self,
+        *,
+        session_id: str,
+        tool_name: str,
+        document_id: str,
+        intent: Any,
+        approval_id: str | None = None,
+        base_revision: int | None = None,
+        error_code: str,
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
+        return self._runtime.reject(
+            session_id=session_id,
+            tool_name=tool_name,
+            document_id=document_id,
+            intent=intent,
+            approval_id=approval_id,
+            base_revision=base_revision,
+            error_code=error_code,
+            metadata=metadata,
+        )
+
     def authorize(
         self,
         *,

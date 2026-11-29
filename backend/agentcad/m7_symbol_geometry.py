@@ -441,11 +441,11 @@ def _port_geometry(symbol: Any) -> tuple[SymbolPortGeometry, ...]:
                 direction=port.direction,
                 medium=port.medium,
                 name=port.name,
-                normalized_x=_quantize(
+                normalized_x=(
                     _finite(float(port.x), symbol_key=symbol.key, what=f"port {port.id!r} x")
                     / width
                 ),
-                normalized_y=_quantize(
+                normalized_y=(
                     _finite(float(port.y), symbol_key=symbol.key, what=f"port {port.id!r} y")
                     / height
                 ),

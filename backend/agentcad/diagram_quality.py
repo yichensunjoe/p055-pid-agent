@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from math import cos, radians, sin
 from typing import Any, Literal
 
-from .annotation_layout import measure_annotation_quality
+from .annotation_layout import measure_annotation_quality, out_of_bounds_annotation_ids
 from .diagram_quality_models import (
     DiagramQualityIssue,
     DiagramQualityMetrics,
@@ -109,6 +109,7 @@ def drafting_contract(document: Document) -> dict[str, Any]:
                 "PORT_EXIT_MISMATCH",
                 "PORT_FACING_MISMATCH",
                 "CONNECTOR_OUT_OF_BOUNDS",
+                "ANNOTATION_OUT_OF_BOUNDS",
                 "DUPLICATE_LABEL",
                 "ANNOTATION_OVERLAP",
                 "QUALITY_SCORE_BELOW_TARGET",
@@ -911,9 +912,14 @@ def analyze_diagram_quality(
                 )
             )
         dx = connector.points[-1].x - connector.points[0].x
-        dy = connector.points[-1].y - connector.points[0].y
         facing = 0
-        if abs(dx) >= abs(dy) * 1.5 and abs(dx) >= grid * 2:
+        # Net displacement is a facing signal only for a straight horizontal connector.
+        # Routed recycles are checked by their actual first and last legs above.
+        if (
+            len(points) == 2
+            and abs(points[0].y - points[-1].y) <= EPSILON
+            and abs(dx) >= grid * 2
+        ):
             direction_x = 1 if dx > 0 else -1
             if source_normal is not None and source_normal[1] == 0 and source_normal[0] != direction_x:
                 facing += 1
@@ -1023,6 +1029,16 @@ def analyze_diagram_quality(
                 details={"count": annotations.duplicate_label_count},
             )
         )
+    if annotations.out_of_bounds_annotation_count:
+        issues.append(
+            DiagramQualityIssue(
+                severity="error",
+                code="ANNOTATION_OUT_OF_BOUNDS",
+                message="annotation text extends outside the canvas",
+                element_ids=out_of_bounds_annotation_ids(document, registry),
+                details={"count": annotations.out_of_bounds_annotation_count},
+            )
+        )
     annotation_overlap_count = (
         annotations.text_text_overlaps
         + annotations.text_symbol_overlaps
@@ -1061,6 +1077,7 @@ def analyze_diagram_quality(
         backward_flow_connectors=backward_flow,
         out_of_bounds_symbols=out_of_bounds,
         out_of_bounds_connector_points=out_of_bounds_connector_points,
+        out_of_bounds_annotation_count=annotations.out_of_bounds_annotation_count,
         duplicate_label_count=annotations.duplicate_label_count,
         text_text_overlaps=annotations.text_text_overlaps,
         text_symbol_overlaps=annotations.text_symbol_overlaps,
@@ -1080,6 +1097,7 @@ def analyze_diagram_quality(
         + backward_flow * 0.25
         + out_of_bounds * 10
         + out_of_bounds_connector_points * 10
+        + annotations.out_of_bounds_annotation_count * 10
         + annotations.duplicate_label_count * 8
         + annotation_overlap_count * 6
         + min(crowded_pairs, 10) * 0.25

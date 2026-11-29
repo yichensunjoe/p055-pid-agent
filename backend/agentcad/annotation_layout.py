@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from math import hypot
+from unicodedata import east_asian_width
 
 from .agent_semantic_models import AnnotationLayoutMetrics, AnnotationQuality
 from .models import (
@@ -24,6 +25,8 @@ from .symbols import SymbolRegistry
 
 TEXT_MARGIN = 6.0
 DUPLICATE_RADIUS = 220.0
+ANNOTATION_LABEL_MAX_WIDTH = 180.0
+ANNOTATION_FREE_MAX_WIDTH = 360.0
 
 
 @dataclass(frozen=True)
@@ -52,14 +55,51 @@ def normalize_annotation_text(value: str) -> str:
     return re.sub(r"\s+", " ", value).strip().casefold()
 
 
+def annotation_text_width(value: str, font_size: float) -> float:
+    width = sum(
+        font_size if east_asian_width(character) in {"W", "F"} else font_size * 0.6
+        for character in value
+    )
+    return max(font_size, width)
+
+
+def wrap_annotation_lines(value: str, font_size: float, max_width: float) -> list[str]:
+    max_width = max(font_size, max_width)
+    result: list[str] = []
+    for raw_line in re.split(r"\r\n?|\n", value):
+        remaining = re.sub(r"[^\S\r\n]+", " ", raw_line).strip()
+        if not remaining:
+            result.append("")
+            continue
+        while annotation_text_width(remaining, font_size) > max_width:
+            split = 0
+            last_space: int | None = None
+            for index, character in enumerate(remaining):
+                if annotation_text_width(remaining[: index + 1], font_size) > max_width:
+                    break
+                split = index + 1
+                if character == " ":
+                    last_space = index
+            if last_space is not None and last_space > 0:
+                split = last_space
+            split = max(1, split)
+            result.append(remaining[:split].strip())
+            remaining = remaining[split:].strip()
+        if remaining:
+            result.append(remaining)
+    return result or [""]
+
+
 def text_bounds(text: TextElement) -> Rect:
-    width = max(text.font_size, len(text.text) * text.font_size * 0.6)
+    lines = text.text.split("\n")
+    width = max(annotation_text_width(line, text.font_size) for line in lines)
+    height = text.font_size * (1.3 + (len(lines) - 1) * 1.35)
     offset = width / 2 if text.anchor == "middle" else width if text.anchor == "end" else 0
     return Rect(
         x1=text.position.x - offset,
         y1=text.position.y - text.font_size,
         x2=text.position.x - offset + width,
-        y2=text.position.y + text.font_size * 0.3,
+        y2=text.position.y - text.font_size + height,
         element_id=text.id,
     )
 
@@ -170,6 +210,24 @@ def _annotations_are_duplicates(left: TextElement, right: TextElement) -> bool:
     return not (left_parent and right_parent and left_parent != right_parent)
 
 
+def out_of_bounds_annotation_ids(document: Document, registry: SymbolRegistry) -> list[str]:
+    """The visible annotation objects whose measured text extent crosses the canvas."""
+
+    result: list[str] = []
+    for text in _annotations(document, registry):
+        if not text.text.strip():
+            continue
+        rect = text_bounds(text)
+        if (
+            rect.x1 < 0
+            or rect.y1 < 0
+            or rect.x2 > document.canvas.width
+            or rect.y2 > document.canvas.height
+        ):
+            result.append(text.id)
+    return result
+
+
 def measure_annotation_quality(document: Document, registry: SymbolRegistry) -> AnnotationQuality:
     annotations = _annotations(document, registry)
     text_rects = [(text, text_bounds(text)) for text in annotations if text.text.strip()]
@@ -212,6 +270,13 @@ def measure_annotation_quality(document: Document, registry: SymbolRegistry) -> 
         text_text_overlaps=text_text,
         text_symbol_overlaps=text_symbol,
         text_connector_intersections=text_connector,
+        out_of_bounds_annotation_count=sum(
+            rect.x1 < 0
+            or rect.y1 < 0
+            or rect.x2 > document.canvas.width
+            or rect.y2 > document.canvas.height
+            for _, rect in text_rects
+        ),
     )
 
 
@@ -369,7 +434,7 @@ def _candidate_score(
     rect = text_bounds(text)
     score = 0
     if rect.x1 < 0 or rect.y1 < 0 or rect.x2 > document.canvas.width or rect.y2 > document.canvas.height:
-        score += 100
+        score += 1_000_000
     score += 20 * sum(
         1 for symbol_rect in symbol_rects if _rects_overlap(rect.expanded(TEXT_MARGIN), symbol_rect)
     )
@@ -401,6 +466,59 @@ def _leader_points(parent: Element, text: TextElement) -> tuple[Point, Point] | 
             y=parent_rect.y2 if dy >= 0 else parent_rect.y1,
         )
     return start, target
+
+
+def _wrap_width(text: TextElement, parent: Element | None, document: Document) -> float:
+    saved = text.metadata.get("annotation_wrap_width")
+    if type(saved) in (int, float) and saved > 0:
+        return float(saved)
+    if parent is not None and parent.type == "symbol":
+        return min(
+            ANNOTATION_LABEL_MAX_WIDTH,
+            max(text.font_size, document.canvas.width - 24.0),
+        )
+    if text.anchor == "start":
+        available = document.canvas.width - text.position.x - 12.0
+    elif text.anchor == "end":
+        available = text.position.x - 12.0
+    else:
+        available = 2 * min(text.position.x, document.canvas.width - text.position.x) - 24.0
+    return max(text.font_size, min(ANNOTATION_FREE_MAX_WIDTH, available))
+
+
+def wrap_annotation(
+    text: TextElement,
+    parent: Element | None,
+    document: Document,
+) -> TextElement:
+    width = _wrap_width(text, parent, document)
+    lines = wrap_annotation_lines(text.text, text.font_size, width)
+    return text.model_copy(
+        update={
+            "text": "\n".join(lines),
+            "metadata": {
+                **text.metadata,
+                "annotation_wrapped": len(lines) > 1,
+                "annotation_line_count": len(lines),
+                "annotation_wrap_width": width,
+            },
+        },
+        deep=True,
+    )
+
+
+def _contained_candidate(text: TextElement, document: Document) -> TextElement:
+    bounds = text_bounds(text)
+    width = bounds.x2 - bounds.x1
+    height = bounds.y2 - bounds.y1
+    x = min(max(0.0, bounds.x1), max(0.0, document.canvas.width - width))
+    y = min(max(0.0, bounds.y1), max(0.0, document.canvas.height - height))
+    return _text_candidate(
+        text,
+        text.position.x + x - bounds.x1,
+        text.position.y + y - bounds.y1,
+        text.anchor,
+    )
 
 
 def polish_full_diagram_transaction(
@@ -482,6 +600,25 @@ def polish_full_diagram_transaction(
         operations.append(delete)
         deleted_text_ids.append(text.id)
 
+    for text in sorted(
+        (element for element in list(working.elements) if element.type == "text" and element.text.strip()),
+        key=lambda element: element.id,
+    ):
+        parent_id = text.metadata.get("parent_element_id")
+        parent = next(
+            (element for element in working.elements if element.id == parent_id),
+            None,
+        )
+        wrapped = wrap_annotation(text, parent, working)
+        if wrapped == text:
+            continue
+        update = UpdateElementOperation(
+            element_id=text.id,
+            patch={"text": wrapped.text, "metadata": wrapped.metadata},
+        )
+        _apply(service, working, update)
+        operations.append(update)
+
     element_map = {element.id: element for element in working.elements}
     symbol_rects = [
         rect.expanded(4)
@@ -503,6 +640,9 @@ def polish_full_diagram_transaction(
         candidates = _parent_candidates(text, parent) if parent is not None else _free_candidates(text)
         if not candidates:
             candidates = _free_candidates(text)
+        contained = _contained_candidate(text, working)
+        if contained != text:
+            candidates.append((contained, parent is not None))
         scored = [
             (
                 _candidate_score(candidate, working, symbol_rects, placed, connectors),
@@ -531,12 +671,33 @@ def polish_full_diagram_transaction(
             )
         placed.append(text_bounds(text))
 
-        if remote and parent is not None:
-            leader_points = _leader_points(parent, text)
-            if leader_points is not None:
-                leader_id = _unique_id(working, f"{text.id}__leader")
+        leader_points = _leader_points(parent, text) if remote and parent is not None else None
+        existing_leaders = sorted(
+            (
+                element
+                for element in working.elements
+                if element.type == "line"
+                and element.metadata.get("generated_by") == "annotation_layout"
+                and element.metadata.get("text_element_id") == text.id
+            ),
+            key=lambda element: element.id,
+        )
+        if leader_points is not None and parent is not None:
+            if existing_leaders:
+                leader = existing_leaders.pop(0)
+                if leader.start != leader_points[0] or leader.end != leader_points[1]:
+                    update = UpdateElementOperation(
+                        element_id=leader.id,
+                        patch={
+                            "start": leader_points[0].model_dump(mode="json"),
+                            "end": leader_points[1].model_dump(mode="json"),
+                        },
+                    )
+                    _apply(service, working, update)
+                    operations.append(update)
+            else:
                 leader = LineElement(
-                    id=leader_id,
+                    id=_unique_id(working, f"{text.id}__leader"),
                     start=leader_points[0],
                     end=leader_points[1],
                     layer_id=text.layer_id,
@@ -557,7 +718,12 @@ def polish_full_diagram_transaction(
                 add = AddElementOperation(element=leader)
                 _apply(service, working, add)
                 operations.append(add)
-                leader_line_ids.append(leader.id)
+            leader_line_ids.append(leader.id)
+        for stale in existing_leaders:
+            delete = DeleteElementOperation(element_id=stale.id)
+            _apply(service, working, delete)
+            operations.append(delete)
+            leader_line_ids.append(stale.id)
 
     working = Document.model_validate(working.model_dump(mode="python"))
     after = measure_annotation_quality(working, service.symbols)

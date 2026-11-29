@@ -34,6 +34,7 @@ from .device_phrases import (
     split_clauses,
 )
 from .m7_diagram_spec import DiagramConnection, DiagramEntity, DiagramSpec
+from .m7_requirement_ledger import with_requirement_ledger
 from .m7_synthesis_contract import Completeness
 from .m7_text_planner import (
     PlannedConnection,
@@ -225,7 +226,7 @@ class TypesafeSpecEditor(TypesafeDiagramSpecPlanner):
             f"{len(connections)} 条连接、{len(remove_clauses)} 条删除），"
             f"完整度：{completeness}。",
         )
-        return PlannedDiagram(
+        planned = PlannedDiagram(
             spec=spec,
             entities=tuple(delta_entities),
             connections=tuple(connections),
@@ -240,6 +241,9 @@ class TypesafeSpecEditor(TypesafeDiagramSpecPlanner):
             undelivered=tuple(undelivered),
             catalog_gaps=tuple(catalog_gaps),
             attachment_gaps=attachment_gaps,
+        )
+        return with_requirement_ledger(
+            planned, source=prompt, base_spec=base_spec, symbols=self.symbols
         )
 
     # -- applying the edit to the base spec -------------------------------------------- #

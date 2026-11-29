@@ -5,6 +5,7 @@ from agentcad.diagram_quality import analyze_diagram_quality
 from agentcad.models import (
     AddElementOperation,
     ConnectorElement,
+    ConnectorEndpoint,
     CreateDocumentRequest,
     Document,
     Point,
@@ -74,6 +75,66 @@ def test_compiler_routes_from_pump_discharge_and_into_target_port_side(tmp_path:
     assert connector.points[-2].x < connector.points[-1].x
     assert connector.points[-2].y == connector.points[-1].y
     assert analyze_diagram_quality(result, service.symbols).passed is True
+
+
+def test_overhead_recycle_route_does_not_report_horizontal_port_facing_error(tmp_path: Path):
+    service = _service(tmp_path)
+    column = _symbol(service, "column", "fractionation_column", 709.5, 73.75)
+    condenser = _symbol(service, "condenser", "condenser", 349.5, 74.75)
+    points = [
+        Point(x=744.5, y=73.75),
+        Point(x=744.5, y=49.75),
+        Point(x=325.5, y=49.75),
+        Point(x=325.5, y=108.75),
+        Point(x=349.5, y=108.75),
+    ]
+    connector = ConnectorElement(
+        id="overhead_recycle",
+        source=ConnectorEndpoint(
+            element_id=column.id,
+            port_id="overhead",
+            point=points[0],
+        ),
+        target=ConnectorEndpoint(
+            element_id=condenser.id,
+            port_id="process_in",
+            point=points[-1],
+        ),
+        points=points,
+        routing="manual",
+        flow_direction="forward",
+    )
+
+    report = analyze_diagram_quality(
+        Document(elements=[column, condenser, connector]),
+        service.symbols,
+    )
+
+    assert "PORT_DIRECTION_MISMATCH" not in {issue.code for issue in report.issues}
+    assert "PORT_EXIT_MISMATCH" not in {issue.code for issue in report.issues}
+    assert "PORT_FACING_MISMATCH" not in {issue.code for issue in report.issues}
+
+
+def test_straight_horizontal_route_still_rejects_port_facing_away(tmp_path: Path):
+    service = _service(tmp_path)
+    source = _symbol(service, "source", "buffer_tank", 100, 200)
+    target = _symbol(service, "target", "buffer_tank", 400, 200)
+    points = [Point(x=170, y=250), Point(x=470, y=250)]
+    connector = ConnectorElement(
+        id="wrong_facing",
+        source=ConnectorEndpoint(element_id=source.id, port_id="out", point=points[0]),
+        target=ConnectorEndpoint(element_id=target.id, port_id="out", point=points[-1]),
+        points=points,
+        routing="manual",
+    )
+
+    report = analyze_diagram_quality(
+        Document(elements=[source, target, connector]),
+        service.symbols,
+    )
+
+    assert "PORT_FACING_MISMATCH" in {issue.code for issue in report.issues}
+    assert "PORT_EXIT_MISMATCH" in {issue.code for issue in report.issues}
 
 
 def test_empty_full_diagram_rejects_inlet_to_inlet_process_flow(tmp_path: Path):

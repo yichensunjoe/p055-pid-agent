@@ -169,6 +169,7 @@ class DiagramConnection(StrictModel):
     source_port_id: str = ""
     target_port_id: str = ""
     medium: str = ""
+    nominal_diameter: str = ""
     tag: str = ""
 
 

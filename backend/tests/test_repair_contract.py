@@ -860,3 +860,55 @@ def test_the_benchmark_cli_publishes_verifiable_evidence(tmp_path: Path, capsys)
     assert evidence["schema"] == "pid-agent.repair-benchmark-result"
     assert len(evidence["cases"]) == 72
     assert evidence["benchmark_result_hash"] == summary["benchmark_result_hash"]
+
+
+def test_out_of_bounds_annotation_gets_one_local_deterministic_repair(tmp_path: Path):
+    from agentcad.annotation_layout import text_bounds
+    from agentcad.models import (
+        AddElementOperation,
+        CreateDocumentRequest,
+        Point,
+        TextElement,
+        TransactionRequest,
+    )
+
+    context = _context(tmp_path)
+    created = context.service.create_document(
+        CreateDocumentRequest(name="annotation readback", width=300, height=160)
+    )
+    outside = TextElement(
+        id="text_outside", position=Point(x=290, y=150), text="越界文字", font_size=12
+    )
+    inside = TextElement(
+        id="text_inside", position=Point(x=40, y=40), text="保留", font_size=12
+    )
+    document = context.service.apply_transaction(
+        created.id,
+        TransactionRequest(
+            operations=[AddElementOperation(element=outside), AddElementOperation(element=inside)],
+            expected_revision=0,
+        ),
+    ).document
+    result = run_validation(document, context.registry, context.profile, service=context.service)
+    issue = next(item for item in result.issues if item.code == "ANNOTATION_OUT_OF_BOUNDS")
+    assert issue.element_ids == ["text_outside"]
+
+    request = build_repair_request(
+        document, result, issue, registry=context.registry, profile=context.profile
+    )
+    run = RepairOrchestrator(context.service, context.profile).run(request)
+
+    assert run.repaired, run.reasons
+    after = context.service.get_document(document.id)
+    moved = next(element for element in after.elements if element.id == "text_outside")
+    untouched = next(element for element in after.elements if element.id == "text_inside")
+    bounds = text_bounds(moved)
+    assert bounds.x1 >= 0 and bounds.y1 >= 0
+    assert bounds.x2 <= after.canvas.width and bounds.y2 <= after.canvas.height
+    assert untouched.position == inside.position
+    assert run.applied.base_revision == document.revision
+    assert after.revision == document.revision + 3
+    assert run.applied.history_entries_added == 3
+    assert run.applied.undo_restored_base and run.applied.redo_restored_result
+    final = run_validation(after, context.registry, context.profile, service=context.service)
+    assert not any(item.code == "ANNOTATION_OUT_OF_BOUNDS" for item in final.issues)

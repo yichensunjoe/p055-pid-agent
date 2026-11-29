@@ -1343,3 +1343,54 @@ def test_hard_metrics_are_never_allowed_to_get_worse(tmp_path: Path):
         assert preview.metrics.after.score >= preview.metrics.before.score
         for field, value in preview.metrics.after.hard_signature():
             assert value <= dict(preview.metrics.before.hard_signature())[field]
+
+
+def test_annotation_pass_wraps_long_text_and_settles_on_its_own_result(tmp_path: Path):
+    service = make_service(tmp_path)
+    first = SymbolElement(
+        id="first", symbol_key="ball_valve", position=Point(x=160, y=280), width=60, height=40
+    )
+    second = SymbolElement(
+        id="second", symbol_key="ball_valve", position=Point(x=300, y=280), width=60, height=40
+    )
+    labels = [
+        TextElement(
+            id="first-label",
+            position=Point(x=190, y=350),
+            text="WQG-A-102A 高温干式过滤",
+            font_size=12,
+            anchor="middle",
+            metadata={"parent_element_id": "first"},
+        ),
+        TextElement(
+            id="second-label",
+            position=Point(x=330, y=350),
+            text="WQG-A-102B 高温干式过滤（备用列）",
+            font_size=12,
+            anchor="middle",
+            metadata={"parent_element_id": "second"},
+        ),
+    ]
+    document_id = seed(
+        service,
+        [
+            first,
+            second,
+            *labels,
+            TextElement(
+                id="boundary-note",
+                position=Point(x=100, y=890),
+                text="底部注释：" + "高温干式过滤与放射性包容边界。" * 16,
+                font_size=12,
+            ),
+        ],
+    )
+    engine = DraftingEngine(service)
+    preview = engine.preview(document_id, DraftingRequest())
+    assert preview.transaction is not None
+    applied = service.apply_transaction(document_id, preview.transaction).document
+    assert any(element.type == "text" and "\n" in element.text for element in applied.elements)
+
+    settled = engine.preview(document_id, DraftingRequest(expected_revision=applied.revision))
+    assert settled.transaction is None
+    assert settled.reproducibility.settled is True

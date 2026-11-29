@@ -102,9 +102,17 @@ def _finalize_spec_layout(spec: DiagramSpec) -> Any:
     staged = plan_semantic_layout(topology)
     placed = place_semantic_layout(staged)
     materialized = materialize_semantic_layout(placed, snapshot)
+    from .m7_layout_materialization import engineering_label_text
+
     routed = route_semantic_layout(materialized, snapshot)
     annotated = annotate_semantic_layout(
-        routed, {entity.engineering_id: entity.tag for entity in spec.entities}
+        routed,
+        {
+            entity.engineering_id: engineering_label_text(
+                name=entity.name, tag=entity.tag, symbol_key=entity.symbol_key
+            )
+            for entity in spec.entities
+        },
     )
     canvassed = derive_semantic_canvas(annotated)
     return finalize_semantic_layout(canvassed, topology)

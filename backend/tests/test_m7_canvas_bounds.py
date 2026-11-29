@@ -578,10 +578,6 @@ def _canvas_one_unit_outside_every_centerline(plan) -> Rect:
                 for row in plan.routing
                 for point in ((row["x"], row["y"]), *[tuple(p) for p in row["ordered_waypoints"]])
             ),
-            *(
-                Rect(row["x"], row["y"], row["width"], row["height"])
-                for row in plan.annotations
-            ),
         ]
     )
     return centerlines.expanded(1.0)

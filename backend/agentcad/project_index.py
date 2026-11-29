@@ -99,6 +99,7 @@ class ProjectIndexEntry(StrictModel):
     document_name: str
     revision: int
     content_hash: str
+    symbol_registry_fingerprint: str = ""
     graph_hash: str
     builder_version: int
     built_at: datetime
@@ -325,12 +326,15 @@ class ProjectIndexService:
         return self.build(document, built_by=built_by)
 
     def _row_is_current(self, row: dict[str, Any], document: Document) -> bool:
-        """True when the stored row was built from this exact engineering content."""
+        """True when the stored row was built from this exact content and catalog."""
 
+        cached = self._cached_graph(row)
         return (
             int(row["revision"]) == document.revision
             and str(row["content_hash"]) == document_content_hash(document)
             and int(row["builder_version"]) == IR_BUILDER_VERSION
+            and cached is not None
+            and cached.symbol_registry_fingerprint == self.registry.fingerprint()
         )
 
     def rebuild_all(self, *, force: bool = False, built_by: str = "") -> RebuildReport:
@@ -367,15 +371,28 @@ class ProjectIndexService:
 
     # ------------------------------------------------------------------- reading
 
+    def cross_document_findings(self, documents: list[Document]) -> list[GraphFinding]:
+        """Resolve off-page references from fresh, supplied document snapshots."""
+
+        graphs = {
+            document.id: build_engineering_graph(document, self.registry)
+            for document in documents
+        }
+        live = {document.id: document.revision for document in documents}
+        _, findings = self._off_page_connections(graphs, live)
+        return findings
+
     @staticmethod
     def _entry_from_row(
         row: dict[str, Any], *, staleness: Staleness, reasons: list[str] | None = None
     ) -> ProjectIndexEntry:
+        graph = ProjectIndexService._cached_graph(row)
         return ProjectIndexEntry(
             document_id=str(row["document_id"]),
             document_name=str(row["document_name"]),
             revision=int(row["revision"]),
             content_hash=str(row["content_hash"]),
+            symbol_registry_fingerprint=graph.symbol_registry_fingerprint if graph else "",
             graph_hash=str(row["graph_hash"]),
             builder_version=int(row["builder_version"]),
             built_at=datetime.fromisoformat(str(row["built_at"])),
@@ -416,14 +433,15 @@ class ProjectIndexService:
         return {summary.id: summary.revision for summary in self.store.list()}
 
     def list_entries(self) -> list[ProjectIndexEntry]:
-        """Index rows with *cheap* freshness: revision comparison only.
+        """Index rows with *cheap* freshness: revision and stored catalog comparison.
 
         A row whose stored revision matches the live document revision is reported
         ``fresh`` — that is a necessary condition, not a proof, so callers that need
-        a proof must use :meth:`require_fresh`.
+        a proof must use :meth:`get_entry`.
         """
 
         live = self._live_revisions()
+        catalog_fingerprint = self.registry.fingerprint()
         entries: list[ProjectIndexEntry] = []
         for row in self.store.list_project_index():
             document_id = str(row["document_id"])
@@ -440,6 +458,10 @@ class ProjectIndexService:
             builder_changed = int(row["builder_version"]) != IR_BUILDER_VERSION
             if builder_changed:
                 reasons.append("builder_version_changed")
+            else:
+                cached = self._cached_graph(row)
+                if cached is None or cached.symbol_registry_fingerprint != catalog_fingerprint:
+                    reasons.append("symbol_registry_changed")
             # The content hash is not re-derived here: ``list_entries`` is the
             # project-wide listing and must stay cheap. ``get_entry`` verifies.
             entries.append(
@@ -460,10 +482,10 @@ class ProjectIndexService:
     def get_entry(self, document_id: str) -> ProjectIndexEntry | None:
         """Return one row with *verified* freshness.
 
-        Unlike :meth:`list_entries` (which is project-wide and therefore only compares
-        revisions), a single-document query can afford to verify: the live document is
-        read and its content hash compared with the stored one. ``verified_fresh``
-        therefore means the row provably matches the current engineering content.
+        Unlike :meth:`list_entries` (which compares revisions and the stored catalog
+        fingerprint), a single-document query also recomputes the live document hash.
+        ``verified_fresh`` therefore means the row provably matches the current content,
+        builder and symbol registry.
         """
 
         row = self.store.get_project_index(document_id)
@@ -483,6 +505,10 @@ class ProjectIndexService:
         builder_changed = int(row["builder_version"]) != IR_BUILDER_VERSION
         if builder_changed:
             reasons.append("builder_version_changed")
+        else:
+            cached = self._cached_graph(row)
+            if cached is None or cached.symbol_registry_fingerprint != self.registry.fingerprint():
+                reasons.append("symbol_registry_changed")
         return self._entry_from_row(
             row,
             staleness=(
@@ -725,11 +751,15 @@ class ProjectIndexService:
         for connection in sorted(connections.values(), key=lambda item: item.connection_id):
             if not connection.resolved:
                 label = connection.source_tag or connection.source_engineering_id
+                source_object = graphs[connection.source_document_id].object(
+                    connection.source_engineering_id
+                )
                 details = {
                     "document_id": connection.source_document_id,
                     "target_document_id": connection.target_document_id,
                     "connection_id": connection.connection_id,
                 }
+                element_ids = list(source_object.element_ids) if source_object else []
                 if not connection.target_document_found:
                     findings.append(
                         GraphFinding(
@@ -737,6 +767,7 @@ class ProjectIndexService:
                             code="IR_CROSS_DOC_TARGET_MISSING",
                             message=f"{label} 声明的目标图纸 {connection.target_document_id} 不存在。",
                             object_ids=[connection.source_engineering_id],
+                            element_ids=element_ids,
                             details=details,
                         )
                     )
@@ -750,6 +781,7 @@ class ProjectIndexService:
                                 "连接，无法唯一确定，需要双方显式声明或补齐标识。"
                             ),
                             object_ids=[connection.source_engineering_id],
+                            element_ids=element_ids,
                             details=details,
                         )
                     )
@@ -763,6 +795,7 @@ class ProjectIndexService:
                                 "反向连接（既无相互声明，也无同标识约定匹配）。"
                             ),
                             object_ids=[connection.source_engineering_id],
+                            element_ids=element_ids,
                             details=details,
                         )
                     )
@@ -832,14 +865,26 @@ class ProjectIndexService:
             matched = reciprocal[0]
             matched_by = "reciprocal_declaration"
         elif reciprocal:
-            service_matches = [
-                candidate for candidate in reciprocal if _same_service(obj.tag, candidate.tag)
+            declared_connection_id = str(obj.properties.get("connection_id", "")).strip()
+            connection_matches = [
+                candidate
+                for candidate in reciprocal
+                if declared_connection_id
+                and str(candidate.properties.get("connection_id", "")).strip()
+                == declared_connection_id
             ]
-            if len(service_matches) == 1:
-                matched = service_matches[0]
-                matched_by = "reciprocal_declaration+service"
+            if len(connection_matches) == 1:
+                matched = connection_matches[0]
+                matched_by = "reciprocal_declaration"
             else:
-                matched_by = "ambiguous"
+                service_matches = [
+                    candidate for candidate in reciprocal if _same_service(obj.tag, candidate.tag)
+                ]
+                if len(service_matches) == 1:
+                    matched = service_matches[0]
+                    matched_by = "reciprocal_declaration+service"
+                else:
+                    matched_by = "ambiguous"
         else:
             # Convention fallback: same service, opposite direction, exactly one
             # candidate. Anything else is reported as unresolved rather than guessed.

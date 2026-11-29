@@ -16,7 +16,6 @@ from agentcad import m7_layout_contract as contract
 from agentcad.annotation_layout import text_bounds
 from agentcad.auto_layout_geometry import (
     ANNOTATION_CLEARANCE,
-    ANNOTATION_LABEL_GAP,
     INSTANCE_SCALE_FACTOR,
     ROUTE_STUB_LENGTH,
     AnnotationPlacementError,
@@ -503,6 +502,22 @@ def test_a_route_leaves_its_port_outward() -> None:
         assert placed["width"] > 0
 
 
+def test_router_fallback_only_crosses_served_nodes_on_endpoint_segments() -> None:
+    from agentcad.auto_layout_geometry import _first_clear_route
+
+    instrument = Rect(0.0, 0.0, 50.0, 60.0)
+    host = Rect(0.0, 130.0, 80.0, 70.0)
+    route = _first_clear_route(
+        (58.0, 148.0),
+        (25.0, 60.0),
+        (58.0, 148.0),
+        (25.0, 84.0),
+        [host, instrument],
+        served=[host, instrument],
+    )
+    assert route == ((58.0, 148.0), (58.0, 84.0), (25.0, 84.0), (25.0, 60.0))
+
+
 # ---------------------------------------------------------------------------------------
 # Annotations: deterministic, from the pure text rule, and bounded
 # ---------------------------------------------------------------------------------------
@@ -514,10 +529,10 @@ def annotated_fixture_a(labels: dict[str, str] | None = None):
         plan,
         labels
         or {
-            "el_ar_tank": "V-101",
-            "el_purifier": "X-201",
-            "el_pt_101": "PT-101",
-            "el_recycle": "X-301",
+            "el_ar_tank": "氩气储罐\nV-101",
+            "el_purifier": "纯化器\nX-201",
+            "el_pt_101": "压力指示仪\nPT-101",
+            "el_recycle": "覆盖气回用净化\nX-301",
         },
     )
 
@@ -536,11 +551,18 @@ def test_annotation_extents_come_from_the_pure_text_rule() -> None:
     node = {row["engineering_id"]: row for row in plan.placement}["el_ar_tank"]
     row = next(item for item in plan.annotations if item["engineering_id"] == "el_ar_tank")
     extent = text_bounds(
-        TextElement(id="el_ar_tank", position=Point(x=0.0, y=0.0), text="V-101", font_size=12.0)
+        TextElement(
+            id="el_ar_tank",
+            position=Point(x=0.0, y=0.0),
+            text="氩气储罐\nV-101",
+            font_size=12.0,
+        )
     )
     assert row["width"] == pytest.approx(extent.x2 - extent.x1)
     assert row["height"] == pytest.approx(extent.y2 - extent.y1)
-    assert row["y"] == pytest.approx(node["y"] + node["height"] + ANNOTATION_LABEL_GAP)
+    # The existing route passes through the below-node slot, so the label uses the
+    # vertically centred side slot rather than claiming that slot is still below.
+    assert row["y"] == pytest.approx(node["y"] + (node["height"] - row["height"]) / 2)
 
 
 def test_annotations_do_not_overlap_each_other_or_the_nodes() -> None:
@@ -572,6 +594,7 @@ def test_two_labels_that_would_collide_are_separated() -> None:
             {"placement_kind": "equipment", "engineering_id": "el_ar_tank", "x": 0.0, "y": 0.0, "width": 60.0, "height": 40.0},
             {"placement_kind": "equipment", "engineering_id": "el_purifier", "x": 61.0, "y": 0.0, "width": 60.0, "height": 40.0},
         ),
+        routing=(),
     )
     labels = {"el_ar_tank": "覆盖气回用净化器", "el_purifier": "覆盖气回用净化器"}
     annotated = annotate_semantic_layout(close, labels)
@@ -581,7 +604,7 @@ def test_two_labels_that_would_collide_are_separated() -> None:
     }
     first, second = boxes["el_ar_tank"], boxes["el_purifier"]
     assert first.crosses(second) is False
-    assert second.y - first.bottom >= ANNOTATION_CLEARANCE - 1e-9
+    assert second.crosses(first.expanded(ANNOTATION_CLEARANCE)) is False
 
 
 def test_a_node_without_a_label_gets_no_annotation() -> None:
@@ -590,7 +613,7 @@ def test_a_node_without_a_label_gets_no_annotation() -> None:
 
 
 def test_a_label_that_cannot_find_space_is_a_diagnostic() -> None:
-    """A node that covers everything below it leaves the label nowhere to go.
+    """A node that covers every candidate slot leaves the label nowhere to go.
 
     The search is bounded on purpose: a placement rule that keeps pushing until it succeeds is a
     rule that can hang, and the honest outcome is a refusal naming the label.
@@ -601,8 +624,9 @@ def test_a_label_that_cannot_find_space_is_a_diagnostic() -> None:
         plan,
         placement=(
             {"placement_kind": "equipment", "engineering_id": "el_ar_tank", "x": 0.0, "y": 0.0, "width": 300.0, "height": 80.0},
-            {"placement_kind": "equipment", "engineering_id": "el_purifier", "x": 0.0, "y": 0.0, "width": 300.0, "height": 100000.0},
+            {"placement_kind": "equipment", "engineering_id": "el_purifier", "x": -100000.0, "y": -100000.0, "width": 200000.0, "height": 200000.0},
         ),
+        routing=(),
     )
     with pytest.raises(AnnotationPlacementError) as raised:
         annotate_semantic_layout(stacked, {"el_ar_tank": "V-101", "el_purifier": "X-201"})
@@ -654,3 +678,171 @@ def test_the_recorded_rank_lane_decomposition_is_shared_with_step_two() -> None:
 
     rows = system_rank_lanes(("a", "b", "c"), (("a", "b"), ("b", "c")))
     assert rows == (("a", 0, 0), ("b", 1, 0), ("c", 2, 0))
+
+
+def test_a_recycle_successor_starts_after_every_rank_the_cycle_occupies() -> None:
+    rows = system_rank_lanes(
+        ("el_E_101", "el_P_101", "el_T_101", "el_V_102"),
+        (
+            ("el_P_101", "el_T_101"),
+            ("el_T_101", "el_E_101"),
+            ("el_E_101", "el_T_101"),
+            ("el_T_101", "el_V_102"),
+        ),
+    )
+
+    assert rows == (
+        ("el_E_101", 1, 0),
+        ("el_P_101", 0, 0),
+        ("el_T_101", 2, 0),
+        ("el_V_102", 3, 0),
+    )
+
+
+def test_long_semantic_labels_use_multiline_boxes_without_overlap() -> None:
+    plan = annotated_fixture_a()
+    labels = {
+        str(row["engineering_id"]): "WQG-A-102B 高温干式过滤（备用列）"
+        for row in plan.placement
+    }
+    result = annotate_semantic_layout(plan, labels)
+    assert result.annotations
+    for row in result.annotations:
+        assert row["height"] > 30
+        assert row["width"] <= 180
+    for index, left in enumerate(result.annotations):
+        for right in result.annotations[index + 1:]:
+            disjoint = (
+                left["x"] + left["width"] <= right["x"]
+                or right["x"] + right["width"] <= left["x"]
+                or left["y"] + left["height"] <= right["y"]
+                or right["y"] + right["height"] <= left["y"]
+            )
+            assert disjoint
+
+
+def test_opposing_horizontal_ports_align_instead_of_making_a_micro_jog() -> None:
+    payload = fixture_a_payload()
+    payload["systems"] = [{"system_id": "S_supply", "name": "供气", "order": 0}]
+    payload["entities"] = [
+        {
+            "engineering_id": "el_V_101",
+            "kind": "equipment",
+            "system_id": "S_supply",
+            "tag": "V-101",
+            "name": "缓冲罐",
+            "equipment_class": "buffer_tank",
+            "symbol_key": "buffer_tank",
+        },
+        {
+            "engineering_id": "el_P_101",
+            "kind": "equipment",
+            "system_id": "S_supply",
+            "tag": "P-101",
+            "name": "离心泵",
+            "equipment_class": "centrifugal_pump",
+            "symbol_key": "centrifugal_pump",
+        },
+    ]
+    payload["connections"] = [{
+        "engineering_id": "cn_1",
+        "source_engineering_id": "el_V_101",
+        "target_engineering_id": "el_P_101",
+        "source_port_id": "out",
+        "target_port_id": "suction",
+        "medium": "process",
+        "tag": "L-1",
+    }]
+    payload["required_loops"] = []
+    payload["layout_intent"]["system_order"] = ["S_supply"]
+    plan = place_semantic_layout(plan_semantic_layout(adapt(payload)))
+    snapshot = freeze_symbol_geometry(["buffer_tank", "centrifugal_pump"])
+    materialized = materialize_semantic_layout(plan, snapshot)
+    placed = {row["engineering_id"]: row for row in materialized.placement}
+    facts = {fact.symbol_key: fact for fact in snapshot.facts}
+    expected_y = (
+        facts["buffer_tank"].port("out").normalized_y * 100
+        - facts["centrifugal_pump"].port("suction").normalized_y * 70
+    )
+    assert placed["el_V_101"]["y"] == 0
+    assert placed["el_P_101"]["y"] == pytest.approx(expected_y, abs=1e-6)
+    assert materialized.placement_reflowed is True
+
+    routed = route_semantic_layout(materialized, snapshot)
+    route = next(row for row in routed.routing if row["engineering_id"] == "cn_1")
+    points = [(route["x"], route["y"]), *route["ordered_waypoints"]]
+    assert len({point[1] for point in points}) == 1
+
+
+def test_port_alignment_never_moves_a_node_into_another_node() -> None:
+    from agentcad.auto_layout_geometry import _align_horizontal_endpoint_ports, plan_node
+    from agentcad.auto_layout_semantic import PlanConnection
+
+    plan = replace(
+        fixture_a_plan(),
+        node_kinds=(("el_V_101", "equipment"), ("el_P_101", "equipment")),
+        node_symbols=(("el_V_101", "buffer_tank"), ("el_P_101", "centrifugal_pump")),
+        connections=(PlanConnection(
+            connection_id="cn_1",
+            source_engineering_id="el_V_101",
+            target_engineering_id="el_P_101",
+            source_port_id="out",
+            target_port_id="suction",
+            medium="process",
+        ),),
+    )
+    snapshot = freeze_symbol_geometry(["buffer_tank", "centrifugal_pump"])
+    nodes = tuple(plan_node(plan, node_id, kind) for node_id, kind in plan.node_kinds)
+    bindings = resolve_endpoint_bindings(
+        connections=plan.connections, nodes=nodes, snapshot=snapshot
+    )
+    rows = [
+        {"placement_kind": "equipment", "engineering_id": "el_V_101", "x": 0.0, "y": 0.0, "width": 70.0, "height": 100.0},
+        {"placement_kind": "equipment", "engineering_id": "el_P_101", "x": 150.0, "y": 0.0, "width": 80.0, "height": 70.0},
+        {"placement_kind": "equipment", "engineering_id": "el_obstacle", "x": 150.0, "y": 80.0, "width": 60.0, "height": 10.0},
+    ]
+    aligned = _align_horizontal_endpoint_ports(plan, rows, bindings, snapshot)
+    assert overlap_problems(aligned) == []
+    assert next(row for row in aligned if row["engineering_id"] == "el_P_101")["y"] == 0
+
+
+def test_annotation_placement_avoids_existing_route_segments() -> None:
+    from agentcad.auto_layout_geometry import _segment_crosses_rect
+
+    plan = replace(
+        routed_fixture_a(),
+        routing=(
+            {
+                "placement_kind": "connector",
+                "engineering_id": "cn_test",
+                "x": 45.0,
+                "y": 150.0,
+                "width": 0.0,
+                "height": 0.0,
+                "ordered_waypoints": [[45.0, 230.0]],
+            },
+        ),
+    )
+    result = annotate_semantic_layout(plan, {"el_ar_tank": "V-101"})
+    label = next(row for row in result.annotations if row["engineering_id"] == "el_ar_tank")
+    box = Rect(label["x"], label["y"], label["width"], label["height"])
+    assert not _segment_crosses_rect((45.0, 150.0), (45.0, 230.0), box.expanded(ANNOTATION_CLEARANCE))
+
+
+def test_a_label_blocked_by_another_node_tries_the_side_slot() -> None:
+    plan = replace(
+        routed_fixture_a(),
+        placement=(
+            {"placement_kind": "equipment", "engineering_id": "el_ar_tank", "x": 0.0, "y": 0.0, "width": 120.0, "height": 80.0},
+            {"placement_kind": "equipment", "engineering_id": "el_purifier", "x": 20.0, "y": 90.0, "width": 120.0, "height": 80.0},
+        ),
+        routing=(),
+    )
+
+    annotated = annotate_semantic_layout(
+        plan, {"el_ar_tank": "氩气储罐\nV-101", "el_purifier": "纯化器\nX-201"}
+    )
+    label = next(row for row in annotated.annotations if row["engineering_id"] == "el_ar_tank")
+
+    assert label["x"] == 130.0
+    assert label["y"] == 24.1

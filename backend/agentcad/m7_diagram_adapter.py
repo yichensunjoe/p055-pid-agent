@@ -82,6 +82,7 @@ class TopologyEdge:
     source_port_id: str
     target_port_id: str
     medium: str
+    nominal_diameter: str
     tag: str
 
 
@@ -178,6 +179,7 @@ def adapt(spec: DiagramSpec | Any) -> SemanticTopology:
             source_port_id=connection.source_port_id,
             target_port_id=connection.target_port_id,
             medium=connection.medium,
+            nominal_diameter=connection.nominal_diameter,
             tag=connection.tag,
         )
         for connection in spec.connections
@@ -245,6 +247,7 @@ def topology_projection(
                 "source_port_id": edge.source_port_id,
                 "target_port_id": edge.target_port_id,
                 "medium": edge.medium,
+                "nominal_diameter": edge.nominal_diameter,
                 "tag": edge.tag,
             }
         )
@@ -376,6 +379,7 @@ def spec_semantic_digest(spec: DiagramSpec) -> str:
                     "source_port_id": connection.source_port_id,
                     "target_port_id": connection.target_port_id,
                     "medium": connection.medium,
+                    "nominal_diameter": connection.nominal_diameter,
                     "tag": connection.tag,
                 }
                 for connection in spec.connections
@@ -440,6 +444,7 @@ def topology_engineering_rows(topology: SemanticTopology) -> dict[str, Any]:
                 "source_port_id": edge.source_port_id,
                 "target_port_id": edge.target_port_id,
                 "medium": edge.medium,
+                "nominal_diameter": edge.nominal_diameter,
                 "tag": edge.tag,
             }
             for edge in topology.edges

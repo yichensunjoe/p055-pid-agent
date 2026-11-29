@@ -2,6 +2,8 @@ from pathlib import Path
 
 import pytest
 
+from agentcad.m7_diagram_spec import DiagramSpec
+from agentcad.m7_semantic_specs import CHAIN_VERSION_FIELDS, build_spec_record
 from agentcad.models import CreateDocumentRequest, TransactionRequest
 from agentcad.service import (
     DocumentNotFoundError,
@@ -82,6 +84,100 @@ def test_transaction_is_persisted_and_undoable(service: DocumentService):
     redone = service.redo(document.id)
     assert redone.revision == 3
     assert len(redone.elements) == 1
+
+
+def test_checkpoint_preserves_content_and_restores_after_a_later_edit(service: DocumentService):
+    document = service.create_document(CreateDocumentRequest(name="Checkpointed P&ID"))
+    seeded = service.apply_transaction(
+        document.id,
+        TransactionRequest.model_validate(
+            {
+                "expected_revision": 0,
+                "label": "Add feed tank",
+                "operations": [
+                    {
+                        "op": "add_element",
+                        "element": {
+                            "id": "tank",
+                            "type": "symbol",
+                            "symbol_key": "gas_tank",
+                            "position": {"x": 120, "y": 100},
+                            "width": 90,
+                            "height": 140,
+                            "label": "V-101",
+                        },
+                    }
+                ],
+            }
+        ),
+    ).document
+
+    checkpoint = service.apply_transaction(
+        document.id,
+        TransactionRequest.model_validate(
+            {
+                "expected_revision": 1,
+                "label": "检查点：审查前",
+                "operations": [{"op": "checkpoint"}],
+            }
+        ),
+    ).document
+
+    assert checkpoint.revision == 2
+    assert checkpoint.model_dump(mode="python", exclude={"revision", "updated_at"}) == seeded.model_dump(
+        mode="python", exclude={"revision", "updated_at"}
+    )
+    assert service.get_history(document.id)[0].label == "检查点：审查前"
+
+    edited = service.apply_transaction(
+        document.id,
+        TransactionRequest.model_validate(
+            {
+                "expected_revision": 2,
+                "label": "Rename after checkpoint",
+                "operations": [{"op": "update_element", "element_id": "tank", "patch": {"label": "V-102"}}],
+            }
+        ),
+    ).document
+    assert edited.elements[0].label == "V-102"
+
+    restored = service.undo(document.id, expected_revision=3)
+    assert restored.revision == 4
+    assert restored.elements == checkpoint.elements
+    redone = service.redo(document.id, expected_revision=4)
+    assert redone.revision == 5
+    assert redone.elements == edited.elements
+
+
+def test_checkpoint_preserves_current_semantic_source(service: DocumentService):
+    document = service.create_document(CreateDocumentRequest(name="Checkpointed NL source"))
+    source = build_spec_record(
+        DiagramSpec(label="S1"),
+        document_id=document.id,
+        revision=0,
+        chain_versions={name: "v1" for name in CHAIN_VERSION_FIELDS},
+    )
+    service.apply_transaction(
+        document.id,
+        TransactionRequest.model_validate(
+            {"expected_revision": 0, "operations": [{"op": "clear_document"}]}
+        ),
+        semantic_spec=source,
+    )
+    assert service.store.latest_semantic_spec(document.id) is not None
+
+    checkpoint = service.apply_transaction(
+        document.id,
+        TransactionRequest.model_validate(
+            {"expected_revision": 1, "operations": [{"op": "checkpoint"}], "label": "检查点"}
+        ),
+    ).document
+
+    current = service.store.latest_semantic_spec(document.id)
+    assert current is not None
+    assert current.revision == checkpoint.revision
+    assert current.spec_digest == source.spec_digest
+    assert current.chain_versions == source.chain_versions
 
 
 def test_undo_and_redo_reject_stale_expected_revision(service: DocumentService):

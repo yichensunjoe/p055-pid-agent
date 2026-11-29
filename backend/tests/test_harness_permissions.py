@@ -87,6 +87,7 @@ def test_engineering_change_requires_exact_one_time_approval(tmp_path: Path):
             approval_id=approval.id,
             base_revision=1,
         )
+    assert harness.get_session(session.id).status == "active"
 
     authorized = harness.authorize(
         session_id=session.id,

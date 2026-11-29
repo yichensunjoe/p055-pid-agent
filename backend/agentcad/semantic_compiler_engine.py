@@ -10,11 +10,11 @@ from .agent_semantic_models import (
     AgentTransactionAssessment,
     CompiledSemanticTransaction,
     ConnectPortsOperation,
+    InlineSymbolOperation,
     InstrumentTapOperation,
     SemanticTransaction,
 )
 from .annotation_layout import polish_full_diagram_transaction
-from .auto_layout_engine import AutoLayoutEngine
 from .diagram_quality import (
     analyze_diagram_quality,
     connector_crosses_existing,
@@ -22,7 +22,9 @@ from .diagram_quality import (
     port_outward_normal,
     route_connector_points,
 )
-from .layout_models import AutoLayoutRequest
+from .drafting_engine import DraftingEngine
+from .drafting_models import DraftingPolicy, DraftingRequest
+from .m7_requirement_ledger import semantic_transaction_requirements
 from .models import (
     AddElementOperation,
     ConnectorElement,
@@ -32,12 +34,34 @@ from .models import (
     TransactionRequest,
     UpdateElementOperation,
 )
+from .project_index import ProjectIndexService
 from .semantic_compiler import SemanticTransactionCompiler as BaseSemanticTransactionCompiler
+from .validation_engine import run_validation
+from .validation_profile import load_profile
 
 MIN_TAP_SNAP_TOLERANCE = 2.0
 MAX_TAP_SNAP_TOLERANCE = 80.0
 TAP_SNAP_GRID_MULTIPLIER = 4.0
 POINT_EPSILON = 1e-6
+CRITICAL_VALIDATION_CODES = frozenset(
+    {
+        "CONNECTOR_ENDPOINT_ELEMENT_MISSING",
+        "CONNECTOR_ENDPOINT_INVALID_ELEMENT_TYPE",
+        "CONNECTOR_ENDPOINT_POINT_MISMATCH",
+        "CONNECTOR_ENDPOINT_PORT_MISSING",
+        "IR_CROSS_DOC_AMBIGUOUS",
+        "IR_CROSS_DOC_TARGET_MISSING",
+        "IR_CROSS_DOC_UNRESOLVED",
+        "IR_DUPLICATE_IDENTITY",
+        "IR_ENDPOINT_ELEMENT_MISSING",
+        "IR_IDENTITY_COLLISION",
+        "IR_OPC_CONNECTION_ID_DUPLICATE",
+        "IR_OPC_TARGET_MISSING",
+        "IR_SYMBOL_DEFINITION_MISSING",
+        "SYMBOL_DEFINITION_MISSING",
+        "TAG_DUPLICATE",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -85,6 +109,15 @@ class SemanticTransactionCompiler(BaseSemanticTransactionCompiler):
             current,
             compiled_transaction,
             semantic_operation_count=len(transaction.operations),
+            preserve_connector_ids={
+                connector_id
+                for semantic_operation in transaction.operations
+                if isinstance(semantic_operation, InlineSymbolOperation)
+                for connector_id in (
+                    semantic_operation.upstream_connector_id,
+                    semantic_operation.downstream_connector_id,
+                )
+            },
         )
         if not assessment.valid:
             return CompiledSemanticTransaction(assessment=assessment)
@@ -195,12 +228,115 @@ class SemanticTransactionCompiler(BaseSemanticTransactionCompiler):
                 annotation_metrics=metrics,
                 diagram_quality=quality,
             )
+        validation_issues = self._critical_validation_issues(working)
+        requirements = semantic_transaction_requirements(
+            working, transaction, symbols=self.service.symbols
+        )
+        unfulfilled = [entry for entry in requirements if entry.status != "fulfilled"]
+        if validation_issues or unfulfilled:
+            requirement_issues = [
+                AgentOperationIssue(
+                    operation="requirement",
+                    code=entry.reason_code,
+                    message=(
+                        f"{entry.source_requirement}: expected degree "
+                        f"{entry.evidence.get('expected_degree')}, got {entry.evidence.get('actual_degree')}"
+                        if entry.kind == "connection_degree"
+                        else f"{entry.source_requirement}: {entry.reason_code}"
+                    ),
+                    element_id=entry.object_ids[0] if entry.object_ids else None,
+                    suggestions=["按需求证据恢复缺失的真实端口连接，不能以 schema 合法代替要求已兑现。"],
+                )
+                for entry in unfulfilled
+            ]
+            failed_assessment = assessment.model_copy(
+                update={
+                    "valid": False,
+                    "issues": [*assessment.issues, *validation_issues, *requirement_issues],
+                    "requirements": requirements,
+                },
+                deep=True,
+            )
+            return CompiledSemanticTransaction(
+                assessment=failed_assessment,
+                annotation_metrics=metrics,
+                diagram_quality=quality,
+            )
+        assessment = assessment.model_copy(update={"requirements": requirements}, deep=True)
         return CompiledSemanticTransaction(
             transaction=polished,
             assessment=assessment,
             annotation_metrics=metrics,
             diagram_quality=quality,
         )
+
+    def _critical_validation_issues(self, document: Document) -> list[AgentOperationIssue]:
+        result = run_validation(
+            document,
+            self.service.symbols,
+            load_profile(),
+            service=self.service,
+        )
+        target_document_ids = {
+            str(element.properties.get("target_document_id", "")).strip()
+            for element in document.elements
+            if element.type == "symbol"
+        }
+        documents = {document.id: document}
+        for summary in self.service.list_documents():
+            if summary.id in target_document_ids and summary.id not in documents:
+                documents[summary.id] = self.service.get_document(summary.id)
+        cross_document_issues = ProjectIndexService(
+            self.service.store, self.service.symbols
+        ).cross_document_findings(list(documents.values()))
+        issues: list[AgentOperationIssue] = []
+        for issue in [*result.issues, *cross_document_issues]:
+            if issue.code not in CRITICAL_VALIDATION_CODES:
+                continue
+            if issue.details.get("document_id", document.id) != document.id:
+                continue
+            element_id = issue.element_ids[0] if issue.element_ids else None
+            if issue.code == "TAG_DUPLICATE":
+                suggestion = "为每个工程对象分配唯一位号，不得通过重复 tag 掩盖设备身份。"
+            elif issue.code == "IR_OPC_TARGET_MISSING" or issue.code.startswith("IR_CROSS_DOC_"):
+                suggestion = (
+                    "补齐真实存在的目标图纸、反向 OPC 与相互 target_document_id，并保持流向相反；"
+                    "多个候选时为对应两端声明相同且唯一的 connection_id。"
+                )
+            else:
+                suggestion = "修复对象、图例、端口与端点引用，不能以 schema 合法代替工程引用有效。"
+            issues.append(
+                AgentOperationIssue(
+                    operation="validation",
+                    code=issue.code,
+                    message=issue.message,
+                    element_id=element_id,
+                    connector_id=(
+                        element_id
+                        if any(
+                            element.id == element_id and element.type == "connector"
+                            for element in document.elements
+                        )
+                        else None
+                    ),
+                    available_values={
+                        "object_ids": list(issue.object_ids),
+                        "element_ids": list(issue.element_ids),
+                        "target_document_ids": (
+                            [str(issue.details["target_document_id"])]
+                            if issue.details.get("target_document_id")
+                            else []
+                        ),
+                        "connection_ids": (
+                            [str(issue.details["connection_id"])]
+                            if issue.details.get("connection_id")
+                            else []
+                        ),
+                    },
+                    suggestions=[suggestion],
+                )
+            )
+        return issues
 
     def _align_full_diagram_ports(
         self,
@@ -460,15 +596,16 @@ class SemanticTransactionCompiler(BaseSemanticTransactionCompiler):
         *,
         semantic_operation_count: int,
     ) -> tuple[TransactionRequest, AgentTransactionAssessment]:
-        """Run obstacle-aware routing against the uncommitted full drawing snapshot."""
+        """Repair collisions and obstacle crossings without re-ranking the drawing."""
         working = self._resulting_document(current, transaction)
         before_quality = analyze_diagram_quality(working, self.service.symbols)
+        has_node_overlap = any(issue.code == "NODE_OVERLAP" for issue in before_quality.issues)
         obstacle_connector_ids = {
             issue.element_ids[0]
             for issue in before_quality.issues
             if issue.code == "PIPE_THROUGH_EQUIPMENT" and issue.element_ids
         }
-        if not obstacle_connector_ids:
+        if not has_node_overlap and not obstacle_connector_ids:
             return transaction, analyze_transaction(
                 self.service,
                 current.id,
@@ -476,14 +613,19 @@ class SemanticTransactionCompiler(BaseSemanticTransactionCompiler):
                 semantic_operation_count=semantic_operation_count,
             )
         try:
-            preview = AutoLayoutEngine(self.service).preview_document(
+            preview = DraftingEngine(self.service).preview_document(
                 working,
-                AutoLayoutRequest(
+                DraftingRequest(
                     expected_revision=working.revision,
-                    obstacle_margin=12,
-                    lane_gap=max(20, working.canvas.grid_size),
+                    relayout=False,
                     reroute_connectors=True,
-                    preserve_positions=True,
+                    place_annotations=False,
+                    bridge_crossings=False,
+                    resolve_collisions=True,
+                    policy=DraftingPolicy(
+                        obstacle_margin=12,
+                        lane_gap=max(20, working.canvas.grid_size),
+                    ),
                 ),
             )
         except Exception:
@@ -504,7 +646,7 @@ class SemanticTransactionCompiler(BaseSemanticTransactionCompiler):
             operation
             for operation in preview.transaction.operations
             if isinstance(operation, UpdateElementOperation)
-            and operation.element_id in obstacle_connector_ids
+            and (has_node_overlap or operation.element_id in obstacle_connector_ids)
         ]
         if not selected_operations:
             return transaction, analyze_transaction(
@@ -536,6 +678,7 @@ class SemanticTransactionCompiler(BaseSemanticTransactionCompiler):
         transaction: TransactionRequest,
         *,
         semantic_operation_count: int,
+        preserve_connector_ids: set[str],
     ) -> tuple[TransactionRequest, AgentTransactionAssessment]:
         working = self._resulting_document(current, transaction)
         before = {
@@ -561,7 +704,9 @@ class SemanticTransactionCompiler(BaseSemanticTransactionCompiler):
             if element.id not in changed_ids:
                 prior_connector_ids.add(element.id)
                 continue
-            if element.metadata.get("reference_branch_unit") is True:
+            if element.id in preserve_connector_ids:
+                points = list(element.points)
+            elif element.metadata.get("reference_branch_unit") is True:
                 points = self._simplify_collinear_route(
                     self._dedupe_route_points(element.points)
                 )

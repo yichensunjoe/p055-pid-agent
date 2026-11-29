@@ -54,6 +54,7 @@ from .m7_diagram_spec import (
     DiagramSpec,
     DiagramSystem,
 )
+from .m7_requirement_ledger import RequirementLedgerEntry, with_requirement_ledger
 from .m7_synthesis_contract import Completeness
 from .symbols import SymbolRegistry
 from .typesafe import DEFAULT_CONFIDENCE_FLOOR, TypesafeClient, TypesafeError, choice_probabilities
@@ -180,6 +181,7 @@ class PlannedDiagram:
     #: ``undelivered``; the record stays testable and future-surface-ready without a
     #: second state machine.
     attachment_gaps: tuple[dict, ...] = ()
+    requirements: tuple[RequirementLedgerEntry, ...] = ()
 
 
 def _undelivered_clause_receipt(clause: Clause) -> str:
@@ -708,6 +710,10 @@ class TypesafeDiagramSpecPlanner:
         connections = attach_port_selectors(connections, labels)
 
         spec = self._spec(entities, connections)
+        from .m7_reference_topology import expand_reference_diagram
+
+        spec, reference_evidence = expand_reference_diagram(spec, registry=self.symbols)
+        notes.extend(reference_evidence)
         # Clause ledger: every declared device the spec does not carry is receipted, with the
         # catalogue gap named as its own reason. A gap is never widened into a judgment -- the
         # model may not pick a look-alike the sentence did not ask for.
@@ -762,7 +768,13 @@ class TypesafeDiagramSpecPlanner:
                 )
             else:
                 undelivered.append(f"「{entity.phrase}」（位号 {entity.tag}）没有被兑现。")
-        delivered_connections = {connection.engineering_id for connection in spec.connections}
+        from .m7_requirement_ledger import connection_path
+
+        delivered_connections = {
+            connection.engineering_id
+            for connection in connections
+            if connection.chosen and connection_path(spec, *connection.chosen)
+        }
         for connection in connections:
             if connection.engineering_id not in delivered_connections:
                 undelivered.append(f"「{connection.phrase}」没有被兑现。")
@@ -796,7 +808,7 @@ class TypesafeDiagramSpecPlanner:
                 "planner produced an incoherent specification: " + "; ".join(problems),
                 status_code=500,
             )
-        return PlannedDiagram(
+        planned = PlannedDiagram(
             spec=spec,
             entities=tuple(entities),
             connections=tuple(connections),
@@ -812,6 +824,7 @@ class TypesafeDiagramSpecPlanner:
             catalog_gaps=tuple(catalog_gaps),
             attachment_gaps=attachment_gaps,
         )
+        return with_requirement_ledger(planned, source=prompt, symbols=self.symbols)
 
     def _attachment_ledger(
         self, spec: DiagramSpec

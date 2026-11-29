@@ -34,6 +34,7 @@ class DiagramQualityMetrics(StrictModel):
     backward_flow_connectors: int = Field(default=0, ge=0)
     out_of_bounds_symbols: int = Field(default=0, ge=0)
     out_of_bounds_connector_points: int = Field(default=0, ge=0)
+    out_of_bounds_annotation_count: int = Field(default=0, ge=0)
     duplicate_label_count: int = Field(default=0, ge=0)
     text_text_overlaps: int = Field(default=0, ge=0)
     text_symbol_overlaps: int = Field(default=0, ge=0)

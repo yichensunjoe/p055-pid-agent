@@ -55,7 +55,7 @@ from .m7_layout_contract import (
 #: Published by the engine, not by the contract: a rules change is an engine edit that carries
 #: a visible version, and the digest reads both through these names.
 LAYOUT_ENGINE_VERSION = "auto_layout/1"
-LAYOUT_RULES_VERSION = "deterministic-layout-rules/1"
+LAYOUT_RULES_VERSION = "deterministic-layout-rules/6"
 
 #: The plan's own digest version, so a plan identity cannot be confused with the canonical
 #: layout digest that step 5 will produce. Deliberately absent from ``LAYOUT_DIGEST_INPUTS``.
@@ -319,6 +319,7 @@ class PlanConnection:
     source_port_id: str
     target_port_id: str
     medium: str
+    nominal_diameter: str = ""
     tag: str = ""
 
     def to_projection(self) -> dict[str, Any]:
@@ -329,6 +330,7 @@ class PlanConnection:
             "source_port_id": self.source_port_id,
             "target_port_id": self.target_port_id,
             "medium": self.medium,
+            "nominal_diameter": self.nominal_diameter,
             "tag": self.tag,
         }
 
@@ -360,8 +362,8 @@ class SemanticLayoutPlan:
     connections: tuple[PlanConnection, ...] = field(default=())
     flow_edges: tuple[tuple[str, str], ...] = field(default=())
     #: The engineering facts as received, recorded in the plan so step 5 can rebuild the same
-    #: semantic digest from what the plan still holds and compare it with the topology. Placement
-    #: and routing never read these fields: they are the identity's other half, not an input.
+    #: semantic digest from what the plan still holds and compare it with the topology. Routing
+    #: also reads declared attachment hosts to derive their taps; it never rewrites these facts.
     engineering_systems: tuple[PlanSystemFact, ...] = field(default=())
     engineering_entities: tuple[PlanEngineeringFact, ...] = field(default=())
     produced_at_step: str = INGRESS_STEP
@@ -570,6 +572,7 @@ def plan_semantic_layout(topology: SemanticTopology) -> SemanticLayoutPlan:
                 source_port_id=edge.source_port_id,
                 target_port_id=edge.target_port_id,
                 medium=edge.medium,
+                nominal_diameter=edge.nominal_diameter,
                 tag=edge.tag,
             )
             for edge in sorted(topology.edges, key=lambda item: item.engineering_id)
@@ -756,7 +759,9 @@ def _ranks(node_ids: tuple[str, ...], edges: tuple[tuple[str, str], ...]) -> dic
     base_rank = [0] * len(components)
     for index in range(len(components) - 1, -1, -1):
         for successor in successors[index]:
-            base_rank[successor] = max(base_rank[successor], base_rank[index] + 1)
+            base_rank[successor] = max(
+                base_rank[successor], base_rank[index] + len(components[index])
+            )
 
     ranks: dict[str, int] = {}
     for index, component in enumerate(components):

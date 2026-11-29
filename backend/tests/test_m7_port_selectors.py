@@ -142,9 +142,9 @@ def test_a_fuller_sentence_with_a_selector_resolves_and_writes(client: TestClien
     # the audit carries the selector provenance
     record = client.app.state.service.audit.revision_evidence(document_id, 1).audit_record
     assert record.evidence["metadata"]["port_selector_contract_version"] == PORT_SELECTOR_CONTRACT_VERSION
-    # and the drawing exists with the named tag on it
+    # The drawing keeps both the full device name and the requested tag.
     words = {getattr(e, "text", "") for e in client.app.state.service.get_document(document_id).elements}
-    assert {"P-101", "V-101"} <= words
+    assert {"燃料盐泵\nP-101", "罐\nV-101"} <= words
 
 
 # ---------------------------------------------------------------------------------------------
@@ -402,16 +402,15 @@ def test_semantic_selectors_actually_match_the_real_ports() -> None:
 
 
 def test_the_catalog_identity_is_byte_identical_across_the_q2_boundary() -> None:
-    """B2 intentional catalogue bump: the governed tap ports (buffer_tank tap_pt/tap_level,
-    medium=instrument) move this geometry identity, and that is the approved change --
-    the digest below was re-captured after the B2 catalogue edit, replacing the Q2 golden.
-    Flipping the tap ports back to medium=process to go green is prohibited."""
+    """B2's tap-port change moved this identity; digest v2 additionally preserves the
+    normalized port ratio's source precision, so alignment and exact writer anchors agree.
+    Reverting tap ports to process or restoring lossy normalization is prohibited."""
 
     snapshot = freeze_symbol_geometry(
         ["buffer_tank", "cylinder_vessel", "fractionation_column", "positive_displacement_pump"]
     )
     assert snapshot.digest == (
-        "197987a42783c030cb900c4d2e69730a30d1814a8980066a8047ed28a1c496be"
+        "166da50367b92acef08f336850518d1bab20760951790173af4e5bee4e6062f0"
     )
     tank = freeze_symbol_geometry(["buffer_tank"]).facts[0]
     taps = {port.port_id: port for port in tank.ports if port.port_id.startswith("tap_")}
@@ -538,3 +537,21 @@ def test_selector_matching_never_sees_instrument_tap_ports() -> None:
         height=fact.intrinsic_height,
     )
     assert surviving == ()
+
+
+def test_compound_selector_preserves_a_direction_token_before_the_suffix() -> None:
+    parsed = parse_selector("侧面出口")
+    assert parsed is not None
+    assert [(predicate.kind, predicate.value) for predicate in parsed.predicates] == [
+        ("name_token", "侧面"),
+        ("direction", "out"),
+    ]
+    fact = freeze_symbol_geometry(["buffer_tank"]).facts[0]
+    surviving, _candidates = resolve_with_selector(
+        ports=fact.ports,
+        allowed_directions=("out", "bidirectional"),
+        selector=parsed,
+        width=fact.intrinsic_width,
+        height=fact.intrinsic_height,
+    )
+    assert [port.port_id for port in surviving] == ["out"]

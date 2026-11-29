@@ -15,6 +15,7 @@ from agentcad.m4_invariance import (
     M4_ACCEPTED_SHA,
     build_manifest,
     classify_fixture_delta,
+    compare_declarations,
     compare_manifests,
     load_frozen_manifest,
     run_gate,
@@ -42,6 +43,25 @@ def test_current_semantics_match_the_frozen_manifest():
         for delta in report.fixture_deltas
         if delta.classification == "unexpected_delta"
     ], [delta.unexpected for delta in report.fixture_deltas]
+
+
+def test_annotation_boundary_rule_is_an_explicit_additive_extension():
+    report = run_gate()
+    assert report.ok is True, report.codes()
+    assert report.payload()["declaration_extensions"] == [
+        "diagram-quality.ANNOTATION_OUT_OF_BOUNDS"
+    ]
+
+
+def test_removing_the_additive_annotation_rule_is_still_drift():
+    current = build_manifest()
+    rule_id = "diagram-quality.ANNOTATION_OUT_OF_BOUNDS"
+    current["rule_catalog"] = [
+        rule for rule in current["rule_catalog"] if rule["rule_id"] != rule_id
+    ]
+    current["enabled_rules"].remove(rule_id)
+    current["canonical"]["rule_catalog_size"] -= 1
+    assert compare_declarations(load_frozen_manifest(), current)
 
 
 def test_the_tag_fix_moves_only_the_three_expected_conclusions():

@@ -25,7 +25,7 @@ Four rules shape the code, and each one is a decision someone would otherwise ma
 Two things that are *not* inputs, because taking them would break the function relationship above:
 
 * **The label text.** The layout places a label *box*, measured against one specific string; that
-  string is the engineering identity's tag. Accepting labels from the caller would let one
+  string is the engineering identity's name and tag. Accepting labels from the caller would let one
   finalized layout, under one canonical digest, produce two different drawings -- and the box
   would then be text nobody measured. The materializer derives the text and proves the box fits it.
 * **The target's baseline.** ``add``-only operations plus a post-write reconciliation would commit
@@ -51,7 +51,11 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from .annotation_layout import text_bounds
+from .annotation_layout import (
+    ANNOTATION_LABEL_MAX_WIDTH,
+    text_bounds,
+    wrap_annotation_lines,
+)
 from .audit_models import AuditContext, ProvenanceState
 from .auto_layout_geometry import ANNOTATION_FONT_SIZE
 from .auto_layout_identity import (
@@ -305,6 +309,7 @@ RECONCILED_IDENTITY_FIELDS: tuple[str, ...] = (
     "tag",
     "symbol_key",
     "system_id",
+    "nominal_diameter",
 )
 RECONCILED_TEXT_FIELDS: tuple[str, ...] = (
     "text",
@@ -326,6 +331,7 @@ DIGEST_ROW_FIELDS: frozenset[str] = frozenset(
         "label",
         "text",
         "medium",
+        "nominal_diameter",
         "flow_direction",
         "subject_element_id",
         "source",
@@ -454,6 +460,7 @@ def document_rows(document: Document) -> tuple[dict[str, Any], ...]:
                     "symbol_key": "",
                     "label": "",
                     "text": "",
+                    "nominal_diameter": element.nominal_diameter,
                     "system_id": element.system_id,
                     "x": _quantize(element.points[0].x),
                     "y": _quantize(element.points[0].y),
@@ -509,24 +516,37 @@ def _symbol_element_id(rows: Sequence[Mapping[str, Any]], node_id: str) -> str:
     )
 
 
-def label_text_for(plan: SemanticLayoutPlan, node_id: str) -> str:
-    """The one string the layout's label box for ``node_id`` was measured against.
+def engineering_label_text(
+    *, name: str, tag: str, symbol_key: str, registry: SymbolRegistry | None = None
+) -> str:
+    resolved_name = str(name).strip()
+    if not resolved_name and symbol_key:
+        resolved_name = (registry or _default_symbol_registry()).get(symbol_key).name.strip()
+    resolved_tag = str(tag).strip()
+    text = "\n".join(part for part in (resolved_name, resolved_tag) if part)
+    if not text:
+        raise MaterializationLabelError(
+            "an engineering row carries no name or tag: its label box has no text to measure"
+        )
+    return text
 
-    Derived, never supplied: the annotation row carries a box, and the box's own width already
-    encodes the text length (``text_bounds`` measures ``len(text) * font_size * 0.6``). A caller
-    could therefore hand over any text of the right *length* while the drawing said something
-    else, which is exactly the failure a geometry-only reconciliation cannot see.
-    """
+
+def label_text_for(plan: SemanticLayoutPlan, node_id: str) -> str:
+    """The exact name-and-tag string the annotation box was measured against."""
 
     for fact in plan.engineering_entities:
         if fact.engineering_id == node_id:
-            text = str(fact.tag).strip()
-            if not text:
-                raise MaterializationLabelError(
-                    f"the layout placed a label box for {node_id!r} and its engineering row "
-                    "carries no tag: the box was measured against a string the plan does not hold"
+            try:
+                return engineering_label_text(
+                    name=fact.name,
+                    tag=fact.tag,
+                    symbol_key=dict(plan.node_symbols).get(node_id, ""),
                 )
-            return text
+            except MaterializationLabelError as exc:
+                raise MaterializationLabelError(
+                    f"the layout placed a label box for {node_id!r}, but its engineering row "
+                    "carries no name or tag"
+                ) from exc
     raise MaterializationLabelError(
         f"the layout annotated {node_id!r}, which the plan does not declare as an entity"
     )
@@ -543,7 +563,9 @@ def _label_box_matches_text(box: Mapping[str, Any], text: str) -> bool:
         id="measure",
         layer_id=MATERIALIZATION_LAYER_ID,
         position=Point(x=float(box["x"]), y=float(box["y"]) + ANNOTATION_FONT_SIZE),
-        text=text,
+        text="\n".join(
+            wrap_annotation_lines(text, ANNOTATION_FONT_SIZE, ANNOTATION_LABEL_MAX_WIDTH)
+        ),
         font_size=ANNOTATION_FONT_SIZE,
         anchor="start",
     )
@@ -573,6 +595,11 @@ def _plan_rows(plan: SemanticLayoutPlan) -> tuple[dict[str, Any], ...]:
     facts = {fact.engineering_id: fact for fact in plan.engineering_entities}
     bindings = {(binding.connection_id, binding.role): binding for binding in plan.endpoint_bindings}
     flow_pairs = set(plan.flow_edges)
+    derived_tap_ids = {
+        f"tap_{fact.engineering_id}"
+        for fact in plan.engineering_entities
+        if fact.kind == "instrument" and fact.host_engineering_id
+    }
 
     rows: list[dict[str, Any]] = []
     for row in plan.placement:
@@ -606,6 +633,8 @@ def _plan_rows(plan: SemanticLayoutPlan) -> tuple[dict[str, Any], ...]:
     registry = _default_symbol_registry()
     for row in plan.routing:
         connection_id = str(row["engineering_id"])
+        if connection_id in derived_tap_ids:
+            continue
         connection = next(
             (item for item in plan.connections if item.connection_id == connection_id), None
         )
@@ -653,6 +682,7 @@ def _plan_rows(plan: SemanticLayoutPlan) -> tuple[dict[str, Any], ...]:
                 "symbol_key": "",
                 "label": "",
                 "medium": connection.medium,
+                "nominal_diameter": connection.nominal_diameter,
                 "source": {
                     "node_id": source.node_id,
                     "port_id": source.port_id,
@@ -674,17 +704,31 @@ def _plan_rows(plan: SemanticLayoutPlan) -> tuple[dict[str, Any], ...]:
 
     rows.extend(_attachment_tap_rows(plan, symbol_rows, registry))
 
-    annotated = {str(row["engineering_id"]) for row in plan.annotations}
-    for node_id in sorted(annotated):
-        if node_id not in kinds:
-            raise MaterializationError(
-                f"the layout annotated {node_id!r}, which the plan does not declare"
+    from .m7_annotation_roles import CONNECTION_DIAMETER_ROLE, DIAMETER_ANNOTATION_SUFFIX
+
+    for box in sorted(plan.annotations, key=lambda row: str(row["engineering_id"])):
+        node_id = str(box["engineering_id"])
+        if node_id.endswith(DIAMETER_ANNOTATION_SUFFIX):
+            connection_id = node_id.removesuffix(DIAMETER_ANNOTATION_SUFFIX)
+            connection = next(
+                (item for item in plan.connections if item.connection_id == connection_id), None
             )
-        # Derived, and then *proved* to fit the box: the layout measured that box against one
-        # specific string, so a box that does not fit the derived text means the drawing would
-        # carry words nothing was measured for.
-        text = label_text_for(plan, node_id)
-        box = next(row for row in plan.annotations if str(row["engineering_id"]) == node_id)
+            if connection is None or not connection.nominal_diameter.strip():
+                raise MaterializationLabelError(
+                    f"the layout placed a diameter annotation for {connection_id!r}, "
+                    "but the connection has no declared nominal diameter"
+                )
+            text = connection.nominal_diameter.strip()
+            system_id = facts[connection.source_engineering_id].system_id
+            annotation_role = CONNECTION_DIAMETER_ROLE
+        else:
+            if node_id not in kinds:
+                raise MaterializationError(
+                    f"the layout annotated {node_id!r}, which the plan does not declare"
+                )
+            text = label_text_for(plan, node_id)
+            system_id = facts[node_id].system_id
+            annotation_role = SYMBOL_LABEL_ANNOTATION_ROLE
         if not _label_box_matches_text(box, text):
             raise MaterializationLabelError(
                 f"the label box the layout placed for {node_id!r} is "
@@ -697,11 +741,14 @@ def _plan_rows(plan: SemanticLayoutPlan) -> tuple[dict[str, Any], ...]:
                 "kind": "annotation",
                 "engineering_id": node_id,
                 "element_id_role": LABEL_ELEMENT_ROLE,
-                "system_id": facts[node_id].system_id,
+                "system_id": system_id,
                 "tag": "",
                 "symbol_key": "",
                 "label": "",
-                "text": text,
+                "text": "\n".join(
+                    wrap_annotation_lines(text, ANNOTATION_FONT_SIZE, ANNOTATION_LABEL_MAX_WIDTH)
+                ),
+                "annotation_role": annotation_role,
                 "x": _quantize(box["x"]),
                 "y": _quantize(box["y"]),
                 "width": _quantize(box["width"]),
@@ -716,7 +763,15 @@ def _plan_rows(plan: SemanticLayoutPlan) -> tuple[dict[str, Any], ...]:
             row["source"]["element_id"] = _symbol_element_id(rows, str(row["source"]["node_id"]))
             row["target"]["element_id"] = _symbol_element_id(rows, str(row["target"]["node_id"]))
         elif row["kind"] == "annotation":
-            row["subject_element_id"] = _symbol_element_id(rows, str(row["engineering_id"]))
+            if row["annotation_role"] == CONNECTION_DIAMETER_ROLE:
+                connection_id = str(row["engineering_id"]).removesuffix(DIAMETER_ANNOTATION_SUFFIX)
+                row["subject_element_id"] = next(
+                    str(item["element_id"])
+                    for item in rows
+                    if item["kind"] == "connector" and item["engineering_id"] == connection_id
+                )
+            else:
+                row["subject_element_id"] = _symbol_element_id(rows, str(row["engineering_id"]))
 
     for row in rows:
         if row["system_id"] not in systems:
@@ -763,19 +818,18 @@ def _attachment_tap_rows(
     symbol_rows: Mapping[str, Mapping[str, Any]],
     registry: SymbolRegistry,
 ) -> list[dict[str, Any]]:
-    """Q2R3-B2: synthesize the governed tap connectors attachment relations imply.
+    """Materialize each governed tap from its validated route in ``plan.routing``.
 
-    One deterministic connector row per attached instrument whose governed tap resolved:
-    host tap port -> instrument land port, elbow-routed in placement space, id
-    ``tap_<instrument_eid>``. These rows are materialization-derived: they never enter
-    ``spec.connections`` and never touch process routing. Unresolved attachments are the
-    planner ledger's receipts, not this layer's -- nothing here guesses.
+    Attachment relations never enter ``spec.connections``. Their resolved host and instrument
+    ports are checked again here, while the obstacle-aware path comes from the geometry stage so
+    annotation placement and document writing see the same connector.
     """
 
     from .m7_attachment_targets import resolve_attachment_target
 
     facts = {fact.engineering_id: fact for fact in plan.engineering_entities}
     node_symbols = dict(plan.node_symbols)
+    routes = {str(row["engineering_id"]): row for row in plan.routing}
     tap_rows: list[dict[str, Any]] = []
     for fact in plan.engineering_entities:
         host_id = fact.host_engineering_id
@@ -833,33 +887,34 @@ def _attachment_tap_rows(
             _fail(
                 f"its symbol {instrument_symbol!r} has no process land port"
             )
+        tap_id = f"tap_{fact.engineering_id}"
+        route = routes.get(tap_id)
+        if route is None:
+            _fail("its validated tap route is missing")
         start = _port_exact_anchor(symbol_rows, host_id, resolution.resolved_port_id, registry)
         end = _port_exact_anchor(symbol_rows, fact.engineering_id, land_port, registry)
         if start is None or end is None:
             _fail("the endpoint anchors cannot be derived from the placed symbols")
-        waypoints: list[list[float]] = []
-        if start.x != end.x and start.y != end.y:
-            waypoints = [[_quantize(end.x), _quantize(start.y)]]
+        engine_points = [
+            Point(x=_quantize(route["x"]), y=_quantize(route["y"])),
+            *[
+                Point(x=_quantize(point[0]), y=_quantize(point[1]))
+                for point in route["ordered_waypoints"]
+            ],
+        ]
         # Canonicalize through the writer's own binding rule (G7 lesson): the staged
         # document recomputes both anchors from the placed symbols and re-binds the
         # route, so the record must already be port-exact or reconciliation sees two
         # different routes for one connector.
         bound = DocumentService._bind_manual_endpoints(
-            [
-                Point(x=_quantize(start.x), y=_quantize(start.y)),
-                *[
-                    Point(x=_quantize(point[0]), y=_quantize(point[1]))
-                    for point in waypoints
-                ],
-                Point(x=_quantize(end.x), y=_quantize(end.y)),
-            ],
+            engine_points,
             Point(x=_quantize(start.x), y=_quantize(start.y)),
             Point(x=_quantize(end.x), y=_quantize(end.y)),
         )
         tap_rows.append(
             {
                 "kind": "connector",
-                "engineering_id": f"tap_{fact.engineering_id}",
+                "engineering_id": tap_id,
                 "element_id_role": CONNECTOR_ELEMENT_ROLE,
                 "system_id": fact.system_id,
                 "tag": "",
@@ -965,6 +1020,7 @@ def _operations(
                         routing="manual",
                         process_tag=str(row["tag"]),
                         medium=str(row["medium"]),
+                        nominal_diameter=str(row.get("nominal_diameter", "")),
                         flow_direction=str(row["flow_direction"]),
                         metadata={"engineering_id": str(row["engineering_id"])},
                     )
@@ -989,7 +1045,9 @@ def _operations(
                         metadata={
                             "engineering_id": str(row["engineering_id"]),
                             ANNOTATION_SUBJECT_FIELD: str(row["subject_element_id"]),
-                            "annotation_role": SYMBOL_LABEL_ANNOTATION_ROLE,
+                            "annotation_role": str(
+                                row.get("annotation_role", SYMBOL_LABEL_ANNOTATION_ROLE)
+                            ),
                         },
                     )
                 )

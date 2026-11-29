@@ -9,6 +9,8 @@ reporting the ones it cannot resolve.
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from agentcad import project_index as project_index_module
@@ -134,6 +136,90 @@ def test_rebuild_is_idempotent_and_deterministic(
     forced = service.rebuild_all(force=True)
     assert forced.rebuilt == ["doc_a"]
     assert service.get_entry("doc_a").graph_hash == entry.graph_hash
+
+
+def test_catalog_change_marks_index_stale_and_rebuilds_without_document_revision_change(
+    tmp_path, store: SQLiteDocumentStore, service: ProjectIndexService
+) -> None:
+    _save(store, _document("doc_a", [_pump("doc_a", tag="P-101", element_id="pump_a")]))
+    service.rebuild_all()
+    before = service.get_entry("doc_a")
+    assert before is not None
+    original_graph_hash = before.graph_hash
+    original_catalog_fingerprint = before.symbol_registry_fingerprint
+
+    definition = service.registry.get("centrifugal_pump")
+    replacement = definition.model_copy(
+        update={
+            "ports": [
+                port.model_copy(update={"id": f"{port.id}_v2"})
+                for port in definition.ports
+            ],
+            "metadata": {**definition.metadata, "catalog_revision": "v2-test"},
+        }
+    )
+    catalog = tmp_path / "catalog-v2.json"
+    catalog.write_text(
+        json.dumps({"symbols": [replacement.model_dump(mode="json")]}),
+        encoding="utf-8",
+    )
+    service.registry = SymbolRegistry(search_paths=[catalog])
+
+    entry = service.get_entry("doc_a")
+    assert entry is not None
+    assert entry.staleness == "stale"
+    assert entry.stale_reasons == ["symbol_registry_changed"]
+    assert entry.symbol_registry_fingerprint == original_catalog_fingerprint
+    listed = {item.document_id: item for item in service.list_entries()}
+    assert listed["doc_a"].stale_reasons == ["symbol_registry_changed"]
+    project = service.project_graph()
+    assert project.stale_document_ids == ["doc_a"]
+    assert [finding.code for finding in project.findings] == ["IR_INDEX_STALE"]
+
+    report = service.rebuild_all()
+    assert report.rebuilt == ["doc_a"]
+    assert report.unchanged == []
+    rebuilt = service.get_entry("doc_a")
+    assert rebuilt is not None
+    assert rebuilt.staleness == "verified_fresh"
+    assert rebuilt.symbol_registry_fingerprint == service.registry.fingerprint()
+    assert rebuilt.symbol_registry_fingerprint != original_catalog_fingerprint
+    assert rebuilt.graph_hash != original_graph_hash
+    assert store.get("doc_a").document.revision == 1
+    assert service.rebuild_all().unchanged == ["doc_a"]
+
+
+def test_index_row_without_catalog_fingerprint_is_not_called_verified_fresh(
+    store: SQLiteDocumentStore, service: ProjectIndexService
+) -> None:
+    _save(store, _document("doc_a", [_pump("doc_a", tag="P-101", element_id="pump_a")]))
+    service.rebuild_all()
+    row = store.get_project_index("doc_a")
+    graph_payload = json.loads(str(row["graph_json"]))
+    graph_payload.pop("symbol_registry_fingerprint", None)
+    import sqlite3
+
+    connection = sqlite3.connect(store.database_path)
+    try:
+        connection.execute(
+            "UPDATE project_index SET graph_json = ? WHERE document_id = ?",
+            (json.dumps(graph_payload), "doc_a"),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    entry = service.get_entry("doc_a")
+    assert entry is not None
+    assert entry.staleness == "stale"
+    assert entry.stale_reasons == ["symbol_registry_changed"]
+
+    assert service.rebuild_all().rebuilt == ["doc_a"]
+    rebuilt = service.get_entry("doc_a")
+    assert rebuilt is not None
+    assert rebuilt.staleness == "verified_fresh"
+    assert rebuilt.symbol_registry_fingerprint == service.registry.fingerprint()
+    assert store.get("doc_a").document.revision == 1
 
 
 def test_index_never_touches_engineering_content_or_audit_chain(
@@ -479,6 +565,56 @@ def test_connection_identity_uses_declared_endpoint_ids(
     connection = service.project_graph().off_page_connections[0]
     assert connection.source_connection_endpoint_id == "OPC-CONN-0001"
     assert connection.target_connection_endpoint_id == "OPC-CONN-0001"
+
+
+def test_declared_connection_id_disambiguates_reciprocal_candidates_without_tags(
+    store: SQLiteDocumentStore, service: ProjectIndexService
+) -> None:
+    _save(
+        store,
+        _document(
+            "doc_a",
+            [
+                _opc(
+                    "doc_a",
+                    element_id=f"opc_out_{index}",
+                    tag="",
+                    direction="out",
+                    target="doc_b",
+                    connection_id=f"OPC-CONN-{index}",
+                )
+                for index in (1, 2)
+            ],
+        ),
+    )
+    _save(
+        store,
+        _document(
+            "doc_b",
+            [
+                _opc(
+                    "doc_b",
+                    element_id=f"opc_in_{index}",
+                    tag="",
+                    direction="in",
+                    target="doc_a",
+                    connection_id=f"OPC-CONN-{index}",
+                )
+                for index in (1, 2)
+            ],
+        ),
+    )
+    service.rebuild_all()
+
+    project = service.project_graph()
+    connections = [
+        connection for connection in project.off_page_connections if connection.resolved
+    ]
+    assert len(connections) == 2
+    assert {
+        connection.source_connection_endpoint_id for connection in connections
+    } == {"OPC-CONN-1", "OPC-CONN-2"}
+    assert not any(issue.code == "IR_CROSS_DOC_AMBIGUOUS" for issue in project.findings)
 
 
 def test_tag_only_convention_match_is_labelled_as_such(

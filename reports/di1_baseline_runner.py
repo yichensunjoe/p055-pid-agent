@@ -58,8 +58,14 @@ def _call(base: str, method: str, path: str, payload: dict | None = None):
         return exc.code, body, (time.perf_counter() - started) * 1000
 
 
-def _start_server(port: int, scratch: Path) -> subprocess.Popen:
+def _start_server(
+    port: int,
+    scratch: Path,
+    environment: dict[str, str] | None = None,
+) -> subprocess.Popen:
     env = dict(os.environ)
+    if environment:
+        env.update(environment)
     env["PYTHONPATH"] = str(REPO_ROOT / "backend")
     env["PID_AGENT_DATABASE_PATH"] = str(scratch / "di1-baseline.db")
     env["PID_AGENT_DIAGNOSTICS_PATH"] = str(scratch / "di1-baseline.diagnostics.jsonl")
@@ -114,6 +120,11 @@ def _connection_facts(spec: dict) -> list[dict]:
 def _summarize(status: int, body: dict, wall_ms: float) -> dict:
     detail = body.get("detail") if isinstance(body, dict) else None
     summary: dict = {"http": status, "wall_ms": round(wall_ms, 1)}
+    requirements = body.get("requirements") if isinstance(body, dict) else None
+    if requirements is None and isinstance(detail, dict):
+        requirements = detail.get("requirements")
+    if requirements is not None:
+        summary["requirements"] = requirements
     if isinstance(detail, dict):
         summary["outcome"] = f"{status}:{detail.get('code')}"
         summary["completeness"] = detail.get("completeness")
@@ -180,7 +191,11 @@ def _check_expected(expected: dict, steps: list[dict]) -> dict:
     }
 
 
-def _run_corpus_once(base: str, corpus: dict) -> dict:
+def _run_corpus_once(
+    base: str,
+    corpus: dict,
+    approval_actor: str | None = None,
+) -> dict:
     scenarios: dict[str, dict] = {}
     for scenario in corpus["scenarios"]:
         status, doc, _ = _call(base, "POST", "/documents", {"name": f"di1-{scenario['id']}"})
@@ -200,6 +215,37 @@ def _run_corpus_once(base: str, corpus: dict) -> dict:
                 payload = {"sentence": step["sentence"]}
                 endpoint = f"/documents/{document_id}/agent/text-plan"
             status, body, wall_ms = _call(base, "POST", endpoint, payload)
+            if (
+                approval_actor
+                and status == 202
+                and body.get("approval_required")
+                and body.get("approval_id")
+                and body.get("approval_intent")
+            ):
+                approval_id = body["approval_id"]
+                resolved, resolution, resolve_wall = _call(
+                    base,
+                    "POST",
+                    f"/agent/approvals/{approval_id}/resolve",
+                    {
+                        "approved": True,
+                        "actor": approval_actor,
+                        "note": "A6 local scratch benchmark approval",
+                    },
+                )
+                wall_ms += resolve_wall
+                if resolved == 200 and resolution.get("status") == "approved":
+                    status, body, apply_wall = _call(
+                        base,
+                        "POST",
+                        endpoint,
+                        {
+                            **payload,
+                            "approval_id": approval_id,
+                            "approval_intent": body["approval_intent"],
+                        },
+                    )
+                    wall_ms += apply_wall
             summary = _summarize(status, body, wall_ms)
             summary["kind"] = step["kind"]
             summary["sentence"] = step["sentence"]

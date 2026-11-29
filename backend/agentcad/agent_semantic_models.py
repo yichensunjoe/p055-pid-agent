@@ -27,10 +27,12 @@ from .models import (
     SymbolElement,
     TextElement,
     TransactionRequest,
+    TransactionResult,
     UpdateElementOperation,
     UpdateLayerOperation,
     UpdateSystemOperation,
 )
+from .requirement_models import RequirementLedgerEntry
 
 
 def _semantic_id(prefix: str) -> str:
@@ -127,6 +129,25 @@ class ConnectPortsOperation(StrictModel):
         return self
 
 
+class InlineSymbolOperation(StrictModel):
+    op: Literal["insert_inline_symbol"] = "insert_inline_symbol"
+    connector_id: str
+    symbol_key: str
+    tag: str = Field(min_length=1, max_length=128)
+    element_id: str
+    upstream_connector_id: str
+    downstream_connector_id: str
+
+    @model_validator(mode="after")
+    def validate_generated_ids(self) -> InlineSymbolOperation:
+        ids = [self.element_id, self.upstream_connector_id, self.downstream_connector_id]
+        if len(set(ids)) != len(ids):
+            raise ValueError("inline insertion generated element ids must be unique")
+        if self.connector_id in ids:
+            raise ValueError("inline insertion generated ids cannot reuse the original connector")
+        return self
+
+
 class InstrumentTapOperation(StrictModel):
     op: Literal["instrument_tap"] = "instrument_tap"
     main_connector_id: str
@@ -193,6 +214,7 @@ SemanticOperation = Annotated[
     | ReplaceSymbolOperation
     | ReconnectConnectorOperation
     | ConnectPortsOperation
+    | InlineSymbolOperation
     | InstrumentTapOperation
     | AddLayerOperation
     | UpdateLayerOperation
@@ -308,6 +330,7 @@ class AgentTransactionAssessment(StrictModel):
     updated_element_ids: list[str] = Field(default_factory=list)
     deleted_element_ids: list[str] = Field(default_factory=list)
     issues: list[AgentOperationIssue] = Field(default_factory=list)
+    requirements: list[RequirementLedgerEntry] = Field(default_factory=list)
 
     # Phase 2A: the accountability axis. ``semantic_operation_count`` is the proposed count;
     # these carry what survived, what did not, and why.
@@ -402,6 +425,7 @@ class AnnotationQuality(StrictModel):
     text_text_overlaps: int = Field(default=0, ge=0)
     text_symbol_overlaps: int = Field(default=0, ge=0)
     text_connector_intersections: int = Field(default=0, ge=0)
+    out_of_bounds_annotation_count: int = Field(default=0, ge=0)
 
 
 class AnnotationLayoutMetrics(StrictModel):
@@ -448,3 +472,11 @@ class CompiledSemanticTransaction(StrictModel):
     assessment: AgentTransactionAssessment
     annotation_metrics: AnnotationLayoutMetrics | None = None
     diagram_quality: DiagramQualityReport | None = None
+
+
+class AgentTransactionApplyResult(StrictModel):
+    """The approved semantic transaction's assessment and actual governed write result."""
+
+    applied: bool
+    assessment: AgentTransactionAssessment
+    result: TransactionResult | None = None

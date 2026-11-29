@@ -12,7 +12,7 @@ from pydantic import Field
 from .exporting import ExportBounds
 from .models import Document, StrictModel
 from .project_io import ProjectSettings
-from .svg import load_cairosvg, render_svg_fragment
+from .svg import SVG_FONT_FAMILY, load_cairosvg, render_svg_fragment
 from .symbols import SymbolRegistry
 
 PaperSize = Literal["A4", "A3", "A2", "A1", "A0"]
@@ -322,8 +322,8 @@ def _text(
 ) -> str:
     displayed = _fit_text(value, max_width, size) if max_width is not None else value
     return (
-        f'<text x="{x}" y="{y}" font-family="Noto Sans CJK SC, Noto Sans CJK, '
-        f'DejaVu Sans, sans-serif" font-size="{size}" font-weight="{weight}" '
+        f'<text x="{x}" y="{y}" font-family="{SVG_FONT_FAMILY}" '
+        f'font-size="{size}" font-weight="{weight}" '
         f'fill="#111827">{escape(displayed)}</text>'
     )
 

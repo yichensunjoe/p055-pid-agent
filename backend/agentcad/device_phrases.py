@@ -226,12 +226,26 @@ def candidate_symbols(
     A matched hint with zero rows returns *no* candidates: that is a catalogue gap, and the
     whole catalogue is never offered as a substitute. Choosing a look-alike the sentence did
     not ask for is the substitution the phase-1 rules forbid; the gap is reported by the
-    caller instead, with ``available_alternatives`` for a human to read.
+    caller instead, with ``available_alternatives`` for a human to read. A source-specific
+    ``metadata.match_terms`` list opts out of generic noun matching; when one of its explicit
+    terms occurs in the clause, only those exact source matches are offered.
     """
 
     wanted = matched_hints(clause)
     rows: list[SymbolCandidate] = []
-    for definition in registry.list():
+    definitions = registry.list()
+    lowered = normalise(clause)
+    exact = [
+        definition
+        for definition in definitions
+        if any(normalise(term) in lowered for term in definition.metadata.get("match_terms", []))
+    ]
+    if exact:
+        definitions = exact
+    for definition in definitions:
+        match_terms = definition.metadata.get("match_terms")
+        if match_terms and not any(normalise(term) in lowered for term in match_terms):
+            continue
         haystack = normalise(f"{definition.key} {definition.name} {definition.category}")
         if wanted and not any(hint in haystack for hint in wanted):
             continue

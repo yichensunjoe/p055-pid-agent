@@ -180,13 +180,17 @@ def _render_element(builder: _Builder, element: Element, registry: SymbolRegistr
     elif element.type == "circle":
         builder.circle(element, (element.center.x, element.center.y), element.radius)
     elif element.type == "text":
-        builder.text(
-            element,
-            (element.position.x, element.position.y),
-            element.text,
-            element.font_size,
-            anchor=element.anchor,
-        )
+        for index, line in enumerate(element.text.split("\n")):
+            builder.text(
+                element,
+                (
+                    element.position.x,
+                    element.position.y + index * element.font_size * 1.35,
+                ),
+                line,
+                element.font_size,
+                anchor=element.anchor,
+            )
     elif element.type == "symbol":
         _render_symbol(builder, element, registry)
     elif element.type == "junction":

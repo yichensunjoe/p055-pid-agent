@@ -4,7 +4,7 @@ from typing import Any, Literal
 
 from pydantic import Field
 
-from .models import Document, StrictModel, TransactionRequest
+from .models import Document, StrictModel, TransactionRequest, TransactionResult
 
 
 class RegionBox(StrictModel):
@@ -196,3 +196,11 @@ class AutoLayoutPreview(StrictModel):
     locked_element_ids: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     metrics: AutoLayoutMetrics = Field(default_factory=AutoLayoutMetrics)
+
+
+class AutoLayoutApplyResult(StrictModel):
+    """The governed layout outcome, its reproducible preview and committed transaction."""
+
+    applied: bool
+    preview: AutoLayoutPreview
+    result: TransactionResult | None = None

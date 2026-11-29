@@ -13,6 +13,7 @@ from .models import (
     AddElementOperation,
     AddLayerOperation,
     AddSystemOperation,
+    CheckpointOperation,
     ClearDocumentOperation,
     ConnectorElement,
     ConnectorEndpoint,
@@ -522,6 +523,10 @@ class DocumentService:
             )
 
         working = self._stage_mutation(current, transaction.operations)
+        if semantic_spec is None and all(
+            isinstance(operation, CheckpointOperation) for operation in transaction.operations
+        ):
+            semantic_spec = self.store.semantic_spec(document_id, current.revision)
         if precommit_validator is not None:
             # B' exact-staged validation: the check runs against the same working document
             # the store would receive, and a failure refuses the whole transaction before
@@ -900,6 +905,9 @@ class DocumentService:
             document.systems = [system for system in document.systems if system.id != operation.system_id]
             return
 
+        if isinstance(operation, CheckpointOperation):
+            return
+
         if isinstance(operation, ClearDocumentOperation):
             locked = {layer.id for layer in document.layers if layer.locked}
             if any(element.layer_id in locked for element in document.elements):
@@ -1052,11 +1060,10 @@ class DocumentService:
 
     @staticmethod
     def _bind_manual_endpoints(points: list[Point], start: Point, end: Point) -> list[Point]:
-        endpoints_changed = (
-            points[0].x != start.x
-            or points[0].y != start.y
-            or points[-1].x != end.x
-            or points[-1].y != end.y
+        endpoints_changed = any(
+            abs(getattr(point, axis) - getattr(exact, axis)) > 1e-9
+            for point, exact in ((points[0], start), (points[-1], end))
+            for axis in ("x", "y")
         )
         if len(points) <= 2:
             if endpoints_changed:

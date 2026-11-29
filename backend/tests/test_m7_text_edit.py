@@ -125,6 +125,10 @@ def test_removing_a_device_drops_its_connections_as_a_named_consequence() -> Non
     # not an undelivered clause
     assert plan.undelivered == ()
     assert any("cn_1" in note for note in plan.notes)
+    removal = next(row for row in plan.requirements if row.kind == "remove")
+    assert removal.status == "fulfilled"
+    assert removal.object_ids == ["el_P_101"]
+    assert removal.evidence["removed"] is True
 
 
 def test_removing_a_tag_that_is_not_there_is_receipted_not_guessed() -> None:
@@ -143,6 +147,10 @@ def test_adding_a_duplicate_tag_is_receipted_and_not_merged() -> None:
     assert plan.completeness == "partial"
     assert [entity.tag for entity in plan.spec.entities].count("V-101") == 1
     assert any("已有这个位号" in item for item in plan.undelivered)
+    (addition,) = plan.requirements
+    assert addition.status == "rejected"
+    assert addition.reason_code == "duplicate_tag"
+    assert addition.evidence["delivered"] is False
 
 
 def test_an_edit_connection_naming_an_unknown_tag_is_not_substituted() -> None:
@@ -661,3 +669,23 @@ def test_system_declaration_edit_consumes_the_create_ledger() -> None:
     assert any(
         "氮气系统" in item and "系统声明暂不支持" in item for item in plan.skipped
     )
+
+
+def test_identical_replacement_is_rejected_by_the_requirement_ledger() -> None:
+    plan = _editor(_Recorder({"el_XV_101": {"choice": "gate_valve", "confidence": 0.95}})).plan_edit(
+        "把 XV-101 换成一个闸阀",
+        base_spec=_BASE_VALVE,
+        typesafe_config=_config(),
+    )
+    (replacement,) = [row for row in plan.requirements if row.kind == "replace"]
+    assert replacement.status == "rejected"
+    assert replacement.reason_code == "replacement_not_applied"
+    assert replacement.object_ids == ["el_XV_101"]
+    assert plan.completeness == "partial"
+    assert [
+        (entity.engineering_id, entity.tag, entity.name, entity.symbol_key)
+        for entity in plan.spec.entities
+    ] == [
+        (entity.engineering_id, entity.tag, entity.name, entity.symbol_key)
+        for entity in _BASE_VALVE.entities
+    ]

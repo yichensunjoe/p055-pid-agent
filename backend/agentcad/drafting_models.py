@@ -28,7 +28,7 @@ from typing import Any, Literal
 from pydantic import Field
 
 from .layout_models import RegionBox
-from .models import Point, StrictModel, TransactionRequest
+from .models import Point, StrictModel, TransactionRequest, TransactionResult
 
 #: Bumped whenever the drafting pipeline changes how it moves geometry or how it decides to
 #: accept a stage, because ``transaction_digest`` is computed over this value: a digest
@@ -36,7 +36,9 @@ from .models import Point, StrictModel, TransactionRequest
 #: where every stage is compared against the *last accepted* state instead of the run's
 #: input, so the same drawing can legitimately produce a different (and no longer
 #: accidentally regressing) result while remaining fully reproducible within a version.
-DRAFTING_ENGINE_VERSION = 2
+#: v3 adds deterministic multiline annotation placement and retries only a rejected initial
+#: relayout after later passes remove its blockers.
+DRAFTING_ENGINE_VERSION = 3
 
 #: Drafting-specific finding codes (the drawing rules come from ``diagram_quality``).
 DRAFTING_CODES: tuple[str, ...] = (
@@ -102,6 +104,7 @@ DRAFTING_HARD_FIELDS: tuple[str, ...] = (
     "duplicate_label_count",
     "out_of_bounds_symbols",
     "out_of_bounds_connector_points",
+    "out_of_bounds_annotation_count",
     "reserved_region_intrusions",
     "dangling_junction_count",
     "error_issue_count",
@@ -229,6 +232,7 @@ class DraftingSnapshot(StrictModel):
     duplicate_label_count: int = Field(default=0, ge=0)
     out_of_bounds_symbols: int = Field(default=0, ge=0)
     out_of_bounds_connector_points: int = Field(default=0, ge=0)
+    out_of_bounds_annotation_count: int = Field(default=0, ge=0)
     reserved_region_intrusions: int = Field(default=0, ge=0)
     total_route_length: float = Field(default=0, ge=0)
 
@@ -351,3 +355,11 @@ class DraftingPreview(StrictModel):
     gate: DraftingGate
     findings: list[DraftingFinding] = Field(default_factory=list)
     reproducibility: DraftingReproducibility = Field(default_factory=DraftingReproducibility)
+
+
+class DraftingApplyResult(StrictModel):
+    """The actual governed drafting outcome, including its preview and committed transaction."""
+
+    applied: bool
+    preview: DraftingPreview
+    result: TransactionResult | None = None

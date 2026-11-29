@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from agentcad.agent_semantic_models import (
@@ -11,7 +12,7 @@ from agentcad.agent_semantic_models import (
     SemanticTransaction,
 )
 from agentcad.config import Settings
-from agentcad.llm import ProviderConnectionError
+from agentcad.llm import OpenAICompatiblePlanner, ProviderConnectionError
 from agentcad.main import create_app
 from agentcad.model_acceptance import ModelMatrixRequest, run_model_matrix
 from agentcad.models import (
@@ -89,6 +90,82 @@ def valid_plan(self, document_id, request):
     )
 
 
+@pytest.fixture(autouse=True)
+def _stub_minimum_completion(monkeypatch):
+    monkeypatch.setattr(
+        OpenAICompatiblePlanner,
+        "test_provider",
+        lambda self, override: {
+            "ok": True,
+            "method": "chat_completion",
+            "model_available": True,
+            "available_model_count": 1,
+            "latency_ms": 1.0,
+            "message": "local minimum completion fixture",
+        },
+    )
+
+
+def test_matrix_binds_minimum_completion_to_each_candidate(monkeypatch):
+    monkeypatch.setattr(SemanticAgentPlanner, "plan", valid_plan)
+    calls = []
+
+    def check(self, override):
+        calls.append(override.model)
+        return {
+            "ok": True,
+            "method": "chat_completion",
+            "model_available": True,
+            "available_model_count": 1,
+            "latency_ms": 1.0,
+            "message": "minimum completion verified",
+        }
+
+    monkeypatch.setattr(OpenAICompatiblePlanner, "test_provider", check)
+    reports = []
+    for model in ("candidate-a", "candidate-b"):
+        reports.append(
+            run_model_matrix(
+                ModelMatrixRequest(
+                    provider=ProviderConfig(base_url="http://model.test/v1", model=model),
+                    repetitions=1,
+                    max_replans=0,
+                ),
+                SymbolRegistry(),
+            )
+        )
+
+    assert calls == ["candidate-a", "candidate-b"]
+    assert all(report.minimum_completion.ok for report in reports)
+    assert all(report.minimum_completion.method == "chat_completion" for report in reports)
+    assert all(report.total_cases == 5 for report in reports)
+    assert {case.scenario for case in reports[0].cases} == {
+        case.scenario for case in reports[1].cases
+    }
+
+
+def test_matrix_does_not_run_scenarios_when_minimum_completion_fails(monkeypatch):
+    def fail(self, override):
+        raise ProviderConnectionError("offline", provider=override)
+
+    monkeypatch.setattr(OpenAICompatiblePlanner, "test_provider", fail)
+    calls = []
+
+    def plan(self, document_id, request):
+        calls.append(document_id)
+        return valid_plan(self, document_id, request)
+
+    monkeypatch.setattr(SemanticAgentPlanner, "plan", plan)
+
+    with pytest.raises(ProviderConnectionError):
+        run_model_matrix(
+            ModelMatrixRequest(provider=provider(), repetitions=1, max_replans=0),
+            SymbolRegistry(),
+        )
+
+    assert calls == []
+
+
 def test_model_matrix_passes_only_after_repeated_topology_assertions(monkeypatch):
     monkeypatch.setattr(SemanticAgentPlanner, "plan", valid_plan)
     report = run_model_matrix(
@@ -151,6 +228,81 @@ def test_model_matrix_uses_structured_replan_until_valid(monkeypatch):
     assert all("element_not_found" in case.issue_codes for case in report.cases)
     assert report.convergence_rate == 1
     assert report.accepted is False
+
+
+def test_model_matrix_replans_after_applied_topology_assertion_fails():
+    class IncompleteThenCompletePlanner(SemanticAgentPlanner):
+        def plan(self, document_id, request):
+            if "added_valve" not in request.prompt:
+                return valid_plan(self, document_id, request)
+            revision = self.service.get_document(document_id).revision
+            definition = self.symbols.get("ball_valve")
+            return SemanticAgentPlan(
+                explanation="incomplete add_connect first attempt",
+                transaction=SemanticTransaction(
+                    expected_revision=revision,
+                    label="Incomplete add_connect",
+                    operations=[
+                        AddElementOperation(
+                            element=SymbolElement(
+                                id="added_valve",
+                                symbol_key="ball_valve",
+                                position=Point(x=850, y=120),
+                                width=definition.width,
+                                height=definition.height,
+                                label="ADDED",
+                            )
+                        )
+                    ],
+                ),
+            )
+
+        def replan(self, document_id, request, failure):
+            assert failure.valid is False
+            assert failure.issues[0].code == "topology_assertion_failed"
+            generated = type("GenerateRequest", (), {"prompt": request.prompt})()
+            return valid_plan(self, document_id, generated)
+
+    report = run_model_matrix(
+        ModelMatrixRequest(provider=provider(), repetitions=1, max_replans=1),
+        SymbolRegistry(),
+        planner_factory=IncompleteThenCompletePlanner,
+    )
+
+    add_connect = next(case for case in report.cases if case.scenario == "add_connect")
+    assert add_connect.status == "passed"
+    assert add_connect.attempts == 1
+    assert "topology_assertion_failed" in add_connect.issue_codes
+    assert add_connect.message == "topology assertion passed"
+
+
+def test_model_matrix_retries_retryable_provider_failure_without_counting_replan():
+    calls = 0
+
+    class FlakyOncePlanner(SemanticAgentPlanner):
+        def plan(self, document_id, request):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise ProviderConnectionError("temporary offline", provider=request.provider)
+            return valid_plan(self, document_id, request)
+
+    report = run_model_matrix(
+        ModelMatrixRequest(
+            provider=provider(),
+            repetitions=1,
+            max_replans=0,
+            provider_retries=1,
+        ),
+        SymbolRegistry(),
+        planner_factory=FlakyOncePlanner,
+    )
+
+    assert all(case.status == "passed" for case in report.cases)
+    assert all(case.attempts == 0 for case in report.cases)
+    assert report.blocked_cases == 0
+    assert report.failed_cases == 0
+    assert calls == 6  # one retry plus one successful plan for each of five scenarios
 
 
 def test_model_matrix_marks_retryable_provider_failure_blocked(monkeypatch):

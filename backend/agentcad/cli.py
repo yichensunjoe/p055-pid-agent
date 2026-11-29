@@ -1064,6 +1064,18 @@ def main(argv: list[str] | None = None) -> None:
     matrix_parser.add_argument("--base-url", required=True)
     matrix_parser.add_argument("--model", required=True)
     matrix_parser.add_argument(
+        "--backend",
+        choices=("openai-compatible", "kimi-cli"),
+        default="openai-compatible",
+        help="Provider transport; kimi_cli reuses the managed Kimi CLI login",
+    )
+    matrix_parser.add_argument(
+        "--thinking-level",
+        choices=("low", "high", "max"),
+        default=None,
+        help="Optional thinking effort forwarded to the selected provider",
+    )
+    matrix_parser.add_argument(
         "--api-key",
         default="",
         help="API key value; prefer --api-key-env to avoid command history exposure",
@@ -1076,6 +1088,12 @@ def main(argv: list[str] | None = None) -> None:
     matrix_parser.add_argument("--timeout", type=float, default=120)
     matrix_parser.add_argument("--repetitions", type=int, default=3)
     matrix_parser.add_argument("--max-replans", type=int, default=3)
+    matrix_parser.add_argument(
+        "--provider-retries",
+        type=int,
+        default=1,
+        help="Bounded retries for transient planner/provider failures; model replan attempts are unchanged",
+    )
     matrix_parser.add_argument(
         "--include-complex-diagram",
         action="store_true",
@@ -1539,12 +1557,25 @@ def main(argv: list[str] | None = None) -> None:
                 model=args.model,
                 api_key=api_key or None,
                 timeout_seconds=args.timeout,
+                thinking_level=args.thinking_level,
             ),
+            provider_backend="kimi_cli" if args.backend == "kimi-cli" else "openai_compatible",
             repetitions=args.repetitions,
             max_replans=args.max_replans,
+            provider_retries=args.provider_retries,
             include_complex_diagram=args.include_complex_diagram,
         )
-        report = run_model_matrix(request, SymbolRegistry())
+        if args.backend == "kimi-cli":
+            from .kimi_cli_provider import KimiCliPlanner, KimiCliSemanticPlanner
+
+            report = run_model_matrix(
+                request,
+                SymbolRegistry(),
+                planner_factory=KimiCliSemanticPlanner,
+                probe_factory=KimiCliPlanner,
+            )
+        else:
+            report = run_model_matrix(request, SymbolRegistry())
         payload = _json_payload(report.model_dump(mode="json"))
         if args.output:
             Path(args.output).write_text(payload + "\n", encoding="utf-8")

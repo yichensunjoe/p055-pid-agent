@@ -147,13 +147,20 @@ def test_an_edit_commits_one_redraw_with_the_new_source_and_lineage(client: Test
     assert result["edited_from_revision"] == 1
     assert result["edited_from_spec_digest"] == base.spec_digest
     assert result["replaced_from_materialization_digest"]
+    assert result["requirements"]
+    spec_object_ids = {entity["engineering_id"] for entity in result["spec"]["entities"]} | {
+        connection["engineering_id"] for connection in result["spec"]["connections"]
+    }
+    assert {object_id for row in result["requirements"] for object_id in row["object_ids"]} <= spec_object_ids
 
     service = client.app.state.service
+    session = service.store.get_agent_session(result["session_id"])
+    assert session.metadata["nl_receipt"]["requirements"] == result["requirements"]
     document = service.get_document(document_id)
     assert document.revision == 2
     assert len(document.elements), "the redrawn drawing exists"
     drawn_words = {getattr(element, "text", "") for element in document.elements}
-    assert {"V-101", "P-101", "V-102"} <= drawn_words
+    assert {"缓冲罐\nV-101", "燃料盐泵\nP-101", "缓冲罐\nV-102"} <= drawn_words
 
     # The new source row is beside the new revision, and the audit carries the fresh
     # identity chain plus the lineage edges.
@@ -174,6 +181,38 @@ def test_an_edit_commits_one_redraw_with_the_new_source_and_lineage(client: Test
     )
     # The old revision is evidence: it is not rewritten.
     assert service.store.semantic_spec(document_id, 1).spec_digest == base.spec_digest
+
+
+def test_edit_semantic_diff_does_not_rebrand_unchanged_objects_as_added(client: TestClient) -> None:
+    document_id = _new_document(client)
+    assert _draw(client, document_id, SENTENCE).status_code == 200
+    base = _source(client, document_id)
+    assert base is not None
+
+    response = _prepare_edit(client, document_id, EDIT, revision=1, digest=base.spec_digest)
+    assert response.status_code == 202, response.text
+    pending = response.json()
+    diff = pending["semantic_diff"]
+    assert diff["base_revision"] == 1
+    assert diff["result_revision"] == 2
+    assert any(
+        change["action"] == "added" and change["display_name"] == "V-102"
+        for change in diff["changes"]
+    )
+    assert not any(
+        change["action"] == "added" and change["display_name"] in {"V-101", "P-101"}
+        for change in diff["changes"]
+    )
+
+    nl_resolve(client, pending)
+    applied = _apply_edit(client, document_id, EDIT, 1, base.spec_digest, pending)
+    assert applied.status_code == 200, applied.text
+    committed = applied.json()["semantic_diff"]
+    assert any(change["display_name"] == "V-102" for change in committed["changes"])
+    assert not any(
+        change["action"] == "added" and change["display_name"] in {"V-101", "P-101"}
+        for change in committed["changes"]
+    )
 
 
 def test_dev6_selector_remap_replay_commits_the_legal_edit(client: TestClient) -> None:
@@ -202,6 +241,13 @@ def test_dev6_selector_remap_replay_commits_the_legal_edit(client: TestClient) -
     assert result["revision"] == 2
     assert result["completeness"] == "complete"
     assert result["port_ambiguities"] == []
+    connection = next(
+        row for row in result["requirements"] if row["object_ids"] == ["cn_2"]
+    )
+    assert connection["evidence"]["source_port_id"] == "overhead"
+    assert connection["evidence"]["target_port_id"] == "process_in"
+    assert connection["evidence"]["source_port_resolution"] == "selected"
+    assert connection["evidence"]["target_port_resolution"] == "selected"
 
     source = _source(client, document_id)
     assert source is not None and source.revision == 2
@@ -423,7 +469,13 @@ def test_a_partial_edit_cannot_be_committed(client: TestClient) -> None:
     detail = edited.json()["detail"]
     assert detail["code"] == "typesafe_spec_partial"
     assert detail["undelivered"]
+    by_source = {row["source_requirement"]: row for row in detail["requirements"]}
+    assert by_source["再添加一个缓冲罐 V-102"]["status"] == "fulfilled"
+    assert by_source["把 V-102 接到 V-101"]["status"] == "fulfilled"
+    assert by_source["顺便说明一下布局"]["status"] == "undelivered"
     service = client.app.state.service
+    session = service.store.get_agent_session(detail["session_id"])
+    assert session.metadata["nl_receipt"]["requirements"] == detail["requirements"]
     assert service.get_document(document_id).revision == 1
 
 
@@ -822,10 +874,14 @@ def test_edit_prepare_human_apply_and_replay_close_governance_exactly_once(
     assert intent["edited_from_revision"] == 1
     assert intent["edited_from_spec_digest"] == base.spec_digest
     assert intent["replaced_from_materialization_digest"]
+    assert intent["requirements"] == pending["requirements"]
+    assert pending["requirements"]
     assert "sentence" not in intent and "api_key" not in intent
 
     service = client.app.state.service
     store = service.store
+    prepared_session = store.get_agent_session(pending["session_id"])
+    assert prepared_session.metadata["nl_receipt"]["requirements"] == pending["requirements"]
     assert service.get_document(document_id).revision == 1
     assert _source(client, document_id) == base
     session = store.get_agent_session(pending["session_id"])
@@ -855,6 +911,7 @@ def test_edit_prepare_human_apply_and_replay_close_governance_exactly_once(
     assert result["approval_required"] is False
     assert result["approval_intent"] == intent
     assert result["spec"] == pending["spec"]
+    assert result["requirements"] == pending["requirements"]
     source = _source(client, document_id)
     assert source is not None and source.revision == 2
     assert source.spec_digest == result["spec_digest"]
@@ -866,6 +923,7 @@ def test_edit_prepare_human_apply_and_replay_close_governance_exactly_once(
     assert store.get_tool_approval(approval.id).status == "consumed"
     closed = store.get_agent_session(session.id)
     assert closed.status == "completed" and closed.end_revision == 2
+    assert closed.metadata["nl_receipt"]["requirements"] == result["requirements"]
     audits = [
         item
         for item in store.all_audit_records()
@@ -880,7 +938,7 @@ def test_edit_prepare_human_apply_and_replay_close_governance_exactly_once(
     assert len(store.list_tool_calls(session.id)) == 1
 
 
-@pytest.mark.parametrize("tampered_field", ["spec", "spec_digest", "transaction"])
+@pytest.mark.parametrize("tampered_field", ["spec", "spec_digest", "transaction", "requirements"])
 def test_edit_apply_rejects_tampered_exact_intent_without_a_write(
     client: TestClient, tampered_field: str
 ) -> None:
@@ -896,8 +954,10 @@ def test_edit_apply_rejects_tampered_exact_intent_without_a_write(
         tampered["spec"]["entities"][0]["tag"] = "X-999"
     elif tampered_field == "spec_digest":
         tampered["spec_digest"] = "0" * 64
-    else:
+    elif tampered_field == "transaction":
         tampered["transaction"]["expected_revision"] = 99
+    else:
+        tampered["requirements"] = []
 
     response = _apply_edit(
         client,
@@ -921,6 +981,17 @@ def test_edit_apply_rejects_tampered_exact_intent_without_a_write(
             if item.event_type == "revision.created" and item.status == "applied"
         ]
     ) == 1
+    stored_session = service.store.get_agent_session(pending["session_id"])
+    assert stored_session.status == "failed" and stored_session.end_revision == 1
+    calls = service.store.list_tool_calls(stored_session.id)
+    assert len(calls) == 1 and calls[0].status == "rejected"
+    assert calls[0].error_code == "tool_intent_mismatch"
+    audits = [
+        item
+        for item in service.store.all_audit_records()
+        if item.event_type == "permission.rejected" and item.tool_call_id == calls[0].id
+    ]
+    assert len(audits) == 1
 
 
 def test_edit_dry_run_closes_without_approval_and_cannot_authorize_commit(
@@ -939,6 +1010,8 @@ def test_edit_dry_run_closes_without_approval_and_cannot_authorize_commit(
     store = client.app.state.service.store
     session = store.get_agent_session(result["session_id"])
     assert session.status == "completed" and session.end_revision == 1
+    assert result["requirements"]
+    assert session.metadata["nl_receipt"]["requirements"] == result["requirements"]
     assert store.list_tool_approvals(session.id) == []
     assert store.list_tool_calls(session.id) == []
     assert client.app.state.service.get_document(document_id).revision == 1
@@ -967,6 +1040,11 @@ def test_edit_dry_run_failure_is_terminal_and_returns_its_session(client: TestCl
     store = client.app.state.service.store
     session = store.get_agent_session(detail["session_id"])
     assert session.status == "failed" and session.end_revision == 1
+    assert [(row["source_requirement"], row["status"], row["reason_code"]) for row in detail["requirements"]] == [
+        ("再添加一个缓冲罐 V-102", "rejected", "semantic_source_stale"),
+        ("把 V-102 接到 V-101", "rejected", "semantic_source_stale"),
+    ]
+    assert session.metadata["nl_receipt"]["requirements"] == detail["requirements"]
     assert store.list_tool_approvals(session.id) == []
     assert store.list_tool_calls(session.id) == []
     assert client.app.state.service.get_document(document_id).revision == 1
@@ -1053,3 +1131,47 @@ def test_edit_approval_id_and_intent_must_be_supplied_together(
     assert response.status_code == 422, response.text
     assert client.app.state.service.get_document(document_id).revision == 1
     assert _source(client, document_id) == base
+
+
+def test_identical_replacement_is_not_a_committed_complete_revision(client: TestClient) -> None:
+    document_id = _new_document(client)
+    drawn = _draw(client, document_id, SENTENCE)
+    assert drawn.status_code == 200, drawn.text
+    base = _source(client, document_id)
+    assert base is not None
+    service = client.app.state.service
+    before_history = [entry.model_dump(mode="json") for entry in service.get_history(document_id)]
+
+    response = _edit(
+        client,
+        document_id,
+        "把 V-101 换成缓冲罐",
+        revision=1,
+        digest=base.spec_digest,
+    )
+    assert response.status_code == 422, response.text
+    detail = response.json()["detail"]
+    assert detail["code"] == "typesafe_spec_partial"
+    (replacement,) = [row for row in detail["requirements"] if row["kind"] == "replace"]
+    assert replacement["status"] == "rejected"
+    assert replacement["reason_code"] == "replacement_not_applied"
+    assert service.get_document(document_id).revision == 1
+    assert _source(client, document_id) == base
+    assert [entry.model_dump(mode="json") for entry in service.get_history(document_id)] == before_history
+
+
+def test_committed_result_rejects_malformed_duplicate_or_unfulfilled_requirements(
+    client: TestClient,
+) -> None:
+    from agentcad.api_semantic_agent import TextPlanResult
+
+    document_id = _new_document(client)
+    drawn = _draw(client, document_id, SENTENCE)
+    assert drawn.status_code == 200, drawn.text
+    payload = drawn.json()
+    assert TextPlanResult.model_validate(payload).committed is True
+    valid = payload["requirements"][0]
+    rejected = {**valid, "status": "rejected", "reason_code": "duplicate_tag"}
+    for requirements in ([{}], [valid, valid], [rejected]):
+        with pytest.raises(ValueError):
+            TextPlanResult.model_validate({**payload, "requirements": requirements})

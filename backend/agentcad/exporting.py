@@ -80,13 +80,14 @@ def element_bounds(element: Element, registry: SymbolRegistry) -> ExportBounds:
             element.radius * 2,
         )
     if element.type == "text":
-        width = max(element.font_size, len(element.text) * element.font_size * 0.6)
-        offset = width / 2 if element.anchor == "middle" else width if element.anchor == "end" else 0
+        from .annotation_layout import text_bounds
+
+        bounds = text_bounds(element)
         return ExportBounds(
-            element.position.x - offset,
-            element.position.y - element.font_size,
-            width,
-            element.font_size * 1.35,
+            bounds.x1,
+            bounds.y1,
+            bounds.x2 - bounds.x1,
+            bounds.y2 - bounds.y1,
         )
     if element.type == "junction":
         label_width = len(element.label) * 7 if element.label else 0

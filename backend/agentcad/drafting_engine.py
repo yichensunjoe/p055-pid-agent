@@ -50,7 +50,13 @@ from collections.abc import Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field
 
-from .annotation_layout import _candidate_score, _free_candidates, _parent_candidates
+from .annotation_layout import (
+    _candidate_score,
+    _contained_candidate,
+    _free_candidates,
+    _parent_candidates,
+    wrap_annotation,
+)
 from .auto_layout import AutoLayoutEngine as BaseLayoutEngine
 from .auto_layout import LayoutNode
 from .auto_layout_engine import AutoLayoutEngine
@@ -267,17 +273,20 @@ class DraftingEngine:
         # the passes interfere by design: a collision move relocates a node and therefore
         # invalidates the route that was optimal before it. Repeating the pipeline is what
         # makes ``settled`` a property of the result instead of a hope, and the round bound
-        # keeps the run finite and reproducible. Re-layout runs only in the first round:
-        # it is a global arrangement, not a local repair.
+        # keeps the run finite and reproducible. A rejected initial relayout may be retried
+        # after a later pass removes its blocker; an accepted relayout is never repeated.
+        retry_relayout = request.relayout
+
         def run_round(round_index: int) -> bool:
             """One sweep of every pass. Returns whether anything was committed."""
 
-            nonlocal working
+            nonlocal working, retry_relayout
             changed = False
 
             # 1) Region-aware relayout with the frozen set passed in as anchors.
-            if round_index == 0 and scope_set and request.relayout:
-                changed = self._stage_relayout(
+            if retry_relayout and scope_set:
+                finding_count = len(stage_findings)
+                layout_changed = self._stage_relayout(
                     working,
                     request,
                     policy,
@@ -291,7 +300,13 @@ class DraftingEngine:
                     skipped_locked,
                     warnings,
                     stage_findings,
-                ) or changed
+                )
+                retry_relayout = any(
+                    finding.code == "DRAFT_STAGE_ROLLED_BACK"
+                    and finding.details.get("stage") == "relayout"
+                    for finding in stage_findings[finding_count:]
+                )
+                changed = layout_changed or changed
 
             # 2) Port-aware routing. Two different reasons to touch a pipe:
             #    * **forced** — this run moved one of its symbols, so the pipe must follow
@@ -592,7 +607,7 @@ class DraftingEngine:
         warnings: list[str],
         stage_findings: list[DraftingFinding],
     ) -> bool:
-        """Round-one region relayout, replaying the layout engine's transaction locally.
+        """Initial/rejected region relayout, replaying the layout transaction locally.
 
         The layout engine previews on its own copy, so its result has to be replayed here
         for the later evidence-based passes to see the moved geometry. Locked geometry is
@@ -852,7 +867,7 @@ class DraftingEngine:
         locked: set[str],
         scope_kind: str,
     ) -> list[Operation]:
-        """Move a label only when the chosen candidate strictly reduces its cost."""
+        """Wrap movable text, then move it only when that strictly reduces its cost."""
 
         element_map = {element.id: element for element in document.elements}
         # Reserved drawing space counts as an obstacle for label placement too: a label
@@ -884,12 +899,23 @@ class DraftingEngine:
                 or text.id in scope_ids
                 or (parent is not None and parent.id in scope_ids)
             )
-            candidates = (
-                _parent_candidates(text, parent) if parent is not None else _free_candidates(text)
-            ) if movable else []
-            if not candidates:
+            if not movable:
                 placed_rects.append(text_rect(text))
                 continue
+            wrapped = wrap_annotation(text, parent, document)
+            if wrapped != text:
+                operations.append(
+                    self._apply_patch(
+                        document,
+                        text.id,
+                        {"text": wrapped.text, "metadata": wrapped.metadata},
+                    )
+                )
+                text = wrapped
+            candidates = _parent_candidates(text, parent) if parent is not None else _free_candidates(text)
+            contained = _contained_candidate(text, document)
+            if contained != text:
+                candidates.append((contained, False))
             current_cost = _candidate_score(text, document, symbol_rects, placed_rects, connectors)
             scored = [
                 (

@@ -414,6 +414,11 @@ def route_node_intersection_problems(plan: SemanticLayoutPlan) -> list[str]:
     if not ROUTE_SEGMENTS_BEYOND_THE_ESCAPE_SEGMENT_MUST_STAY_OUTSIDE_PROTECTED_NODE_INTERIORS:
         problems.append("the crossing rule must stay in force, not be configured away")
     bindings = binding_index(plan.endpoint_bindings)
+    derived_taps = {
+        f"tap_{fact.engineering_id}": (fact.host_engineering_id, fact.engineering_id)
+        for fact in plan.engineering_entities
+        if fact.kind == "instrument" and fact.host_engineering_id
+    }
     rects = {
         row["engineering_id"]: Rect(row["x"], row["y"], row["width"], row["height"])
         for row in plan.placement
@@ -422,7 +427,12 @@ def route_node_intersection_problems(plan: SemanticLayoutPlan) -> list[str]:
         connection_id = row["engineering_id"]
         source = bindings.get((connection_id, "source"))
         target = bindings.get((connection_id, "target"))
-        if source is None or target is None:
+        derived_tap = derived_taps.get(str(connection_id))
+        if derived_tap is not None:
+            source_id, target_id = derived_tap
+        elif source is not None and target is not None:
+            source_id, target_id = source.node_id, target.node_id
+        else:
             problems.append(
                 f"route {connection_id!r} has no resolved endpoint binding, so nobody can say "
                 "which nodes it ends on"
@@ -440,9 +450,9 @@ def route_node_intersection_problems(plan: SemanticLayoutPlan) -> list[str]:
             for node_id, box in rects.items():
                 if not _segment_crosses_rect_interior(start, end, box):
                     continue
-                if node_id == source.node_id and index in source_escape:
+                if node_id == source_id and index in source_escape:
                     continue
-                if node_id == target.node_id and index in target_escape:
+                if node_id == target_id and index in target_escape:
                     continue
                 problems.append(
                     f"route {connection_id!r} segment {index} ({start} -> {end}) crosses node "

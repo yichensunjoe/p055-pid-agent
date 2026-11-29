@@ -373,7 +373,7 @@ class CadPrimitive:
                 return None
             height = max(self.height * abs(self.transform.scale), 1e-6)
             x, y = self.points[0]
-            return (x, y - height, x + height, y + height * 0.2)
+            return (x, y - height * 0.2, x + height, y + height)
         points = self.curve_points(curve_segments)
         if not points:
             return None

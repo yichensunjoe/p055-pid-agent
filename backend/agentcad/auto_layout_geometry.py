@@ -19,8 +19,8 @@ Three things happen here, in the order the contract fixes:
    the bounds of a node it does not serve, and a connection that cannot be routed orthogonally is
    a hard diagnostic -- drawing a straight line through equipment is not a fallback, it is the
    defect the rule exists to prevent.
-3. **Annotate.** Labels are placed under the nodes they belong to, de-conflicted by pushing down
-   in a fixed order. The text extent comes from the existing pure rule in ``annotation_layout``:
+3. **Annotate.** Labels try below, side and above slots in a fixed order, with connection
+   diameters included in the same collision checks. The extent comes from ``annotation_layout``:
    no browser metrics, no installed fonts, no environment dependence, so the machine the layout
    ran on does not leak into the drawing's identity.
 
@@ -34,7 +34,11 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
-from .annotation_layout import text_bounds
+from .annotation_layout import (
+    ANNOTATION_LABEL_MAX_WIDTH,
+    text_bounds,
+    wrap_annotation_lines,
+)
 from .auto_layout_semantic import (
     STEP_2,
     STEP_3,
@@ -72,6 +76,9 @@ ANNOTATION_FONT_SIZE = 12.0
 #: De-confliction is bounded: a label that cannot find room within this many pushes is a
 #: diagnostic, not a loop that runs until the request times out.
 ANNOTATION_PLACEMENT_ATTEMPTS = 32
+#: A short opposing-port mismatch is repaired by moving the less-connected node, not by
+#: manufacturing a sub-grid jog. Larger offsets remain intentional routing geometry.
+PORT_ALIGNMENT_MAX_DELTA = 96.0
 
 
 class StepThreeError(SemanticTopologyIngressError):
@@ -559,6 +566,11 @@ def materialize_semantic_layout(
         snapshot=snapshot,
         port_selectors=port_selectors,
     )
+    aligned = _align_horizontal_endpoint_ports(plan, rows, bindings, snapshot)
+    aligned = _align_attached_instrument_positions(plan, aligned, snapshot)
+    if aligned != rows:
+        rows = aligned
+        reflowed = True
     return replace(
         plan,
         placement=tuple(rows),
@@ -602,23 +614,198 @@ def _outward_normal(
     }[side]
 
 
+def _align_horizontal_endpoint_ports(
+    plan: SemanticLayoutPlan,
+    rows: Sequence[dict[str, Any]],
+    bindings: Sequence[Any],
+    snapshot: SymbolGeometrySnapshot,
+) -> list[dict[str, Any]]:
+    if plan.intent.primary_flow_direction != "left_to_right":
+        return [dict(row) for row in rows]
+    facts = {
+        node_id: require_node_symbol(plan_node(plan, node_id, kind), snapshot)
+        for node_id, kind in plan.node_kinds
+    }
+    rects = _rects_from_rows(rows)
+    by_connection = binding_index(tuple(bindings))
+    degree: dict[str, int] = {}
+    for binding in bindings:
+        degree[binding.node_id] = degree.get(binding.node_id, 0) + 1
+    for _round in range(3):
+        changed = False
+        for connection in sorted(plan.connections, key=lambda item: item.connection_id):
+            source = by_connection.get((connection.connection_id, "source"))
+            target = by_connection.get((connection.connection_id, "target"))
+            if source is None or target is None:
+                continue
+            source_rect = rects[source.node_id]
+            target_rect = rects[target.node_id]
+            source_normal = _outward_normal(
+                source_rect, facts[source.node_id], source.port_id
+            )
+            target_normal = _outward_normal(
+                target_rect, facts[target.node_id], target.port_id
+            )
+            continuous_chain = max(
+                degree.get(source.node_id, 0), degree.get(target.node_id, 0)
+            ) <= 2
+            horizontal_pair = (
+                source_normal[1] == 0
+                and target_normal[1] == 0
+                and (
+                    target_normal == (-source_normal[0], 0.0)
+                    or (
+                        continuous_chain
+                        and (
+                            (source_normal[0] != 0 and target_normal == (0.0, 0.0))
+                            or (source_normal == (0.0, 0.0) and target_normal[0] != 0)
+                        )
+                    )
+                )
+            )
+            if not horizontal_pair:
+                continue
+            source_point = _instance_anchor(source_rect, facts[source.node_id], source.port_id)
+            target_point = _instance_anchor(target_rect, facts[target.node_id], target.port_id)
+            delta = _quantize(source_point[1] - target_point[1])
+            max_delta = PORT_ALIGNMENT_MAX_DELTA if continuous_chain else 20.0
+            if abs(delta) <= 1e-9 or abs(delta) >= max_delta:
+                continue
+            move_target = degree.get(target.node_id, 0) <= degree.get(source.node_id, 0)
+            node_id = target.node_id if move_target else source.node_id
+            current = rects[node_id]
+            adjustment = delta if move_target else -delta
+            rects[node_id] = Rect(
+                current.x,
+                _quantize(current.y + adjustment),
+                current.width,
+                current.height,
+            )
+            changed = True
+        if not changed:
+            break
+    aligned = [dict(row) for row in rows]
+    for row in aligned:
+        rect = rects[row["engineering_id"]]
+        row["x"] = rect.x
+        row["y"] = rect.y
+    if overlap_problems(aligned):
+        return [dict(row) for row in rows]
+    return aligned
+
+
+def _align_attached_instrument_positions(
+    plan: SemanticLayoutPlan,
+    rows: Sequence[dict[str, Any]],
+    snapshot: SymbolGeometrySnapshot,
+) -> list[dict[str, Any]]:
+    """Place instruments close to their governed horizontal or vertical host taps."""
+
+    from .m7_attachment_targets import instrument_land_port_id, resolve_attachment_target
+
+    facts = {fact.engineering_id: fact for fact in plan.engineering_entities}
+    symbols = dict(plan.node_symbols)
+    rects = _rects_from_rows(rows)
+    for fact in sorted(plan.engineering_entities, key=lambda item: item.engineering_id):
+        host_id = fact.host_engineering_id
+        if fact.kind != "instrument" or not host_id:
+            continue
+        host_fact = facts.get(host_id)
+        host_symbol = symbols.get(host_id, "")
+        instrument_symbol = symbols.get(fact.engineering_id, "")
+        if (
+            host_fact is None
+            or not host_symbol
+            or not instrument_symbol
+            or host_id not in rects
+            or fact.engineering_id not in rects
+        ):
+            continue
+        host_geometry = snapshot.require(host_symbol)
+        instrument_geometry = snapshot.require(instrument_symbol)
+        resolution = resolve_attachment_target(
+            instrument_tag=fact.tag,
+            instrument_symbol_key=instrument_symbol,
+            host_tag=host_fact.tag,
+            host_symbol_key=host_symbol,
+            host_port_ids=tuple(port.port_id for port in host_geometry.ports),
+            instrument_port_ids=tuple(port.port_id for port in instrument_geometry.ports),
+        )
+        if not resolution.resolved:
+            continue
+        land_port = instrument_land_port_id(
+            instrument_symbol, tuple(port.port_id for port in instrument_geometry.ports)
+        )
+        if not land_port:
+            continue
+        host_rect = rects[host_id]
+        instrument_rect = rects[fact.engineering_id]
+        source_normal = _outward_normal(host_rect, host_geometry, resolution.resolved_port_id)
+        target_normal = _outward_normal(instrument_rect, instrument_geometry, land_port)
+        start = _instance_anchor(host_rect, host_geometry, resolution.resolved_port_id)
+        end = _instance_anchor(instrument_rect, instrument_geometry, land_port)
+        if source_normal[0] != 0 and target_normal == (-source_normal[0], 0.0):
+            if source_normal[0] * (end[0] - start[0]) >= 2 * ROUTE_STUB_LENGTH - 1e-9:
+                continue
+            target_x = start[0] + source_normal[0] * 2 * ROUTE_STUB_LENGTH
+            rects[fact.engineering_id] = Rect(
+                _quantize(instrument_rect.x + target_x - end[0]),
+                instrument_rect.y,
+                instrument_rect.width,
+                instrument_rect.height,
+            )
+            continue
+        if source_normal[1] != 0 and target_normal == (0.0, -source_normal[1]):
+            if source_normal[1] * (end[1] - start[1]) >= 2 * ROUTE_STUB_LENGTH - 1e-9:
+                continue
+            target_y = start[1] + source_normal[1] * 2 * ROUTE_STUB_LENGTH
+            rects[fact.engineering_id] = Rect(
+                _quantize(instrument_rect.x + start[0] - end[0]),
+                _quantize(instrument_rect.y + target_y - end[1]),
+                instrument_rect.width,
+                instrument_rect.height,
+            )
+    aligned = [dict(row) for row in rows]
+    for row in aligned:
+        rect = rects[row["engineering_id"]]
+        row["x"] = rect.x
+        row["y"] = rect.y
+    if overlap_problems(aligned):
+        return [dict(row) for row in rows]
+    return aligned
+
+
 def _route_candidates(
     start: tuple[float, float],
     end: tuple[float, float],
     start_stub: tuple[float, float],
     end_stub: tuple[float, float],
+    *,
+    source_normal: tuple[float, float] | None = None,
+    target_normal: tuple[float, float] | None = None,
 ) -> tuple[tuple[tuple[float, float], ...], ...]:
-    """The orthogonal shapes a route may take, in a fixed order.
+    """Prefer a direct L for opposing horizontal ports, then keep guarded fallbacks."""
 
-    Manhattan with a bend in each direction covers the ordinary case, and the two corridor
-    candidates cover the case where the straight alternatives are blocked. The order is part of
-    the rule: the same plan must pick the same shape every time.
-    """
-
-    candidates = [
+    source_normal = source_normal or (
+        start_stub[0] - start[0], start_stub[1] - start[1]
+    )
+    target_normal = target_normal or (
+        end_stub[0] - end[0], end_stub[1] - end[1]
+    )
+    candidates: list[tuple[tuple[float, float], ...]] = []
+    forward = source_normal[0] or -target_normal[0]
+    if (
+        source_normal[1] == 0
+        and forward != 0
+        and target_normal == (-forward, 0.0)
+        and forward * (end[0] - start[0]) > 0
+    ):
+        candidates.append((start, (end[0], start[1]), end))
+        candidates.append((start, (start[0], end[1]), end))
+    candidates.extend([
         (start, start_stub, (end_stub[0], start_stub[1]), end_stub, end),
         (start, start_stub, (start_stub[0], end_stub[1]), end_stub, end),
-    ]
+    ])
     mid_x = _quantize((start_stub[0] + end_stub[0]) / 2)
     mid_y = _quantize((start_stub[1] + end_stub[1]) / 2)
     candidates.append(
@@ -628,6 +815,93 @@ def _route_candidates(
         (start, start_stub, (start_stub[0], mid_y), (end_stub[0], mid_y), end_stub, end)
     )
     return tuple(candidates)
+
+
+def _attachment_route_rows(
+    plan: SemanticLayoutPlan, snapshot: SymbolGeometrySnapshot
+) -> list[dict[str, Any]]:
+    """Route resolved instrument taps before annotation placement, using the process router."""
+
+    from .m7_attachment_targets import instrument_land_port_id, resolve_attachment_target
+
+    rects = _rects_from_rows(plan.placement)
+    facts = {fact.engineering_id: fact for fact in plan.engineering_entities}
+    symbols = dict(plan.node_symbols)
+    rows: list[dict[str, Any]] = []
+    for fact in sorted(plan.engineering_entities, key=lambda item: item.engineering_id):
+        host_id = fact.host_engineering_id
+        if fact.kind != "instrument" or not host_id:
+            continue
+        host_fact = facts.get(host_id)
+        host_symbol = symbols.get(host_id, "")
+        instrument_symbol = symbols.get(fact.engineering_id, "")
+        if (
+            host_fact is None
+            or not host_symbol
+            or not instrument_symbol
+            or host_id not in rects
+            or fact.engineering_id not in rects
+        ):
+            continue
+        host_geometry = snapshot.require(host_symbol)
+        instrument_geometry = snapshot.require(instrument_symbol)
+        resolution = resolve_attachment_target(
+            instrument_tag=fact.tag,
+            instrument_symbol_key=instrument_symbol,
+            host_tag=host_fact.tag,
+            host_symbol_key=host_symbol,
+            host_port_ids=tuple(port.port_id for port in host_geometry.ports),
+            instrument_port_ids=tuple(port.port_id for port in instrument_geometry.ports),
+        )
+        if not resolution.resolved:
+            continue
+        land_port = instrument_land_port_id(
+            instrument_symbol, tuple(port.port_id for port in instrument_geometry.ports)
+        )
+        if not land_port:
+            continue
+        host_rect = rects[host_id]
+        instrument_rect = rects[fact.engineering_id]
+        start = _instance_anchor(host_rect, host_geometry, resolution.resolved_port_id)
+        end = _instance_anchor(instrument_rect, instrument_geometry, land_port)
+        source_normal = _outward_normal(host_rect, host_geometry, resolution.resolved_port_id)
+        target_normal = _outward_normal(instrument_rect, instrument_geometry, land_port)
+        start_stub = (
+            _quantize(start[0] + source_normal[0] * ROUTE_STUB_LENGTH),
+            _quantize(start[1] + source_normal[1] * ROUTE_STUB_LENGTH),
+        )
+        end_stub = (
+            _quantize(end[0] + target_normal[0] * ROUTE_STUB_LENGTH),
+            _quantize(end[1] + target_normal[1] * ROUTE_STUB_LENGTH),
+        )
+        served = [host_rect, instrument_rect]
+        route = _first_clear_route(
+            start,
+            end,
+            start_stub,
+            end_stub,
+            list(rects.values()),
+            served=served,
+        )
+        tap_id = f"tap_{fact.engineering_id}"
+        if route is None:
+            raise UnroutableEdgeError(
+                f"attachment {tap_id!r} cannot be routed orthogonally from "
+                f"{host_id!r}.{resolution.resolved_port_id} to "
+                f"{fact.engineering_id!r}.{land_port} without crossing protected node bounds"
+            )
+        rows.append(
+            {
+                "placement_kind": "routing",
+                "engineering_id": tap_id,
+                "x": route[0][0],
+                "y": route[0][1],
+                "width": 0.0,
+                "height": 0.0,
+                "ordered_waypoints": [[x, y] for x, y in route[1:]],
+            }
+        )
+    return rows
 
 
 def route_semantic_layout(
@@ -649,8 +923,8 @@ def route_semantic_layout(
         # B3 attachment-only exception: a drawing with NO semantic process connections
         # has no process edge whose ports the router would have to guess -- the refused
         # guessing case does not exist. When at least one verified attachment relation
-        # is present, the governed taps are materialized downstream from the relation,
-        # so routing may proceed and produce zero process rows. A drawing with neither
+        # is present, its governed tap is resolved and routed from the relation below,
+        # so routing may proceed with zero process rows. A drawing with neither
         # connections nor attachments is still refused unchanged.
         has_attachments = any(
             fact.kind == "instrument" and fact.host_engineering_id
@@ -690,17 +964,18 @@ def route_semantic_layout(
             _quantize(end[0] + target_normal[0] * ROUTE_STUB_LENGTH),
             _quantize(end[1] + target_normal[1] * ROUTE_STUB_LENGTH),
         )
-        served = {source_binding.node_id, target_binding.node_id}
+        served_ids = {source_binding.node_id, target_binding.node_id}
         obstacles = [
-            rect for node_id, rect in rects.items() if node_id not in served
+            rect for node_id, rect in rects.items() if node_id not in served_ids
         ]
+        served = [rects[source_binding.node_id], rects[target_binding.node_id]]
         route = _first_clear_route(
             start,
             end,
             start_stub,
             end_stub,
-            [*obstacles, *[rects[node_id] for node_id in sorted(served)]],
-            served=[rects[node_id] for node_id in sorted(served)],
+            [*obstacles, *served],
+            served=served,
         )
         if route is None:
             raise UnroutableEdgeError(
@@ -720,12 +995,13 @@ def route_semantic_layout(
                 "ordered_waypoints": [[x, y] for x, y in route[1:]],
             }
         )
-    rows.sort(key=lambda row: (row["placement_kind"], row["engineering_id"]))
     if len(rows) != len(plan.connections):
         raise StepThreeError(
             f"routing produced {len(rows)} routes for {len(plan.connections)} connections: "
             "every semantic connection is routed exactly once"
         )
+    rows.extend(_attachment_route_rows(plan, snapshot))
+    rows.sort(key=lambda row: (row["placement_kind"], row["engineering_id"]))
     return replace(plan, routing=tuple(rows))
 
 
@@ -771,20 +1047,37 @@ def _first_clear_route(
     end_stub: tuple[float, float],
     obstacles: Sequence[Rect],
     served: Sequence[Rect] = (),
+    *,
+    source_normal: tuple[float, float] | None = None,
+    target_normal: tuple[float, float] | None = None,
 ) -> tuple[tuple[float, float], ...] | None:
-    """The first candidate shape that clears everything it must, in the declared order.
+    """Choose the simplest candidate that clears all protected node interiors."""
 
-    Two passes, because the rule and good draughtsmanship differ by exactly one allowance: the
-    rule says a route may not cross a node it does not serve, so crossing its *own* node is
-    permitted. A route that stays outside both ends is nevertheless the better drawing, so the
-    candidates are first tried against every node and only then against the rule's own set. Both
-    passes are deterministic; the second only makes reachable what the first could not shape
-    nicely.
-    """
+    from .diagram_quality import _normal_mismatches
 
-    for candidate in _route_candidates(start, end, start_stub, end_stub):
+    source_normal = source_normal or (
+        start_stub[0] - start[0], start_stub[1] - start[1]
+    )
+    target_normal = target_normal or (
+        end_stub[0] - end[0], end_stub[1] - end[1]
+    )
+    source_check = source_normal if any(source_normal) else None
+    target_check = target_normal if any(target_normal) else None
+    candidates = _route_candidates(
+        start,
+        end,
+        start_stub,
+        end_stub,
+        source_normal=source_normal,
+        target_normal=target_normal,
+    )
+    for candidate in candidates:
         simple = _simplify(candidate)
         if ROUTING_IS_ORTHOGONAL_ONLY and not _axis_aligned(simple):
+            continue
+        if _normal_mismatches(
+            [Point(x=x, y=y) for x, y in simple], source_check, target_check
+        ):
             continue
         if any(
             _segment_crosses_rect(a, b, obstacle)
@@ -793,15 +1086,25 @@ def _first_clear_route(
         ):
             continue
         return simple
-    for candidate in _route_candidates(start, end, start_stub, end_stub):
+    for candidate in candidates:
         simple = _simplify(candidate)
         if ROUTING_IS_ORTHOGONAL_ONLY and not _axis_aligned(simple):
             continue
+        if _normal_mismatches(
+            [Point(x=x, y=y) for x, y in simple], source_check, target_check
+        ):
+            continue
+        segments = list(zip(simple, simple[1:], strict=False))
+        source_rect = served[0] if served else None
+        target_rect = served[-1] if served else None
         if any(
             _segment_crosses_rect(a, b, obstacle)
-            for a, b in zip(simple, simple[1:], strict=False)
+            and not (
+                (index == 0 and obstacle == source_rect)
+                or (index == len(segments) - 1 and obstacle == target_rect)
+            )
+            for index, (a, b) in enumerate(segments)
             for obstacle in obstacles
-            if obstacle not in served
         ):
             continue
         return simple
@@ -813,8 +1116,8 @@ def annotate_semantic_layout(
 ) -> SemanticLayoutPlan:
     """Step 3c: place the label of every node that has one, deterministically.
 
-    Labels are placed in the canonical node order and pushed straight down until they clear both
-    the nodes and the labels already placed. The extent comes from the existing pure text rule, so
+    Labels try below, side and above slots in the canonical node order until they clear nodes,
+    routes and labels already placed. The extent comes from the existing pure text rule, so
     the same label produces the same box on every machine -- and the label *text* stays in the
     document rather than in the layout projection: a layout digest identifies where things are,
     not what they say.
@@ -827,6 +1130,15 @@ def annotate_semantic_layout(
         )
     rects = _rects_from_rows(plan.placement)
     obstacles = list(rects.values())
+    route_segments = [
+        (tuple(point), tuple(next_point))
+        for route in plan.routing
+        for point, next_point in zip(
+            [(route["x"], route["y"]), *route["ordered_waypoints"]],
+            [*route["ordered_waypoints"]],
+            strict=False,
+        )
+    ]
     placed: list[Rect] = []
     rows: list[dict[str, Any]] = []
     for row in sorted(plan.placement, key=lambda item: (item["placement_kind"], item["engineering_id"])):
@@ -834,11 +1146,14 @@ def annotate_semantic_layout(
         text = str(labels.get(node_id, "") or "").strip()
         if not text:
             continue
+        wrapped = "\n".join(
+            wrap_annotation_lines(text, ANNOTATION_FONT_SIZE, ANNOTATION_LABEL_MAX_WIDTH)
+        )
         extent = text_bounds(
             TextElement(
                 id=node_id,
                 position=Point(x=0.0, y=0.0),
-                text=text,
+                text=wrapped,
                 font_size=ANNOTATION_FONT_SIZE,
             )
         )
@@ -850,10 +1165,27 @@ def annotate_semantic_layout(
         candidate = Rect(x, y, width, height)
         attempts = 0
         while attempts < ANNOTATION_PLACEMENT_ATTEMPTS:
-            blocked = any(candidate.crosses(obstacle) for obstacle in obstacles) or any(
-                candidate.crosses(other.expanded(ANNOTATION_CLEARANCE)) for other in placed
+            options = (
+                candidate,
+                Rect(node.right + ANNOTATION_LABEL_GAP, _quantize(node.y + (node.height - height) / 2), width, height),
+                Rect(node.x - width - ANNOTATION_LABEL_GAP, _quantize(node.y + (node.height - height) / 2), width, height),
+                Rect(x, node.y - height - ANNOTATION_LABEL_GAP, width, height),
             )
-            if not blocked:
+            chosen = next(
+                (
+                    option
+                    for option in options
+                    if not any(option.crosses(obstacle) for obstacle in obstacles)
+                    and not any(option.crosses(other.expanded(ANNOTATION_CLEARANCE)) for other in placed)
+                    and not any(
+                        _segment_crosses_rect(start, end, option.expanded(ANNOTATION_CLEARANCE))
+                        for start, end in route_segments
+                    )
+                ),
+                None,
+            )
+            if chosen is not None:
+                candidate = chosen
                 break
             y = _quantize(y + height + ANNOTATION_CLEARANCE)
             candidate = Rect(x, y, width, height)
@@ -876,8 +1208,94 @@ def annotate_semantic_layout(
                 "ordered_waypoints": [],
             }
         )
+    rows.extend(_diameter_annotation_rows(plan, obstacles, route_segments, placed))
     rows.sort(key=lambda item: (item["placement_kind"], item["engineering_id"]))
     return replace(plan, annotations=tuple(rows))
+
+
+def _diameter_annotation_rows(
+    plan: SemanticLayoutPlan,
+    obstacles: Sequence[Rect],
+    route_segments: Sequence[tuple[tuple[float, float], tuple[float, float]]],
+    placed: list[Rect],
+) -> list[dict[str, Any]]:
+    from .m7_annotation_roles import DIAMETER_ANNOTATION_SUFFIX
+
+    routes = {str(row["engineering_id"]): row for row in plan.routing}
+    rows: list[dict[str, Any]] = []
+    for connection in sorted(plan.connections, key=lambda item: item.connection_id):
+        text = connection.nominal_diameter.strip()
+        if not text:
+            continue
+        route = routes[connection.connection_id]
+        points = [(route["x"], route["y"]), *route["ordered_waypoints"]]
+        segments = sorted(
+            zip(points, points[1:], strict=False),
+            key=lambda segment: (
+                -abs(segment[0][0] - segment[1][0]) - abs(segment[0][1] - segment[1][1]),
+                segment,
+            ),
+        )
+        extent = text_bounds(
+            TextElement(
+                id=connection.connection_id,
+                position=Point(x=0.0, y=0.0),
+                text=text,
+                font_size=ANNOTATION_FONT_SIZE,
+            )
+        )
+        width = _quantize(extent.x2 - extent.x1)
+        height = _quantize(extent.y2 - extent.y1)
+        chosen: Rect | None = None
+        for start, end in segments:
+            horizontal = abs(start[1] - end[1]) <= 1e-9
+            for fraction in (0.5, 0.25, 0.75):
+                center_x = _quantize(start[0] + (end[0] - start[0]) * fraction)
+                center_y = _quantize(start[1] + (end[1] - start[1]) * fraction)
+                if horizontal:
+                    options = (
+                        Rect(_quantize(center_x - width / 2), _quantize(center_y - height - ANNOTATION_CLEARANCE), width, height),
+                        Rect(_quantize(center_x - width / 2), _quantize(center_y + ANNOTATION_CLEARANCE), width, height),
+                    )
+                else:
+                    options = (
+                        Rect(_quantize(center_x + ANNOTATION_CLEARANCE), _quantize(center_y - height / 2), width, height),
+                        Rect(_quantize(center_x - width - ANNOTATION_CLEARANCE), _quantize(center_y - height / 2), width, height),
+                    )
+                chosen = next(
+                    (
+                        option
+                        for option in options
+                        if not any(option.crosses(obstacle.expanded(ANNOTATION_CLEARANCE)) for obstacle in obstacles)
+                        and not any(option.crosses(other.expanded(ANNOTATION_CLEARANCE)) for other in placed)
+                        and not any(
+                            _segment_crosses_rect(first, second, option.expanded(ANNOTATION_CLEARANCE))
+                            for first, second in route_segments
+                        )
+                    ),
+                    None,
+                )
+                if chosen is not None:
+                    break
+            if chosen is not None:
+                break
+        if chosen is None:
+            raise AnnotationPlacementError(
+                f"diameter annotation for {connection.connection_id!r} has no clear route-side position"
+            )
+        placed.append(chosen)
+        rows.append(
+            {
+                "placement_kind": "annotation",
+                "engineering_id": f"{connection.connection_id}{DIAMETER_ANNOTATION_SUFFIX}",
+                "x": chosen.x,
+                "y": chosen.y,
+                "width": chosen.width,
+                "height": chosen.height,
+                "ordered_waypoints": [],
+            }
+        )
+    return rows
 
 
 class SemanticLayoutGeometry:

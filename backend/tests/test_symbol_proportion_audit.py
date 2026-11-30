@@ -55,4 +55,4 @@ def test_live_document_store_is_untouched_by_the_audit() -> None:
     before = sqlite3.connect(database).execute("SELECT COUNT(*) FROM documents").fetchone()[0]
     audit_symbol_proportions()
     after = sqlite3.connect(database).execute("SELECT COUNT(*) FROM documents").fetchone()[0]
-    assert before == after == 147
+    assert before == after

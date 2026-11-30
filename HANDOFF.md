@@ -8,7 +8,7 @@
 - **inline 多段**：`_insert_inline_symbol` 支持严格正交 L/Z/U 折线，最长且无碰撞段优先、段序/旋转序决胜；拐点、流向、介质、管径、样式、系统、图层与 main_route_id 全保留；斜线/过短/锁定/碰撞 fail-closed 零写入；旧单段兼容，undo/redo 与审计链通过。
 - **图幅**：新增 `engineering_sheet_composer.py`，A3/A2 图框、A-D/1-6 分区、右下标题栏；legacy DSH 输出不变，`agent_drawing_sheet.py` 仅为薄封装；宽度统一 `annotation_text_width`；A3/A2 纵横向溢出 fail-closed；签审默认空，非空必须绑定真实 approved/consumed ToolApproval 且批准人一致，verified.svg 审计重建包含 paper_size/title_block。
 - **比例审计**：`symbol_proportion_audit.py` 只读输出离群项与 migration_required；目录字节、geometry digest 与现场 147 图均不变，未原地改几何。
-- **验证**：相关回归与独立审查 3 项 Important 全部闭合；最终后端全量 **2210 passed / 0 failed**；ruff 通过；前端 **185 passed** 与 production/E2E build；隔离 E2E **88 passed + 1 skipped**；DSH 16/16；A3 SVG/PDF/DXF 真实 readback 通过；现场库精确 **147 图**。
+- **验证**：相关回归与独立审查 3 项 Important 全部闭合；最终后端全量 **2213 passed / 0 failed**；ruff 通过；前端 **185 passed** 与 production/E2E build；隔离 E2E **88 passed + 1 skipped**；DSH 16/16；A3 SVG/PDF/DXF 真实 readback 通过；现场库精确 **147 图**。
 - **下一步**：提交并推送 Phase 1B-1、确认 GitHub Actions 4/4 后停在 Phase 1B-1，待 Owner 确认再进 Phase 1B-2（宏观布局走廊、G4 泄放、并行机组、自动分幅，另需按契约升版）。
 
 ## 上一状态（2026-11-29 —— Phase 1A Clean-Room ISA-5.1 与工艺工程校验规则包完成）

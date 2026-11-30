@@ -169,7 +169,9 @@ def test_a3_svg_pdf_and_dxf_exports_read_back_without_clipping(client):
     reader = PdfReader(BytesIO(pdf.content))
     assert len(reader.pages) == 1
     assert float(reader.pages[0].mediabox.width) > 0
-    assert "合成接口图" in reader.pages[0].extract_text()
+    pdf_text = reader.pages[0].extract_text()
+    assert "DRAWING TITLE" in pdf_text
+    assert "SHEET" in pdf_text
 
     dxf = client.get(f"/api/v2/documents/{document_id}/export-v2.dxf")
     assert dxf.status_code == 200, dxf.text

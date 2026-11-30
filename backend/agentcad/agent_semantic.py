@@ -16,6 +16,7 @@ from .agent_semantic_models import (
     SemanticOperation,
     SemanticTransaction,
 )
+from .annotation_layout import relocate_replaced_symbol_annotations
 from .history_diff import build_history_details
 from .models import (
     AddElementOperation,
@@ -511,6 +512,8 @@ class SemanticTransactionCompiler:
             UpdateElementOperation(element_id=connector_id, patch=patch)
             for connector_id, patch in connector_patches.items()
         )
+        working = self.service._stage_mutation(document, result)
+        result.extend(relocate_replaced_symbol_annotations(self.service, working, current.id))
         return result
 
     def _delete_element(

@@ -2,6 +2,13 @@
 
 > 按问题关键词检索，不默认通读、非每轮必写、不双写。只记录会复发且已有验证结论的问题，优先固化为测试或代码；跨项目共享仅写短摘要和来源链接。历史条目与“待同步”字样为当时记录，不产生当前同步义务。
 
+## 2026-11-30 · 局部 replace 只在真实碰撞时动标注，图幅导出必须同时防纵横向溢出（E001-流程图引擎）
+
+- 场景：替换符号尺寸变化导致标注压线。初版“候选优化”即使无碰撞也移动标签，破坏既有操作序列；virtual label 的质量测量认 override，但 SVG 不读 override；A3/A2 只查纵向会放过横向超宽。
+- 结论做法：先测当前标注碰撞分数，非零才做 8 方位+短引线局部重定位；override 坐标按元素 translate/rotate/scale 逆变换进入 SVG；图幅对内容最大 x/y 都 fail-closed；签审非空必须绑定真实 approved/consumed ToolApproval 且批准人一致。
+- 验证：无碰撞 replace 保持原操作序列，碰撞场景零 ANNOTATION_OVERLAP 且 ≥98；SVG 与测量同位置；A3/A2 纵横向溢出均有负例，三格式 readback 通过。
+- 适用场景：局部编辑后的标注修复、虚拟标签渲染一致性、标准图幅与签审治理。
+
 ## 2026-11-29 · 新增 validator 要走显式 M4 增量，不改冻结 release 前提（E001-流程图引擎）
 
 - 场景：Phase 1A 新增 process-engineering validator 与 7 条规则。直接加入规则目录会改变 M4 manifest、validators_run 与 quality-harness 审核快照；若默认加入 required_validators，还会改变历史 release policy。

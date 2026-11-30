@@ -32,6 +32,10 @@ class AgentDrawingRequest(StrictModel):
     interfaces: list[DrawingInterface]
     pipe_notes: dict[str, str] = Field(default_factory=dict)
     dry_run: bool = False
+    #: Optional engineering frame; legacy DSH output is unchanged when omitted.
+    paper_size: Literal["A3", "A2"] | None = None
+    #: Real title-block values only. Approval slots stay empty unless a human supplied them.
+    title_block: dict[str, str] = Field(default_factory=dict)
 
 
 def drawing_guide() -> dict[str, Any]:

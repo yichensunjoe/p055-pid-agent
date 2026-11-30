@@ -518,3 +518,106 @@ def test_annotation_out_of_bounds_is_a_visible_quality_error() -> None:
     )
     report = analyze_diagram_quality(document, SymbolRegistry())
     assert any(issue.code == "ANNOTATION_OUT_OF_BOUNDS" for issue in report.issues)
+
+
+def test_replace_symbol_relocates_only_the_replaced_symbol_label(tmp_path) -> None:
+    from agentcad.agent_semantic import SemanticTransactionCompiler
+    from agentcad.agent_semantic_models import ReplaceSymbolOperation
+    from agentcad.models import (
+        AddElementOperation,
+        CreateDocumentRequest,
+        Point,
+        SymbolElement,
+        TransactionRequest,
+    )
+
+    service = DocumentService(SQLiteDocumentStore(tmp_path / "replace-label.db"), SymbolRegistry())
+    document = service.create_document(CreateDocumentRequest(name="replace label"))
+    target = SymbolElement(
+        id="target", symbol_key="ball_valve", position=Point(x=100, y=100),
+        width=80, height=50, label="LONG TARGET NAME", properties={"tag": "LONG TARGET NAME"},
+    )
+    other = SymbolElement(
+        id="other", symbol_key="gate_valve", position=Point(x=190, y=175),
+        width=60, height=50, label="OTHER",
+    )
+    service.apply_transaction(
+        document.id,
+        TransactionRequest(
+            expected_revision=0,
+            operations=[AddElementOperation(element=target), AddElementOperation(element=other)],
+        ),
+    )
+    document = service.get_document(document.id)
+    operations = SemanticTransactionCompiler(service)._replace_symbol(
+        document,
+        ReplaceSymbolOperation(
+            element_id="target", symbol_key="horizontal_vessel", preserve_size=False
+        ),
+        0,
+    )
+    working = service._stage_mutation(document, operations)
+    quality = measure_annotation_quality(working, service.symbols)
+    assert quality.text_symbol_overlaps == 0
+    assert quality.text_text_overlaps == 0
+    assert quality.out_of_bounds_annotation_count == 0
+    from agentcad.drafting_engine import DraftingEngine
+
+    assert DraftingEngine(service).report_document(working).score >= 98
+    other_after = next(item for item in working.elements if item.id == "other")
+    assert other_after.position == other.position
+    assert other_after.width == other.width
+    assert other_after.height == other.height
+
+
+def test_svg_renderer_honours_the_replaced_virtual_label_override(tmp_path) -> None:
+    from agentcad.agent_semantic import SemanticTransactionCompiler
+    from agentcad.agent_semantic_models import ReplaceSymbolOperation
+    from agentcad.models import (
+        AddElementOperation,
+        CreateDocumentRequest,
+        Point,
+        SymbolElement,
+        TransactionRequest,
+    )
+    from agentcad.svg import render_svg
+
+    service = DocumentService(SQLiteDocumentStore(tmp_path / "replace-render.db"), SymbolRegistry())
+    document = service.create_document(CreateDocumentRequest(name="replace render"))
+    target = SymbolElement(
+        id="target", symbol_key="ball_valve", position=Point(x=100, y=100),
+        width=80, height=50, label="LONG TARGET NAME", properties={"tag": "LONG TARGET NAME"},
+    )
+    other = SymbolElement(
+        id="other", symbol_key="gate_valve", position=Point(x=190, y=175),
+        width=60, height=50, label="OTHER",
+    )
+    service.apply_transaction(
+        document.id,
+        TransactionRequest(
+            expected_revision=0,
+            operations=[AddElementOperation(element=target), AddElementOperation(element=other)],
+        ),
+    )
+    document = service.get_document(document.id)
+    operations = SemanticTransactionCompiler(service)._replace_symbol(
+        document,
+        ReplaceSymbolOperation(element_id="target", symbol_key="horizontal_vessel", preserve_size=False),
+        0,
+    )
+    working = service._stage_mutation(document, operations)
+    replacement = next(item for item in working.elements if item.id == "target")
+    assert "annotation_label_position" in replacement.metadata
+    svg = render_svg(working, service.symbols)
+    override = replacement.metadata["annotation_label_position"]
+    from math import cos, radians, sin
+
+    dx = override["x"] - replacement.position.x
+    dy = override["y"] - replacement.position.y
+    angle = radians(replacement.rotation)
+    sx = replacement.width / service.symbols.get(replacement.symbol_key).width
+    sy = replacement.height / service.symbols.get(replacement.symbol_key).height
+    expected_x = (dx * cos(angle) + dy * sin(angle)) / sx
+    expected_y = (-dx * sin(angle) + dy * cos(angle)) / sy
+    assert f'x="{expected_x:g}"' in svg
+    assert f'y="{expected_y:g}"' in svg

@@ -708,26 +708,23 @@ def test_inline_symbol_insertion_rejects_unsupported_route_without_write(
 
     settings = _nl_settings(tmp_path)
     service = build_service(settings)
-    document = service.create_document(CreateDocumentRequest(name="Rejected inline insertion"))
-    seeded = service.apply_transaction(
-        document.id,
-        TransactionRequest.model_validate(
-            {
-                "expected_revision": 0,
-                "operations": [
-                    {
-                        "op": "add_element",
-                        "element": {
-                            "id": "unsupported_main",
-                            "type": "connector",
-                            "points": points,
-                            "routing": "manual",
-                        },
-                    }
-                ],
-            }
-        ),
-    ).document
+    from agentcad.models import ConnectorElement, Document, Point
+    from agentcad.store import StoredDocument
+
+    seeded = Document(
+        id="doc_rejected_inline",
+        name="Rejected inline insertion",
+        revision=0,
+        elements=[
+            ConnectorElement(
+                id="unsupported_main",
+                points=[Point.model_validate(point) for point in points],
+                routing="manual",
+            )
+        ],
+    )
+    service.store.save(StoredDocument(document=seeded, undo_stack=[], redo_stack=[]))
+    document = seeded
     transaction = SemanticTransaction.model_validate(
         {
             "expected_revision": seeded.revision,

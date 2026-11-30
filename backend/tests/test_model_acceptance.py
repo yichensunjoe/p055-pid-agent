@@ -358,3 +358,30 @@ def test_acceptance_browser_ui_is_available(tmp_path: Path):
     assert response.status_code == 200
     assert "真实模型验收矩阵" in response.text
     assert "localStorage" in response.text
+
+
+def test_model_acceptance_replace_scenario_keeps_quality_above_98(tmp_path) -> None:
+    from agentcad.agent_semantic import SemanticTransactionCompiler
+    from agentcad.agent_semantic_models import ReplaceSymbolOperation
+    from agentcad.annotation_layout import measure_annotation_quality
+    from agentcad.drafting_engine import DraftingEngine
+    from agentcad.model_acceptance import _seed
+    from agentcad.service import DocumentService
+    from agentcad.store import SQLiteDocumentStore
+    from agentcad.symbols import SymbolRegistry
+
+    service = DocumentService(SQLiteDocumentStore(tmp_path / "matrix-replace.db"), SymbolRegistry())
+    document, _primary, _replacement = _seed(service, service.symbols)
+    operations = SemanticTransactionCompiler(service)._replace_symbol(
+        document,
+        ReplaceSymbolOperation(
+            element_id="target", symbol_key="horizontal_vessel", preserve_size=False
+        ),
+        0,
+    )
+    working = service._stage_mutation(document, operations)
+    assert next(item for item in working.elements if item.id == "target").symbol_key == "horizontal_vessel"
+    quality = measure_annotation_quality(working, service.symbols)
+    assert quality.text_symbol_overlaps == 0
+    assert quality.text_text_overlaps == 0
+    assert DraftingEngine(service).report_document(working).score >= 98

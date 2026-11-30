@@ -136,15 +136,22 @@ def _symbol_label_text(element: Element, registry: SymbolRegistry) -> TextElemen
         return None
     scale_x = element.width / definition.width
     scale_y = element.height / definition.height
-    return TextElement(
-        id=f"{element.id}::virtual-label",
-        position=Point(
+    override = element.metadata.get("annotation_label_position")
+    anchor = element.metadata.get("annotation_label_anchor", "middle")
+    position = (
+        Point.model_validate(override)
+        if isinstance(override, dict)
+        else Point(
             x=element.position.x + element.width / 2,
             y=element.position.y + element.height + 16 * scale_y,
-        ),
+        )
+    )
+    return TextElement(
+        id=f"{element.id}::virtual-label",
+        position=position,
         text=element.label,
         font_size=max(8.0, 12 * min(scale_x, scale_y)),
-        anchor="middle",
+        anchor=anchor,
         style=Style(
             stroke=element.style.stroke,
             opacity=element.style.opacity,
@@ -742,3 +749,142 @@ def polish_full_diagram_transaction(
         leader_line_ids=leader_line_ids,
     )
     return polished, metrics
+
+
+def relocate_replaced_symbol_annotations(
+    service: DocumentService,
+    working: Document,
+    symbol_id: str,
+) -> list[Operation]:
+    """Relocate only annotations attached to one replaced symbol.
+
+    The replacement has already been staged in ``working``. Close candidates are tried
+    before remote candidates, and every unrelated symbol, text and connector keeps its
+    identity and geometry. A remote label gets the existing deterministic leader-line
+    treatment; no full-document relayout is allowed here.
+    """
+
+    parent = next((item for item in working.elements if item.id == symbol_id), None)
+    if parent is None or parent.type != "symbol":
+        return []
+    attached = sorted(
+        (
+            item
+            for item in working.elements
+            if item.type == "text" and item.metadata.get("parent_element_id") == symbol_id
+        ),
+        key=lambda item: item.id,
+    )
+    virtual = _symbol_label_text(parent, service.symbols)
+    attached_ids = {item.id for item in attached}
+    if virtual is not None and not attached:
+        attached = [virtual]
+    if not attached:
+        return []
+
+    symbol_rects = [
+        rect.expanded(4)
+        for item in working.elements
+        if (rect := symbol_bounds(item)) is not None
+    ]
+    placed = [
+        text_bounds(item)
+        for item in working.elements
+        if item.type == "text" and item.id not in attached_ids
+    ]
+    connectors = [item for item in working.elements if item.type == "connector"]
+    operations: list[Operation] = []
+
+    for text in attached:
+        if _candidate_score(text, working, symbol_rects, placed, connectors) == 0:
+            placed.append(text_bounds(text))
+            continue
+        candidates = _parent_candidates(text, parent)
+        if not candidates:
+            continue
+        scored = [
+            (
+                _candidate_score(candidate, working, symbol_rects, placed, connectors),
+                index,
+                candidate,
+                remote,
+            )
+            for index, (candidate, remote) in enumerate(candidates)
+        ]
+        _, _, selected, remote = min(scored, key=lambda item: (item[0], item[1]))
+        moved = selected.position != text.position or selected.anchor != text.anchor
+        if not moved:
+            placed.append(text_bounds(text))
+            continue
+        leader_points = _leader_points(parent, selected) if remote else None
+        if text.metadata.get("virtual_symbol_label"):
+            update = UpdateElementOperation(
+                element_id=parent.id,
+                patch={
+                    "metadata": {
+                        **parent.metadata,
+                        "annotation_label_position": selected.position.model_dump(mode="json"),
+                        "annotation_label_anchor": selected.anchor,
+                    }
+                },
+            )
+            _apply(service, working, update)
+            operations.append(update)
+        else:
+            update = UpdateElementOperation(
+                element_id=text.id,
+                patch={
+                    "position": selected.position.model_dump(mode="json"),
+                    "anchor": selected.anchor,
+                },
+            )
+            _apply(service, working, update)
+            operations.append(update)
+        if leader_points is not None:
+            existing = sorted(
+                (
+                    item
+                    for item in working.elements
+                    if item.type == "line"
+                    and item.metadata.get("generated_by") == "annotation_layout"
+                    and item.metadata.get("text_element_id") == text.id
+                ),
+                key=lambda item: item.id,
+            )
+            if existing:
+                leader = existing[0]
+                update = UpdateElementOperation(
+                    element_id=leader.id,
+                    patch={
+                        "start": leader_points[0].model_dump(mode="json"),
+                        "end": leader_points[1].model_dump(mode="json"),
+                    },
+                )
+                _apply(service, working, update)
+                operations.append(update)
+            else:
+                leader = LineElement(
+                    id=_unique_id(working, f"{text.id}__leader"),
+                    start=leader_points[0],
+                    end=leader_points[1],
+                    layer_id=text.layer_id,
+                    system_id=text.system_id,
+                    style=Style(
+                        stroke=text.style.stroke,
+                        stroke_width=0.8,
+                        opacity=0.8,
+                        dash=[4, 3],
+                    ),
+                    metadata={
+                        "annotation_role": "leader_line",
+                        "parent_element_id": parent.id,
+                        "text_element_id": text.id,
+                        "generated_by": "annotation_layout",
+                    },
+                )
+                add = AddElementOperation(element=leader)
+                _apply(service, working, add)
+                operations.append(add)
+        placed.append(text_bounds(selected))
+
+    return operations

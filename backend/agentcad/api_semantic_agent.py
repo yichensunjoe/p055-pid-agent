@@ -888,6 +888,36 @@ def _raise_service_error(exc: Exception):
     raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+def _validate_title_block(service: DocumentService, request: AgentDrawingRequest) -> None:
+    slots = {
+        "project_name",
+        "drawing_number",
+        "revision",
+        "prepared_by",
+        "checked_by",
+        "reviewed_by",
+        "approved_by",
+        "approval_record_id",
+    }
+    unknown = sorted(set(request.title_block) - slots)
+    if unknown:
+        raise ValueError(f"标题栏包含未登记字段：{unknown}")
+    signatures = [
+        request.title_block.get(key, "").strip()
+        for key in ("prepared_by", "checked_by", "reviewed_by", "approved_by")
+    ]
+    if not any(signatures):
+        return
+    record_id = request.title_block.get("approval_record_id", "").strip()
+    if not record_id:
+        raise ValueError("签审内容必须绑定真实人工审批记录。")
+    approval = service.store.get_tool_approval(record_id)
+    if approval is None or approval.status not in {"approved", "consumed"} or not approval.resolved_by:
+        raise ValueError("签审批记录不存在或尚未由人工批准。")
+    if request.title_block.get("approved_by", "").strip() != approval.resolved_by:
+        raise ValueError("标题栏批准人与真实审批记录中的批准人不一致。")
+
+
 def _agent_drawing_quality(service: DocumentService, document: Document) -> dict[str, Any]:
     report = DraftingEngine(service).report_document(document)
     issues = [*report.gate.blockers, *report.gate.drawing_issues]
@@ -1047,6 +1077,7 @@ def create_semantic_agent_router(
         try:
             if not request.name.strip():
                 raise ValueError("请输入图纸名称。")
+            _validate_title_block(service, request)
             spec = check_drawing_intent(request)
             finalized = _finalize_spec_layout(spec, align_inline_flow=True)
             resolved = _resolved_spec_with_ports(spec, finalized)
@@ -1096,6 +1127,8 @@ def create_semantic_agent_router(
                         "guide_version": DRAWING_GUIDE_VERSION,
                         "interfaces": [item.model_dump(mode="json") for item in request.interfaces],
                         "pipe_notes": request.pipe_notes,
+                        "paper_size": request.paper_size,
+                        "title_block": request.title_block,
                     }
                 },
             ),
@@ -1144,6 +1177,8 @@ def create_semantic_agent_router(
                 task_id=evidence.get("task_id", ""),
                 interfaces=evidence.get("interfaces"),
                 pipe_notes=evidence.get("pipe_notes", {}),
+                paper_size=evidence.get("paper_size"),
+                title_block=evidence.get("title_block") or {},
                 spec=source.spec.model_dump(mode="json"),
             )
             spec = check_drawing_intent(request, full_sheet=full_sheet)

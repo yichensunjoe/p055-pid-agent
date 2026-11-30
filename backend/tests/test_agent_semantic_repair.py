@@ -117,11 +117,15 @@ def test_replace_symbol_preserves_connector_identity_and_rebinds_ports(tmp_path:
     )
     assert compiled.assessment.valid is True
     assert compiled.transaction is not None
-    assert [operation.op for operation in compiled.transaction.operations] == [
+    assert [operation.op for operation in compiled.transaction.operations][:3] == [
         "delete_element",
         "add_element",
         "update_element",
     ]
+    assert all(
+        operation.op == "update_element"
+        for operation in compiled.transaction.operations[3:]
+    )
 
     applied = service.apply_transaction(document.id, compiled.transaction)
     replacement = next(item for item in applied.document.elements if item.id == "source_valve")

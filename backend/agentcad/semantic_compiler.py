@@ -179,15 +179,18 @@ class SemanticTransactionCompiler(BaseSemanticTransactionCompiler):
                     suggestions=["为新阀门使用唯一位号，保持既有设备身份不变。"],
                 )
             )
-        if len(main.points) != 2 or not self._axis_aligned(main.points[0], main.points[1]):
+        if len(main.points) < 2 or any(
+            not self._axis_aligned(first, second)
+            for first, second in zip(main.points, main.points[1:], strict=False)
+        ):
             raise AgentCompileError(
                 _issue(
                     index=index,
                     operation=operation.op,
                     code="inline_route_not_supported",
-                    message="inline insertion v1 requires one horizontal or vertical straight segment",
+                    message="inline insertion requires strictly orthogonal route segments",
                     connector_id=main.id,
-                    suggestions=["先把目标整理为单条直线管段；不会退回整图重画。"],
+                    suggestions=["先把目标整理为正交折线；不会退回整图重画。"],
                 )
             )
         definition = self._symbol_definition(operation.symbol_key, operation, index, "symbol_key")
@@ -207,83 +210,109 @@ class SemanticTransactionCompiler(BaseSemanticTransactionCompiler):
 
         upstream_port = "out" if main.flow_direction == "reverse" else "in"
         downstream_port = "in" if main.flow_direction == "reverse" else "out"
-        source, target = main.points
-        center = Point(x=(source.x + target.x) / 2, y=(source.y + target.y) / 2)
         grid = max(5.0, document.canvas.grid_size)
         candidates = []
-        for rotation in (0.0, 90.0, 180.0, 270.0):
-            symbol = SymbolElement(
-                id=operation.element_id,
-                symbol_key=definition.key,
-                position=Point(x=center.x - definition.width / 2, y=center.y - definition.height / 2),
-                width=definition.width,
-                height=definition.height,
-                rotation=rotation,
-                label=operation.tag,
-                properties={"tag": operation.tag},
-                layer_id=main.layer_id,
-                system_id=main.system_id,
-                style=deepcopy(main.style),
-                name=operation.tag,
-                metadata={"engineering_id": operation.tag, "inline_inserted": True},
-            )
-            upstream_point = self.service._symbol_port_point(symbol, upstream_port)
-            downstream_point = self.service._symbol_port_point(symbol, downstream_port)
-            symbol = symbol.model_copy(
-                update={
-                    "position": Point(
-                        x=symbol.position.x + center.x - (upstream_point.x + downstream_point.x) / 2,
-                        y=symbol.position.y + center.y - (upstream_point.y + downstream_point.y) / 2,
-                    )
-                },
-                deep=True,
-            )
-            inserted_rect = _element_rect(symbol)
-            if inserted_rect is None:
-                continue
-            collision = False
-            for other in document.elements:
-                if other.id == main.id:
+        segments = list(zip(main.points, main.points[1:], strict=False))
+        for segment_index, (source, target) in enumerate(segments):
+            center = Point(x=(source.x + target.x) / 2, y=(source.y + target.y) / 2)
+            segment_length = abs(target.x - source.x) + abs(target.y - source.y)
+            for rotation_index, rotation in enumerate((0.0, 90.0, 180.0, 270.0)):
+                symbol = SymbolElement(
+                    id=operation.element_id,
+                    symbol_key=definition.key,
+                    position=Point(x=center.x - definition.width / 2, y=center.y - definition.height / 2),
+                    width=definition.width,
+                    height=definition.height,
+                    rotation=rotation,
+                    label=operation.tag,
+                    properties={"tag": operation.tag},
+                    layer_id=main.layer_id,
+                    system_id=main.system_id,
+                    style=deepcopy(main.style),
+                    name=operation.tag,
+                    metadata={"engineering_id": operation.tag, "inline_inserted": True},
+                )
+                upstream_point = self.service._symbol_port_point(symbol, upstream_port)
+                downstream_point = self.service._symbol_port_point(symbol, downstream_port)
+                symbol = symbol.model_copy(
+                    update={
+                        "position": Point(
+                            x=symbol.position.x + center.x - (upstream_point.x + downstream_point.x) / 2,
+                            y=symbol.position.y + center.y - (upstream_point.y + downstream_point.y) / 2,
+                        )
+                    },
+                    deep=True,
+                )
+                inserted_rect = _element_rect(symbol)
+                if inserted_rect is None:
                     continue
-                other_rect = _element_rect(other)
-                if other_rect is None:
+                collision = False
+                for other in document.elements:
+                    if other.id == main.id:
+                        continue
+                    other_rect = _element_rect(other)
+                    if other_rect is None:
+                        continue
+                    if (
+                        min(inserted_rect.x2, other_rect.x2) - max(inserted_rect.x1, other_rect.x1) > 0
+                        and min(inserted_rect.y2, other_rect.y2) - max(inserted_rect.y1, other_rect.y1) > 0
+                    ):
+                        collision = True
+                        break
+                if collision:
+                    continue
+                for other_index, (first, second) in enumerate(segments):
+                    if other_index == segment_index:
+                        continue
+                    if (
+                        min(inserted_rect.x2, max(first.x, second.x))
+                        - max(inserted_rect.x1, min(first.x, second.x))
+                        > 0
+                        and min(inserted_rect.y2, max(first.y, second.y))
+                        - max(inserted_rect.y1, min(first.y, second.y))
+                        > 0
+                    ):
+                        collision = True
+                        break
+                if collision:
+                    continue
+                upstream_point = self.service._symbol_port_point(symbol, upstream_port)
+                downstream_point = self.service._symbol_port_point(symbol, downstream_port)
+                upstream_normal = port_outward_normal(symbol, upstream_port, self.service.symbols)
+                downstream_normal = port_outward_normal(symbol, downstream_port, self.service.symbols)
+                if upstream_normal is None or downstream_normal is None:
+                    continue
+                upstream_delta = (source.x - upstream_point.x, source.y - upstream_point.y)
+                downstream_delta = (target.x - downstream_point.x, target.y - downstream_point.y)
+                if (
+                    upstream_delta[0] * upstream_normal[0] + upstream_delta[1] * upstream_normal[1] <= 0
+                    or downstream_delta[0] * downstream_normal[0]
+                    + downstream_delta[1] * downstream_normal[1]
+                    <= 0
+                    or abs(upstream_delta[0] * upstream_normal[1] - upstream_delta[1] * upstream_normal[0])
+                    > 1e-6
+                    or abs(
+                        downstream_delta[0] * downstream_normal[1]
+                        - downstream_delta[1] * downstream_normal[0]
+                    )
+                    > 1e-6
+                ):
                     continue
                 if (
-                    min(inserted_rect.x2, other_rect.x2) - max(inserted_rect.x1, other_rect.x1) > 0
-                    and min(inserted_rect.y2, other_rect.y2) - max(inserted_rect.y1, other_rect.y1) > 0
+                    abs(source.x - upstream_point.x) + abs(source.y - upstream_point.y) < grid
+                    or abs(target.x - downstream_point.x) + abs(target.y - downstream_point.y) < grid
                 ):
-                    collision = True
-                    break
-            if collision:
-                continue
-            upstream_point = self.service._symbol_port_point(symbol, upstream_port)
-            downstream_point = self.service._symbol_port_point(symbol, downstream_port)
-            upstream_normal = port_outward_normal(symbol, upstream_port, self.service.symbols)
-            downstream_normal = port_outward_normal(symbol, downstream_port, self.service.symbols)
-            if upstream_normal is None or downstream_normal is None:
-                continue
-            upstream_delta = (source.x - upstream_point.x, source.y - upstream_point.y)
-            downstream_delta = (target.x - downstream_point.x, target.y - downstream_point.y)
-            if (
-                upstream_delta[0] * upstream_normal[0] + upstream_delta[1] * upstream_normal[1] <= 0
-                or downstream_delta[0] * downstream_normal[0]
-                + downstream_delta[1] * downstream_normal[1]
-                <= 0
-                or abs(upstream_delta[0] * upstream_normal[1] - upstream_delta[1] * upstream_normal[0])
-                > 1e-6
-                or abs(
-                    downstream_delta[0] * downstream_normal[1]
-                    - downstream_delta[1] * downstream_normal[0]
+                    continue
+                candidates.append(
+                    (
+                        -segment_length,
+                        segment_index,
+                        rotation_index,
+                        symbol,
+                        upstream_point,
+                        downstream_point,
+                    )
                 )
-                > 1e-6
-            ):
-                continue
-            if (
-                abs(source.x - upstream_point.x) + abs(source.y - upstream_point.y) < grid
-                or abs(target.x - downstream_point.x) + abs(target.y - downstream_point.y) < grid
-            ):
-                continue
-            candidates.append((symbol, upstream_point, downstream_point))
         if not candidates:
             raise AgentCompileError(
                 _issue(
@@ -299,7 +328,11 @@ class SemanticTransactionCompiler(BaseSemanticTransactionCompiler):
                 )
             )
 
-        symbol, upstream_point, downstream_point = candidates[0]
+        _, segment_index, _, symbol, upstream_point, downstream_point = min(
+            candidates, key=lambda item: (item[0], item[1], item[2])
+        )
+        source = main.points[segment_index]
+        target = main.points[segment_index + 1]
 
         def split_connector(
             connector_id: str,
@@ -335,7 +368,7 @@ class SemanticTransactionCompiler(BaseSemanticTransactionCompiler):
                 port_id=upstream_port,
                 point=upstream_point,
             ),
-            [source, upstream_point],
+            [*main.points[: segment_index + 1], upstream_point],
         )
         downstream = split_connector(
             operation.downstream_connector_id,
@@ -345,7 +378,7 @@ class SemanticTransactionCompiler(BaseSemanticTransactionCompiler):
                 point=downstream_point,
             ),
             deepcopy(main.target),
-            [downstream_point, target],
+            [downstream_point, *main.points[segment_index + 1 :]],
         )
         return [
             DeleteElementOperation(element_id=main.id),

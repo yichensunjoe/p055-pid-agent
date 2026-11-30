@@ -5,7 +5,7 @@ import sys
 from collections import defaultdict
 from dataclasses import dataclass
 from html import escape
-from math import atan2, cos, floor, sin
+from math import atan2, cos, floor, radians, sin
 from typing import Any
 
 from .exporting import ExportBounds, elements_in_bounds, visible_elements
@@ -227,15 +227,24 @@ def _render_element(element: Element, registry: SymbolRegistry) -> str:
             )
         label = ""
         if element.label:
-            label_x = definition.width / 2
-            label_y = definition.height + 16
+            override = element.metadata.get("annotation_label_position")
+            anchor = element.metadata.get("annotation_label_anchor", "middle")
+            if isinstance(override, dict):
+                dx = float(override["x"]) - element.position.x
+                dy = float(override["y"]) - element.position.y
+                angle = radians(element.rotation)
+                label_x = (dx * cos(angle) + dy * sin(angle)) / sx
+                label_y = (-dx * sin(angle) + dy * cos(angle)) / sy
+            else:
+                label_x = definition.width / 2
+                label_y = definition.height + 16
             transform = (
                 f' transform="rotate({-element.rotation} {label_x} {label_y})"'
                 if element.rotation
                 else ""
             )
             label = (
-                f'<text x="{label_x}" y="{label_y}" text-anchor="middle" '
+                f'<text x="{label_x:g}" y="{label_y:g}" text-anchor="{escape(anchor, quote=True)}" '
                 f'font-size="12" fill="{escape(element.style.stroke, quote=True)}"{transform}>'
                 f"{escape(element.label)}</text>"
             )

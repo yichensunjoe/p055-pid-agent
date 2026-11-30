@@ -1,0 +1,118 @@
+"""Read-only audit of symbol size proportions; never edits catalogue geometry."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+_MAIN_CATEGORIES = {
+    "容器",
+    "工艺设备",
+    "换热设备",
+    "泵",
+    "混合设备",
+    "过滤设备",
+    "塔器与分离",
+    "容器与储罐",
+    "换热与盘管",
+    "过滤与吸附",
+    "尾气处理设备",
+    "压缩与风机",
+    "风机",
+}
+_VALVE_CATEGORIES = {"阀门", "阀门附件", "安全附件"}
+
+
+def _groups(symbols: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    groups: dict[str, list[dict[str, Any]]] = {"main": [], "valve": [], "instrument": [], "other": []}
+    for symbol in symbols:
+        category = symbol.get("category", "")
+        if category in _MAIN_CATEGORIES:
+            group = "main"
+        elif category in _VALVE_CATEGORIES:
+            group = "valve"
+        elif category == "仪表":
+            group = "instrument"
+        else:
+            group = "other"
+        groups[group].append(symbol)
+    return groups
+
+
+def _audit_catalog(path: Path) -> dict[str, Any]:
+    symbols = json.loads(path.read_text(encoding="utf-8"))["symbols"]
+    groups = _groups(symbols)
+    dimensions = {
+        group: {
+            "count": len(items),
+            "min": min((max(item["width"], item["height"]) for item in items), default=0),
+            "max": max((max(item["width"], item["height"]) for item in items), default=0),
+        }
+        for group, items in groups.items()
+    }
+    by_category: dict[str, dict[str, float]] = {}
+    for item in symbols:
+        category = item.get("category", "")
+        dimension = max(item["width"], item["height"])
+        current = by_category.setdefault(category, {"count": 0, "min": dimension, "max": dimension})
+        current["count"] += 1
+        current["min"] = min(current["min"], dimension)
+        current["max"] = max(current["max"], dimension)
+    outliers: list[dict[str, Any]] = []
+    main_max = dimensions["main"]["max"]
+    valve_max = dimensions["valve"]["max"]
+    for group in ("valve", "instrument"):
+        for item in groups[group]:
+            dimension = max(item["width"], item["height"])
+            if main_max and dimension > main_max:
+                outliers.append(
+                    {
+                        "symbol_key": item["key"],
+                        "category": item.get("category", ""),
+                        "dimension": dimension,
+                        "main_equipment_max": main_max,
+                        "reason": f"{group} symbol exceeds the largest main-equipment dimension",
+                        "migration_required": True,
+                    }
+                )
+    if valve_max:
+        for item in groups["instrument"]:
+            dimension = max(item["width"], item["height"])
+            if dimension > valve_max:
+                outliers.append(
+                    {
+                        "symbol_key": item["key"],
+                        "category": item.get("category", ""),
+                        "dimension": dimension,
+                        "valve_max": valve_max,
+                        "reason": "instrument exceeds the largest valve dimension",
+                        "migration_required": True,
+                    }
+                )
+    return {
+        "catalog": path.name,
+        "dimensions": dimensions,
+        "by_category": by_category,
+        "outliers": outliers,
+    }
+
+
+def audit_symbol_proportions() -> dict[str, Any]:
+    root = Path(__file__).with_name("data")
+    catalogs = [
+        _audit_catalog(root / "standard_symbols.json"),
+        _audit_catalog(root / "gas_system_symbols.json"),
+    ]
+    return {
+        "read_only": True,
+        "catalogs": catalogs,
+        "migration_candidates": [
+            {"catalog": catalog["catalog"], **outlier}
+            for catalog in catalogs
+            for outlier in catalog["outliers"]
+        ],
+    }
+
+
+__all__ = ["audit_symbol_proportions"]

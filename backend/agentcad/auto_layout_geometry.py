@@ -49,6 +49,7 @@ from .auto_layout_semantic import (
     system_rank_lanes,
 )
 from .diagram_quality import definition_port_side
+from .layout_bands import apply_layout_bands
 from .m7_endpoint_binding import binding_index, resolve_endpoint_bindings
 from .m7_layout_contract import LAYOUT_COORDINATE_DECIMALS, ROUTING_IS_ORTHOGONAL_ONLY
 from .m7_symbol_geometry import (
@@ -568,6 +569,9 @@ def materialize_semantic_layout(
     )
     aligned = _align_horizontal_endpoint_ports(plan, rows, bindings, snapshot)
     aligned = _align_attached_instrument_positions(plan, aligned, snapshot)
+    aligned = list(
+        apply_layout_bands(replace(plan, placement=tuple(aligned)), snapshot).placement
+    )
     if aligned != rows:
         rows = aligned
         reflowed = True
@@ -992,7 +996,7 @@ def route_semantic_layout(
     facts_by_symbol = {fact.symbol_key: fact for fact in snapshot.facts}
 
     rows: list[dict[str, Any]] = []
-    for connection in plan.connections:
+    for connection_index, connection in enumerate(plan.connections):
         source_binding = bindings.get((connection.connection_id, "source"))
         target_binding = bindings.get((connection.connection_id, "target"))
         if source_binding is None or target_binding is None:
@@ -1028,6 +1032,14 @@ def route_semantic_layout(
             end_stub,
             [*obstacles, *served],
             served=served,
+            allow_top_corridor=(
+                any(
+                    token in connection.medium.casefold()
+                    for token in ("relief", "vent", "flare", "recycle")
+                )
+                or end[0] < start[0]
+            ),
+            corridor_index=connection_index,
         )
         if route is None:
             raise UnroutableEdgeError(
@@ -1102,6 +1114,8 @@ def _first_clear_route(
     *,
     source_normal: tuple[float, float] | None = None,
     target_normal: tuple[float, float] | None = None,
+    allow_top_corridor: bool = False,
+    corridor_index: int = 0,
 ) -> tuple[tuple[float, float], ...] | None:
     """Choose the simplest candidate that clears all protected node interiors."""
 
@@ -1123,6 +1137,22 @@ def _first_clear_route(
         source_normal=source_normal,
         target_normal=target_normal,
     )
+    if allow_top_corridor and obstacles:
+        # Relief and recycle lines get one explicit top corridor after the ordinary
+        # candidates fail. The corridor is above every protected node, never a direct
+        # line through equipment, and remains orthogonal.
+        top = _quantize(min(rect.y for rect in obstacles) - 48.0 * (1 + corridor_index))
+        candidates = (
+            *candidates,
+            (
+                start,
+                start_stub,
+                (start_stub[0], top),
+                (end_stub[0], top),
+                end_stub,
+                end,
+            ),
+        )
     for candidate in candidates:
         simple = _simplify(candidate)
         if ROUTING_IS_ORTHOGONAL_ONLY and not _axis_aligned(simple):

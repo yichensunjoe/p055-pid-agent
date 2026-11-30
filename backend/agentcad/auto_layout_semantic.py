@@ -55,7 +55,10 @@ from .m7_layout_contract import (
 #: Published by the engine, not by the contract: a rules change is an engine edit that carries
 #: a visible version, and the digest reads both through these names.
 LAYOUT_ENGINE_VERSION = "auto_layout/1"
-LAYOUT_RULES_VERSION = "deterministic-layout-rules/6"
+#: v7: functional bands (relief/instrument/main/utility), shared parallel-train
+#: symmetry, and the guarded top relief/recycle corridor. Pagination advice is read-only
+#: and deliberately does not alter layout identity.
+LAYOUT_RULES_VERSION = "deterministic-layout-rules/7"
 
 #: The plan's own digest version, so a plan identity cannot be confused with the canonical
 #: layout digest that step 5 will produce. Deliberately absent from ``LAYOUT_DIGEST_INPUTS``.

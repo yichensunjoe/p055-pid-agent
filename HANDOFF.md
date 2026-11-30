@@ -2,7 +2,16 @@
 
 > 交接文档：每次开新会话先读本文件。更新规则见 `AGENTS.md`「HANDOFF 交接规则」。
 
-## 当前状态（2026-11-30 —— Phase 1B-1 局部标注重定位、inline 多段、统一工程图幅与比例审计完成）
+## 当前状态（2026-11-30 —— Phase 1B-2 宏观布局走廊、G4、自动分幅完成；LAYOUT_RULES_VERSION=/7）
+
+- **功能带与并行机组**：新增 `layout_bands.py`，泄放/回流顶部带、自由仪表带、主工艺脊柱、公用工程/排液带；共享同源/同目标汇管的同类 A/B 设备做同 x 垂直等距对称。hosted 与带工艺连接的仪表不被搬离宿主/工艺链，主链 flatten 不触碰任何仪表；重叠分阶段回退，不产生节点重叠图。
+- **G4 路由**：普通候选失败时，仅 relief/vent/flare/recycle 或几何逆序边可使用顶部正交走廊；多连接按 corridor_index 分层，避免共 y 叠线；普通连接仍 fail-closed。无穿越设备、无伪 T-junction，恒真正交断言已验证。
+- **自动分幅**：新增 `sheet_pagination.py` 只读密度评估，按 rank 确定性均衡切分并生成对称 `OPC-...-OUT/IN` 配对；不直接写工程模型，后续可接 Agent/preview。
+- **兼容**：`LAYOUT_RULES_VERSION` 从 /6 升 /7，digest 结构未动；replace 局部修复、inline 多段、A3/A2、比例审计均保持；独立复核 agent-4 无阻断，C1/C2/I1/I2/I3 全部闭合，step-2 原断言未改。
+- **验证**：最终后端全量 **2225 passed / 0 failed**；ruff 通过；前端 **185 passed** 与 production/E2E build；隔离 E2E **88 passed + 1 skipped**；并行泵组真实 SVG/PDF/DXF readback 通过；现场库精确 **147 图**。
+- **下一步**：提交推送并确认 GitHub Actions 4/4；停在 Phase 1B-2，待 Owner 确认再进入 Phase 2（Clean-Room DEXPI/Proteus XML 双向互操作）。
+
+## 上一状态（2026-11-30 —— Phase 1B-1 局部标注重定位、inline 多段、统一工程图幅与比例审计完成）
 
 - **局部 replace**：仅在真实碰撞时重定位被替换符号的标注（8 方位 + 短引线），无碰撞保持原操作序列；virtual label override 已被质量测量与 SVG 渲染共同遵守，未涉及对象逐项不变，replace 场景零 ANNOTATION_OVERLAP 且质量分 ≥98。
 - **inline 多段**：`_insert_inline_symbol` 支持严格正交 L/Z/U 折线，最长且无碰撞段优先、段序/旋转序决胜；拐点、流向、介质、管径、样式、系统、图层与 main_route_id 全保留；斜线/过短/锁定/碰撞 fail-closed 零写入；旧单段兼容，undo/redo 与审计链通过。

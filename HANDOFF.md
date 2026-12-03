@@ -11,7 +11,7 @@
 - **真实基准**：`reports/readback-qa-baseline.json` 双跑字节一致，S1–S6 **78/78 QA**、zero-touch **4/6**、manual ops **2**；S2 为明确端口歧义，S6 保留一个跨线余项，未粉饰成全场景零微调。A6/model acceptance 增加三项指标且 accepted 门槛不变。
 - **验证**：最终后端全量 **2294 passed / 0 failed**；Ruff、质量 9/9、M5 dev/72-case/scale/coverage、前端 185、双 build、浏览器 88+1、shared 9、secrets、冻结身份均通过；现场 148 图 integrity ok。
 - **审查**：3A/3B/3C 多轮独立 reviewer 终审无 Critical/Important；所有实质问题均以 RED→GREEN 回归闭合。
-- **下一步**：提交推送并盯 CI 4/4；停在 Phase 3，待 Owner 确认再进 Phase 4。
+- **交付状态**：Phase 3 实现 `3185311` + 字体无关测试修复 `209e3de` 已推送；最终 CI run `47157924583` **4/4 全绿**。停在 Phase 3，待 Owner 确认再进 Phase 4。
 
 ## 上一状态（2026-12-03 —— Phase 2 Clean-Room DEXPI/Proteus XML 双向互操作完成）
 
@@ -179,7 +179,7 @@ DSH 自动启动使用本目录的 `.venv/bin/pid-agent`。旧入口的解释器
 - 3A 四类确定性 Quiz 与语义 digest、3B SVG/PDF/DXF 独立读回及 Blind VLM 权限硬锁、3C 最多两轮 shadow 排版修复均完成，终审无 Critical/Important。
 - 真实基线 78/78 QA、zero-touch 4/6、manual ops 2；文字裁切/重叠/跨线负例全部修复归零且 digest 不变，报告双跑字节一致。
 - 前端 185、双 build、浏览器 88+1、shared 9、质量/M5/冻结身份通过；最终后端 **2294 passed**，现场 148 图。
-- 下一步：提交推送并盯 CI 4/4；停在 Phase 3，不提前进入 Phase 4。
+- 交付：最终实现与修复提交至 `209e3de`，CI run `47157924583` **4/4 全绿**；停在 Phase 3，不提前进入 Phase 4。
 
 ### 2026-11-20 · 当前本地仪表语义下 Kimi C6 最终复验完成
 

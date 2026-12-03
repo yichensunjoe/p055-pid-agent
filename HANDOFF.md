@@ -2,7 +2,17 @@
 
 > 交接文档：每次开新会话先读本文件。更新规则见 `AGENTS.md`「HANDOFF 交接规则」。
 
-## 当前状态（2026-11-30 —— Phase 1B-2 宏观布局走廊、G4、自动分幅完成；LAYOUT_RULES_VERSION=/7）
+## 当前状态（2026-12-03 —— Phase 2 Clean-Room DEXPI/Proteus XML 双向互操作完成）
+
+- **导出**：`dexpi_mapping.py` + `dexpi_export.py` 按公开 DEXPI/Proteus 词汇 Clean-Room 生成 PlantModel/PlantInformation/Equipment/PipingComponent/ProcessInstrumentationFunction/PipingNetworkSegment/OffPageConnector；同文档双进程 byte-for-byte 一致，readback 核对对象/位号/符号键/连接端点；未知图例显式 Custom* + provenance，不静默丢弃。
+- **只读面**：`GET /api/v2/documents/{id}/export.dexpi.xml` 返回 revision + SHA-256；MCP `export_document` 增加 `dexpi_xml`，与 REST 字节一致，均零工程写入。
+- **M6 摄取**：`m6_dexpi_adapter.py` 将真实 XML 解析为 pinned source + m6reg 区域 + proposed 候选，全部走既有 `file_semantic_candidates` 单事务；支持标准 Connection FromID/ToID 与自有 GenericAttributes；unknown class、缺端点、无符号键仪表均 fail-closed 为 unresolved。payload 与 source SHA 强绑定；UTF-8/UTF-16 DTD/ENTITY 全部拒绝；confirm→compile→apply→revert 与审计链通过。
+- **真实样例**：`scripts/eval_dexpi_roundtrip.py` 在临时库评测 9 份公开 DEXPI XML，报告 `reports/dexpi-roundtrip-eval.json` 连续两次运行字节一致；真实文件 SHA 可复算，目标库始终 r0。保守映射下只确认可证明的设备，未宣称全拓扑重建；未确认端点保持 unresolved。
+- **审查**：独立 agent-5 初审 4 项 Important（报告哈希、UTF-16 DTD 绕过、反向映射猜测、pin/payload 脱钩）已全部修复并复核无 Critical/Important；未复制 openpidl/LGPL 代码。
+- **验证**：DEXPI/M6 专项 11 passed；最终后端全量 **2236 passed / 0 failed**；ruff 通过；前端 **185 passed** 与 production/E2E build；隔离 E2E **88 passed + 1 skipped**；现场库精确 **147 图**。
+- **下一步**：提交推送并确认 GitHub Actions 4/4；停在 Phase 2，待 Owner 确认再进入 Phase 3（PIDQA 式生成→读回→问答核验→定向修复闭环）。
+
+## 上一状态（2026-11-30 —— Phase 1B-2 宏观布局走廊、G4、自动分幅完成；LAYOUT_RULES_VERSION=/7）
 
 - **功能带与并行机组**：新增 `layout_bands.py`，泄放/回流顶部带、自由仪表带、主工艺脊柱、公用工程/排液带；共享同源/同目标汇管的同类 A/B 设备做同 x 垂直等距对称。hosted 与带工艺连接的仪表不被搬离宿主/工艺链，主链 flatten 不触碰任何仪表；重叠分阶段回退，不产生节点重叠图。
 - **G4 路由**：普通候选失败时，仅 relief/vent/flare/recycle 或几何逆序边可使用顶部正交走廊；多连接按 corridor_index 分层，避免共 y 叠线；普通连接仍 fail-closed。无穿越设备、无伪 T-junction，恒真正交断言已验证。

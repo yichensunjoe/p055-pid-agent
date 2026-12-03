@@ -370,10 +370,16 @@ def _call_nl_endpoint(
 def _call_export_endpoint(
     pdf_endpoint: Any,
     dxf_endpoint: Any,
+    dexpi_endpoint: Any,
     document_id: str,
     request: DocumentExportRequest,
 ) -> dict[str, Any]:
-    endpoint = pdf_endpoint if isinstance(request, PdfDocumentExportRequest) else dxf_endpoint
+    if isinstance(request, PdfDocumentExportRequest):
+        endpoint = pdf_endpoint
+    elif isinstance(request, DxfDocumentExportRequest):
+        endpoint = dxf_endpoint
+    else:
+        endpoint = dexpi_endpoint
     try:
         response: Response = endpoint(
             document_id=document_id,
@@ -389,7 +395,7 @@ def _call_export_endpoint(
         document_id=document_id,
         revision=int(headers["X-PID-Agent-Revision"]),
         format=request.format,
-        export_range=request.export_range,
+        export_range=getattr(request, "export_range", "canvas"),
         filename=(
             filename_match.group(1)
             if filename_match is not None
@@ -613,6 +619,7 @@ def build_mcp_server(settings: Settings | None = None) -> tuple[Any, str]:
         return _call_export_endpoint(
             pdf_endpoints["/api/v2/documents/{document_id}/export-v2.pdf"],
             dxf_endpoints["/api/v2/documents/{document_id}/export-v2.dxf"],
+            pdf_endpoints["/api/v2/documents/{document_id}/export.dexpi.xml"],
             document_id,
             request,
         )

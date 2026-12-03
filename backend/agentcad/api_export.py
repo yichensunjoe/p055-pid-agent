@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import os
 from math import ceil
 from time import perf_counter
@@ -8,6 +9,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import ValidationError
 
+from .dexpi_export import export_dexpi_xml
 from .diagnostics import DiagnosticLogger
 from .exporting import ExportBounds, content_bounds, resolve_export_bounds, visible_elements
 from .pdf_export import (
@@ -207,6 +209,20 @@ def create_export_router(
             media_type="image/svg+xml",
             headers={
                 "Content-Disposition": f'attachment; filename="{document.id}-{export_range}.svg"'
+            },
+        )
+
+    @router.get("/documents/{document_id}/export.dexpi.xml")
+    def export_dexpi(document_id: str):
+        document = _document(service, document_id)
+        payload = export_dexpi_xml(document, service.symbols)
+        return Response(
+            payload,
+            media_type="application/xml",
+            headers={
+                "Content-Disposition": f'attachment; filename="{document.id}.dexpi.xml"',
+                "X-PID-Agent-Revision": str(document.revision),
+                "X-PID-Agent-Export-Sha256": hashlib.sha256(payload).hexdigest(),
             },
         )
 

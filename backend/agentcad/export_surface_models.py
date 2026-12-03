@@ -39,13 +39,17 @@ class DxfDocumentExportRequest(_ExportBoundsRequest):
     scale: float = Field(default=1, gt=0, le=1000)
 
 
-DocumentExportRequest = PdfDocumentExportRequest | DxfDocumentExportRequest
+class DexpiDocumentExportRequest(StrictModel):
+    format: Literal["dexpi_xml"] = "dexpi_xml"
+
+
+DocumentExportRequest = PdfDocumentExportRequest | DxfDocumentExportRequest | DexpiDocumentExportRequest
 
 
 class DocumentExportResult(StrictModel):
     document_id: str
     revision: int = Field(ge=0)
-    format: Literal["pdf", "dxf"]
+    format: Literal["pdf", "dxf", "dexpi_xml"]
     export_range: ExportRange
     filename: str
     media_type: str

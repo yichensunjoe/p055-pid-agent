@@ -1,0 +1,174 @@
+{
+  "schema": "pid-agent.dexpi-roundtrip-eval",
+  "version": 1,
+  "status": "completed",
+  "sample_directory": "research_examples/external-pid-corpus/openpidl/examples/pidl_repo_xmls",
+  "sample_count": 9,
+  "results": [
+    {
+      "file": "C01V01-HEX.EX02.xml",
+      "sha256": "8502847ccdd604f3f8e36e697fc87279e26625e12b31c17821a45fff09e3fec2",
+      "counts": {
+        "candidates": 12,
+        "symbol_class": 2,
+        "connection_relationship": 3,
+        "unresolved": 7
+      },
+      "unresolved_ids": [
+        "SP06BEA591AF5C4565B72FE4CB688DD14A",
+        "SP394804117CEC4E45917514CDC302C825",
+        "SP80B1E87317254ED2B14B798DEE432AE5",
+        "SP8F1256539D684240959558BAA5FA2EF5",
+        "SPA7F70109728F4F779F29A129EE302A4A",
+        "SPB52E735974724BD6816CED21DA255545",
+        "SPE1075562BFB740308DE2105490C105F0"
+      ],
+      "extraction_digest": "6b1983cb065cd492be3b9be665f9c2cce2b425634ed07a0b415907b50650b44a",
+      "target_revision": 0,
+      "engineering_write_performed": false
+    },
+    {
+      "file": "C02V01-AVV.EX01.xml",
+      "sha256": "d39150922aee85c5cb2eab6fb3fda72617701ad3e9d8e0a3ec1adf134a5b7a47",
+      "counts": {
+        "candidates": 7,
+        "symbol_class": 0,
+        "connection_relationship": 2,
+        "unresolved": 5
+      },
+      "unresolved_ids": [
+        "XMP_18",
+        "XMP_32",
+        "XMP_37",
+        "XMP_46",
+        "XMP_51"
+      ],
+      "extraction_digest": "ff9625c77eacd7cd0e244102a901d1bc603e59aa6e6c0564d2dc4efb1eefd361",
+      "target_revision": 0,
+      "engineering_write_performed": false
+    },
+    {
+      "file": "C02V01-ING.EX01.xml",
+      "sha256": "6bdf06c26682a8f0a5ad6f62dc5cfc76a8472dc100d9cf758d6141c5b524ef54",
+      "counts": {
+        "candidates": 9,
+        "symbol_class": 1,
+        "connection_relationship": 3,
+        "unresolved": 5
+      },
+      "unresolved_ids": [
+        "SP570CBE2AF8344DD29AF899EE341A7808",
+        "SP80B1E87317254ED2B14B798DEE432AE5",
+        "SP8F1256539D684240959558BAA5FA2EF5",
+        "SPDB3C16999AEF4E3E8BD3B03BA86CDD1B",
+        "SPE1075562BFB740308DE2105490C105F0"
+      ],
+      "extraction_digest": "34f0c0528cc058a76ec634f120b0188f938dddb7cac83de79864c2b807532968",
+      "target_revision": 0,
+      "engineering_write_performed": false
+    },
+    {
+      "file": "C03V01-HEX.EX02.xml",
+      "sha256": "e481d8da373a26370afbf9ab19fc33ec2a6a687c16062fc2070b8fe892bec6e5",
+      "counts": {
+        "candidates": 2,
+        "symbol_class": 1,
+        "connection_relationship": 0,
+        "unresolved": 1
+      },
+      "unresolved_ids": [
+        "SPDAFEA8641A274A729F6AD4166E59AA56"
+      ],
+      "extraction_digest": "e7c8feb7f4cbbd78b1af552a29517576804dfb9f72c4f82e360e5fec1ae657ca",
+      "target_revision": 0,
+      "engineering_write_performed": false
+    },
+    {
+      "file": "C03V01-SAG.EX01.xml",
+      "sha256": "539eba257bdf043e9a041f6b42ce4c16d4d05e17147ed3ead97a9c4dad75674f",
+      "counts": {
+        "candidates": 3,
+        "symbol_class": 0,
+        "connection_relationship": 0,
+        "unresolved": 3
+      },
+      "unresolved_ids": [
+        "XMP_1",
+        "XMP_15",
+        "XMP_37"
+      ],
+      "extraction_digest": "67c5c5f5056234c1bf752c11a5d08993979329ae3ef7e4536c37142e00d7bd23",
+      "target_revision": 0,
+      "engineering_write_performed": false
+    },
+    {
+      "file": "E02V01-AUD.EX01.xml",
+      "sha256": "75a244961396ef9fb0139e074a284a3cbb3321057c4c675a46591e3c9bacedfa",
+      "counts": {
+        "candidates": 1,
+        "symbol_class": 0,
+        "connection_relationship": 0,
+        "unresolved": 1
+      },
+      "unresolved_ids": [
+        "XMP_7430"
+      ],
+      "extraction_digest": "f8008854862d810fa744c18c32db094f5d475ed6f30f13e001333e36a217e233",
+      "target_revision": 0,
+      "engineering_write_performed": false
+    },
+    {
+      "file": "E02V01-AUD.EX02.xml",
+      "sha256": "13bb8f1ac6ed5ab603d7281ac6eb486abf84c3783347da969c6e69ba860c4558",
+      "counts": {
+        "candidates": 1,
+        "symbol_class": 0,
+        "connection_relationship": 0,
+        "unresolved": 1
+      },
+      "unresolved_ids": [
+        "XMP_23388"
+      ],
+      "extraction_digest": "17c3931be6100f1115e208ca3a6cb2e140ae7fcbab92285b8a146c4d39561840",
+      "target_revision": 0,
+      "engineering_write_performed": false
+    },
+    {
+      "file": "E09V01-HEX.EX02.xml",
+      "sha256": "8b48fa29c24c099e84a43ffdbecc1f353b8173784397d5e8cf7f828104b5479f",
+      "counts": {
+        "candidates": 1,
+        "symbol_class": 0,
+        "connection_relationship": 0,
+        "unresolved": 1
+      },
+      "unresolved_ids": [
+        "SPBC1B36F45DF74FA6895416A84108EC27"
+      ],
+      "extraction_digest": "76c7e6ced2ad75837d0735c947e94aa888a6061dfcd443c4810d5ca88bea9f43",
+      "target_revision": 0,
+      "engineering_write_performed": false
+    },
+    {
+      "file": "E09V01-SAG.EX01.xml",
+      "sha256": "3142288a6db14a51bdf4c3a63f3eb5104951c1625c8c6a95b8f59501377a348c",
+      "counts": {
+        "candidates": 1,
+        "symbol_class": 0,
+        "connection_relationship": 0,
+        "unresolved": 1
+      },
+      "unresolved_ids": [
+        "XMP_1"
+      ],
+      "extraction_digest": "fe0a17b7368a5ed0ffd6be24c08b9ad48d91300b70a5513156e170aeb92f67b1",
+      "target_revision": 0,
+      "engineering_write_performed": false
+    }
+  ],
+  "notes": [
+    "All candidates remain proposed until human confirmation.",
+    "Target documents stay at revision 0 during evaluation.",
+    "Public DEXPI XMLs are research inputs only, never golden corpus material."
+  ]
+}

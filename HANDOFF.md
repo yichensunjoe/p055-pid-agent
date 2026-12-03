@@ -2,7 +2,18 @@
 
 > 交接文档：每次开新会话先读本文件。更新规则见 `AGENTS.md`「HANDOFF 交接规则」。
 
-## 当前状态（2026-12-03 —— Phase 2 Clean-Room DEXPI/Proteus XML 双向互操作完成）
+## 当前状态（2026-12-04 —— Phase 3 PIDQA 生成→独立读回→问答核验→有界局部修复完成）
+
+- **前置加固**：4 项 P1 与审查追加边界以独立提交 `1099af9` 推送，CI run `47117567378` **4/4 全绿**；DEXPI 九样本 231 候选、42 个可映射 symbol，目标全部 r0，现场保持 148 图。
+- **3A 确定性出题**：`pidqa_verifier.py` 从 EngineeringGraph + Document 生成四类 PIDQA 题和精确 Ground-Truth，零 LLM、双进程字节一致；隐藏/重名/多路径保持保守，语义 digest 排除几何、路由与文字换行但捕获真实工程变化。
+- **3B 双层读回**：`readback_verifier.py` 只解析真实 SVG/PDF/DXF，覆盖文本/拓扑/介质与 PDF 栅格、DXF audit；`visual_readback_judge.py` 仅发送 PNG + 无答案题面。VisualClarityFinding 在类型层锁死工程写与审批权限，未调用真实 VLM。
+- **3C 有界修复**：`RepairOrchestrator.run_visual_repairs` 复用局部 DraftingEngine，最多两轮；每轮 shadow 验证 digest 不变、质量不降且独立 finding 减少后才走既有事务。文字裁切/重叠/跨线负例均检出并修复归零、digest 不变。
+- **真实基准**：`reports/readback-qa-baseline.json` 双跑字节一致，S1–S6 **78/78 QA**、zero-touch **4/6**、manual ops **2**；S2 为明确端口歧义，S6 保留一个跨线余项，未粉饰成全场景零微调。A6/model acceptance 增加三项指标且 accepted 门槛不变。
+- **验证**：最终后端全量 **2294 passed / 0 failed**；Ruff、质量 9/9、M5 dev/72-case/scale/coverage、前端 185、双 build、浏览器 88+1、shared 9、secrets、冻结身份均通过；现场 148 图 integrity ok。
+- **审查**：3A/3B/3C 多轮独立 reviewer 终审无 Critical/Important；所有实质问题均以 RED→GREEN 回归闭合。
+- **下一步**：提交推送并盯 CI 4/4；停在 Phase 3，待 Owner 确认再进 Phase 4。
+
+## 上一状态（2026-12-03 —— Phase 2 Clean-Room DEXPI/Proteus XML 双向互操作完成）
 
 - **导出**：`dexpi_mapping.py` + `dexpi_export.py` 按公开 DEXPI/Proteus 词汇 Clean-Room 生成 PlantModel/PlantInformation/Equipment/PipingComponent/ProcessInstrumentationFunction/PipingNetworkSegment/OffPageConnector；同文档双进程 byte-for-byte 一致，readback 核对对象/位号/符号键/连接端点；未知图例显式 Custom* + provenance，不静默丢弃。
 - **只读面**：`GET /api/v2/documents/{id}/export.dexpi.xml` 返回 revision + SHA-256；MCP `export_document` 增加 `dexpi_xml`，与 REST 字节一致，均零工程写入。
@@ -161,6 +172,14 @@ DSH 自动启动使用本目录的 `.venv/bin/pid-agent`。旧入口的解释器
 - **下一步（外部恢复条件）**：B2/B3/B4/B5/C1/C2/C3/C4/C5 与 D1–D5 已关闭，C6 与 C7 无法由本地 mock 或文档操作完成。恢复 C6 需要明确的真实 provider 调用授权及目标 endpoint/model/凭据；恢复 C7 需要真实工程师、真实项目试点、外部意见与人工批准，A6 人工 usability 仍需 Owner 评价。B4 首版仅覆盖单条水平/垂直管段；S2 端口角色默认不得猜测。冻结语料与历史 DI-1 证据不得改写，Linux/远端验收另行验证。
 
 ## 近期轮次
+
+### 2026-12-04 · Phase 3 独立读回与有界视觉修复完成
+
+- 前置 4 项 P1 以 `1099af9` 独立提交推送且 CI 4/4；DEXPI 嵌套/旧格式回退、边框刻度、功能带/走廊、连接密度分页均以 RED→GREEN 闭合。
+- 3A 四类确定性 Quiz 与语义 digest、3B SVG/PDF/DXF 独立读回及 Blind VLM 权限硬锁、3C 最多两轮 shadow 排版修复均完成，终审无 Critical/Important。
+- 真实基线 78/78 QA、zero-touch 4/6、manual ops 2；文字裁切/重叠/跨线负例全部修复归零且 digest 不变，报告双跑字节一致。
+- 前端 185、双 build、浏览器 88+1、shared 9、质量/M5/冻结身份通过；最终后端 **2294 passed**，现场 148 图。
+- 下一步：提交推送并盯 CI 4/4；停在 Phase 3，不提前进入 Phase 4。
 
 ### 2026-11-20 · 当前本地仪表语义下 Kimi C6 最终复验完成
 

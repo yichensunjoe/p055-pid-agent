@@ -503,6 +503,10 @@ def _symbol_kind(element: Any, registry: SymbolRegistry) -> tuple[ObjectKind, st
     return "equipment", capability, definition.name, definition
 
 
+def engineering_kind_for_symbol(element: Any, registry: SymbolRegistry) -> ObjectKind:
+    return _symbol_kind(element, registry)[0]
+
+
 def _port_connections(connectors: list[Any]) -> dict[tuple[str, str], set[str]]:
     connected: dict[tuple[str, str], set[str]] = defaultdict(set)
     for connector in connectors:
@@ -538,6 +542,10 @@ def _signal_type(medium: str) -> SignalType | None:
     if any(token in normalized for token in _SIGNAL_GENERIC_TOKENS):
         return "unknown"
     return None
+
+
+def signal_type_for_medium(medium: str) -> SignalType | None:
+    return _signal_type(medium)
 
 
 def _is_signal_connector(medium: str, instrument_endpoint_count: int) -> bool:
@@ -1421,11 +1429,13 @@ __all__ = [
     "TraceStep",
     "build_engineering_graph",
     "document_content_hash",
+    "engineering_kind_for_symbol",
     "graph_fingerprint",
     "legacy_key",
     "off_page_connection_id_for",
     "off_page_connection_open_id",
     "off_page_connection_pair_id",
     "resolve_object",
+    "signal_type_for_medium",
     "trace_engineering_object",
 ]

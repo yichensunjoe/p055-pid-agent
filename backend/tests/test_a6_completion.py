@@ -24,6 +24,7 @@ def step(
     completeness: str = "complete",
     requirements: list[dict] | None = None,
     quality_passed: bool = True,
+    quality_score: float = 99.0,
 ) -> dict:
     return {
         "outcome": outcome,
@@ -33,7 +34,7 @@ def step(
             requirement("添加 P-101"),
             requirement("把 V-101 接到 P-101"),
         ],
-        "quality": {"passed": quality_passed},
+        "quality": {"passed": quality_passed, "score": quality_score},
     }
 
 
@@ -175,6 +176,131 @@ def test_summary_reports_literal_rates_and_failure_counts() -> None:
     assert result["first_pass"] == {"evaluated": 2, "succeeded": 1, "success_rate": 0.5}
     assert result["repair"]["success_rate"] == 0.5
     assert result["manual_correction_count"] == 1
+
+
+def test_zero_touch_requires_real_readback_quality_and_no_manual_ops() -> None:
+    entry = {
+        "steps": [step(quality_score=98)],
+        "semantic_check": semantic(),
+        "readback": {
+            "passed": True,
+            "engineering_error_count": 0,
+            "total_questions": 10,
+            "correct_questions": 10,
+            "qa_accuracy": 1.0,
+            "manual_adjustment_ops": 0,
+        },
+    }
+
+    result = scenario_completion(scenario(), entry)
+
+    assert result["zero_touch_passed"] is True
+    assert result["readback_qa_accuracy"] == 1.0
+    assert result["manual_adjustment_ops"] == 0
+    entry["steps"] = [step(quality_score=96)]
+    assert scenario_completion(scenario(), entry)["zero_touch_passed"] is False
+    entry["steps"] = [step(quality_score=98)]
+    entry["readback"]["engineering_error_count"] = 1
+    assert scenario_completion(scenario(), entry)["zero_touch_passed"] is False
+    entry["readback"]["engineering_error_count"] = 0
+    entry["manual_correction_count"] = 2
+    corrected = scenario_completion(scenario(), entry)
+    assert corrected["zero_touch_passed"] is False
+    assert corrected["manual_adjustment_ops"] == 2
+
+
+def test_zero_touch_rejects_explicitly_rejected_required_semantics() -> None:
+    sc = scenario()
+    sc["expected"] = {"tags": ["P-101"], "connections": []}
+    entry = {
+        "steps": [step(
+            completeness="partial",
+            requirements=[requirement("添加 P-101", "rejected")],
+        )],
+        "semantic_check": {
+            "tags_ok": False,
+            "connections_ok": True,
+            "tags_missing": ["P-101"],
+            "connections_missing": [],
+        },
+        "readback": {
+            "passed": True,
+            "engineering_error_count": 0,
+            "total_questions": 1,
+            "correct_questions": 1,
+            "qa_accuracy": 1.0,
+            "manual_adjustment_ops": 0,
+        },
+    }
+
+    result = scenario_completion(sc, entry)
+
+    assert result["requirements"]["coverage_ratio"] == 1.0
+    assert result["zero_touch_passed"] is False
+
+
+def test_summary_weights_readback_by_question_count_and_reports_new_metrics() -> None:
+    good = scenario_completion(
+        scenario(),
+        {
+            "steps": [step()],
+            "semantic_check": semantic(),
+            "readback": {
+                "passed": True,
+                "engineering_error_count": 0,
+                "total_questions": 10,
+                "correct_questions": 10,
+                "qa_accuracy": 1.0,
+                "manual_adjustment_ops": 0,
+            },
+        },
+    )
+    poor = scenario_completion(
+        scenario(),
+        {
+            "steps": [step()],
+            "semantic_check": semantic(),
+            "manual_correction_count": 1,
+            "readback": {
+                "passed": False,
+                "engineering_error_count": 0,
+                "total_questions": 10,
+                "correct_questions": 4,
+                "qa_accuracy": 0.4,
+                "manual_adjustment_ops": 1,
+            },
+        },
+    )
+
+    result = summarize_completion([
+        {"scenario": scenario(), "completion": good},
+        {"scenario": scenario(), "completion": poor},
+    ])
+
+    assert result["zero_touch_pass_rate"] == 0.5
+    assert result["readback_qa_accuracy"] == 0.7
+    assert result["readback_question_count"] == 20
+    assert result["manual_adjustment_ops"] == 1
+    assert result["manual_correction_count"] == 1
+
+
+def test_readback_negative_benchmark_proves_detection_and_local_repair() -> None:
+    import sys
+    from pathlib import Path
+
+    reports = Path(__file__).resolve().parents[2] / "reports"
+    sys.path.insert(0, str(reports))
+    from a6_completion_benchmark import _negative_readback_cases
+
+    cases = _negative_readback_cases()
+
+    assert {case["case"] for case in cases} == {"text_clipping", "text_overlap", "crossing"}
+    for case in cases:
+        assert case["before_finding_count"] > 0
+        assert case["after_finding_count"] == 0
+        assert case["semantic_digest_equal"] is True
+        assert case["repaired"] is True
+        assert case["manual_adjustment_ops"] == 0
 
 
 def baseline_helpers():

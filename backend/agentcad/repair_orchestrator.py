@@ -11,6 +11,10 @@ most once per run. Everything else happens on a shadow copy:
     → (replan up to the attempt budget)
     → one governed apply  →  post-apply validation  →  undo/redo proof
 
+Visual-readback repairs use the same shadow/governed-write discipline with a separate
+layout-only budget: at most two admitted candidates, each independently re-read before
+any write. Rejected visual candidates never touch the store.
+
 Three properties are structural rather than promised:
 
 * **A rejected candidate cannot leave a trace.** Shadow work is a deep copy plus
@@ -32,13 +36,16 @@ import time
 from collections.abc import Callable
 from copy import deepcopy
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 
 from .agent_semantic import SemanticTransactionCompiler
 from .audit_models import AuditContext
+from .drafting_engine import DraftingEngine
 from .drafting_geometry import drafting_content_hash
+from .drafting_models import DraftingRequest
 from .llm import LLMPlanValidationError, LLMResponseError, PlannerError
-from .models import Document, TransactionRequest, TransactionResult
+from .models import Document, StrictModel, TransactionRequest, TransactionResult
+from .pidqa_verifier import engineering_semantic_digest
 from .repair_models import (
     MAX_REPAIR_ATTEMPTS,
     RepairApplyProof,
@@ -77,8 +84,34 @@ from .service import EDITOR_LOCK_KEY, DocumentService, RevisionConflictError
 from .validation_engine import run_validation
 from .validation_models import ValidationIssue, ValidationResult
 from .validation_profile import EffectiveProfile
+from .visual_readback_judge import VisualClarityFinding
 
 RepairWrite = Callable[[TransactionRequest, AuditContext], TransactionResult]
+
+
+class VisualRepairAttempt(StrictModel):
+    status: Literal["applied", "rejected"]
+    quality_before: float
+    quality_after: float
+    finding_count_before: int
+    finding_count_after: int
+    operation_count: int = 0
+    reason: str = ""
+
+
+class VisualRepairRunResult(StrictModel):
+    document_id: str
+    repaired: bool
+    rounds: int
+    attempts: list[VisualRepairAttempt]
+    final_findings: list[VisualClarityFinding]
+    stopped_reason: str = ""
+    manual_adjustment_ops: int
+    engineering_semantic_digest_before: str
+    engineering_semantic_digest_after: str
+    quality_before: float
+    quality_after: float
+
 
 #: The surface a repair writes through. Audited like every other governed write.
 REPAIR_SURFACE_ACTOR = "agent-self-repair"
@@ -245,6 +278,159 @@ class RepairOrchestrator:
         #: Timings of the attempt currently being evaluated; published with the run so a slow
         #: model names the phase it was slow in rather than "the repair took 40 seconds".
         self._last_timings = RepairTimings()
+
+    def run_visual_repairs(
+        self,
+        document_id: str,
+        findings: list[VisualClarityFinding],
+        *,
+        evaluate: Callable[[Document], list[VisualClarityFinding]],
+        max_visual_repairs: int = 2,
+    ) -> VisualRepairRunResult:
+        if max_visual_repairs < 0 or max_visual_repairs > 2:
+            raise ValueError("max_visual_repairs must be between 0 and 2")
+        current = self.service.get_document(document_id)
+        initial_digest = engineering_semantic_digest(current, self.registry)
+        initial_quality = DraftingEngine(self.service).report_document(current).score
+        quality = initial_quality
+        current_findings = list(findings)
+        attempts: list[VisualRepairAttempt] = []
+        stopped_reason = ""
+
+        def result(repaired: bool) -> VisualRepairRunResult:
+            return VisualRepairRunResult(
+                document_id=document_id,
+                repaired=repaired,
+                rounds=sum(attempt.status == "applied" for attempt in attempts),
+                attempts=attempts,
+                final_findings=current_findings,
+                stopped_reason=stopped_reason,
+                manual_adjustment_ops=len(current_findings),
+                engineering_semantic_digest_before=initial_digest,
+                engineering_semantic_digest_after=engineering_semantic_digest(
+                    current, self.registry
+                ),
+                quality_before=initial_quality,
+                quality_after=quality,
+            )
+
+        if not current_findings:
+            return result(True)
+
+        for _round in range(max_visual_repairs):
+            codes = {finding.code for finding in current_findings}
+            layout_codes = codes - {"VISUAL_SHEET_OVERDENSE"}
+            if not layout_codes:
+                stopped_reason = "sheet_pagination_advised"
+                break
+            request = DraftingRequest(
+                expected_revision=current.revision,
+                relayout=False,
+                reroute_connectors="VISUAL_FLOW_DIRECTION_UNCLEAR" in codes,
+                place_annotations=bool(
+                    codes
+                    & {
+                        "VISUAL_TAG_AMBIGUOUS",
+                        "VISUAL_FLOW_DIRECTION_UNCLEAR",
+                        "VISUAL_VALVE_CROWDED",
+                    }
+                ),
+                bridge_crossings="VISUAL_CROSSING_CONFUSED" in codes,
+                resolve_collisions="VISUAL_VALVE_CROWDED" in codes,
+            )
+            preview = DraftingEngine(self.service).preview_document(current, request)
+            transaction = preview.transaction
+            if transaction is None or not transaction.operations:
+                stopped_reason = "no_repair_transaction"
+                break
+            candidate = self.service._stage_mutation(  # noqa: SLF001
+                current, transaction.operations
+            )
+            candidate_digest = engineering_semantic_digest(candidate, self.registry)
+            current_digest = engineering_semantic_digest(current, self.registry)
+            if candidate_digest != current_digest:
+                stopped_reason = "semantic_digest_changed"
+                attempts.append(
+                    VisualRepairAttempt(
+                        status="rejected",
+                        quality_before=quality,
+                        quality_after=quality,
+                        finding_count_before=len(current_findings),
+                        finding_count_after=len(current_findings),
+                        operation_count=len(transaction.operations),
+                        reason=stopped_reason,
+                    )
+                )
+                break
+            candidate_quality = DraftingEngine(self.service).report_document(candidate).score
+            if candidate_quality < quality:
+                stopped_reason = "quality_regressed"
+                attempts.append(
+                    VisualRepairAttempt(
+                        status="rejected",
+                        quality_before=quality,
+                        quality_after=candidate_quality,
+                        finding_count_before=len(current_findings),
+                        finding_count_after=len(current_findings),
+                        operation_count=len(transaction.operations),
+                        reason=stopped_reason,
+                    )
+                )
+                break
+            candidate_findings = evaluate(candidate)
+            if len(candidate_findings) >= len(current_findings):
+                stopped_reason = "finding_count_not_reduced"
+                attempts.append(
+                    VisualRepairAttempt(
+                        status="rejected",
+                        quality_before=quality,
+                        quality_after=candidate_quality,
+                        finding_count_before=len(current_findings),
+                        finding_count_after=len(candidate_findings),
+                        operation_count=len(transaction.operations),
+                        reason=stopped_reason,
+                    )
+                )
+                break
+            if not self.apply_enabled:
+                stopped_reason = "apply_disabled"
+                break
+            previous_quality = quality
+            previous_finding_count = len(current_findings)
+            audit = AuditContext(
+                actor=REPAIR_SURFACE_ACTOR,
+                surface="internal",
+                tool_name="visual_layout_repair",
+                validation_status="valid",
+                metadata={"visual_repair_round": len(attempts) + 1},
+            )
+            try:
+                applied = (
+                    self.service.apply_transaction(document_id, transaction, audit=audit)
+                    if self._write is None
+                    else self._write(transaction, audit)
+                )
+            except RevisionConflictError:
+                stopped_reason = "revision_conflict"
+                break
+            current = applied.document
+            current_findings = evaluate(current)
+            quality = DraftingEngine(self.service).report_document(current).score
+            attempts.append(
+                VisualRepairAttempt(
+                    status="applied",
+                    quality_before=previous_quality,
+                    quality_after=quality,
+                    finding_count_before=previous_finding_count,
+                    finding_count_after=len(current_findings),
+                    operation_count=len(transaction.operations),
+                )
+            )
+            if not current_findings:
+                return result(True)
+        else:
+            stopped_reason = "max_visual_repairs_reached"
+        return result(False)
 
     # -- public ---------------------------------------------------------- #
 

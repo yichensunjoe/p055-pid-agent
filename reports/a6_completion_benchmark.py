@@ -29,9 +29,38 @@ from agentcad.a6_completion import (  # noqa: E402
     scenario_completion,
     summarize_completion,
 )
+from agentcad.dxf_export import render_dxf  # noqa: E402
+from agentcad.engineering_ir import build_engineering_graph  # noqa: E402
+from agentcad.exporting import ExportBounds  # noqa: E402
+from agentcad.models import (  # noqa: E402
+    AddElementOperation,
+    ConnectorElement,
+    ConnectorEndpoint,
+    CreateDocumentRequest,
+    Document,
+    JunctionElement,
+    Point,
+    TextElement,
+    TransactionRequest,
+)
+from agentcad.pdf_export import (  # noqa: E402
+    PdfExportOptions,
+    ProjectSettings,
+    build_pdf_export_plan,
+    render_pdf_bytes,
+)
+from agentcad.pidqa_verifier import engineering_semantic_digest, generate_pidqa_quiz  # noqa: E402
+from agentcad.readback_verifier import verify_rendered_readback  # noqa: E402
+from agentcad.repair_orchestrator import RepairOrchestrator  # noqa: E402
+from agentcad.service import DocumentService  # noqa: E402
+from agentcad.store import SQLiteDocumentStore  # noqa: E402
+from agentcad.svg import render_svg  # noqa: E402
+from agentcad.symbols import SymbolRegistry  # noqa: E402
+from agentcad.validation_profile import built_in_profile, resolve_profile  # noqa: E402
 
 CORPUS_PATH = REPO_ROOT / "backend" / "tests" / "di1_corpus" / "corpus.json"
 OUT_PATH = REPO_ROOT / "reports" / "a6-completion-baseline.json"
+READBACK_OUT_PATH = REPO_ROOT / "reports" / "readback-qa-baseline.json"
 FROZEN_CORPUS_SHA256 = "5a2450d9946acf765bf9ed70acefb381c68f5495aba5d70b9742124351893742"
 FROZEN_SCENARIO_IDS = ["S1", "S2", "S3", "S4", "S5", "S6"]
 
@@ -40,6 +69,151 @@ def _require(status: int, body: Any, _wall_ms: float | None = None) -> Any:
     if status != 200:
         raise RuntimeError(f"A6 benchmark HTTP {status}: {json.dumps(body, ensure_ascii=False)[:500]}")
     return body
+
+
+def _rendered_report(document: Document, symbols: SymbolRegistry):
+    graph = build_engineering_graph(document, symbols)
+    quiz = generate_pidqa_quiz(document, graph)
+    bounds = ExportBounds(0, 0, document.canvas.width, document.canvas.height)
+    plan = build_pdf_export_plan(
+        document, bounds, ProjectSettings(name="Readback baseline"), PdfExportOptions()
+    )
+    report = verify_rendered_readback(
+        quiz=quiz,
+        svg_bytes=render_svg(document, symbols).encode("utf-8"),
+        pdf_bytes=render_pdf_bytes(document, symbols, plan),
+        dxf_bytes=render_dxf(document, symbols, bounds).payload.encode("utf-8"),
+        raster_check=False,
+    )
+    return graph, report
+
+
+def _readback_receipt(document: dict[str, Any]) -> dict[str, Any]:
+    parsed = Document.model_validate(document)
+    graph, report = _rendered_report(parsed, SymbolRegistry())
+    passed = report.readback_qa_accuracy == 1.0 and not report.issues and not report.findings
+    quiz = generate_pidqa_quiz(parsed, graph)
+    questions = {question.question_id: question for question in quiz.questions}
+    incorrect = [
+        {
+            "question_id": result.question_id,
+            "query": questions[result.question_id].query,
+            "ground_truth_json": questions[result.question_id].ground_truth_json,
+            "answers": {
+                format: answer.actual_answer_json
+                for format, answer in result.answers.items()
+            },
+        }
+        for result in report.question_results
+        if not result.correct
+    ]
+    manual_ops = len(report.issues) + len(report.findings)
+    if report.readback_qa_accuracy < 1.0 and not manual_ops:
+        manual_ops = 1
+    return {
+        "passed": passed,
+        "engineering_error_count": sum(
+            finding.severity == "error" for finding in graph.findings
+        ),
+        "total_questions": report.total_questions,
+        "correct_questions": report.correct_questions,
+        "qa_accuracy": report.readback_qa_accuracy,
+        "manual_adjustment_ops": 0 if passed else manual_ops,
+        "issue_codes": [issue.code for issue in report.issues],
+        "finding_reasons": [str(finding.details.get("reason", finding.code)) for finding in report.findings],
+        "incorrect_questions": incorrect,
+    }
+
+
+def _negative_readback_cases() -> list[dict[str, Any]]:
+    with tempfile.TemporaryDirectory(prefix="readback-negative-baseline-") as directory:
+        service = DocumentService(
+            SQLiteDocumentStore(Path(directory) / "negative.db"), SymbolRegistry()
+        )
+        profile = resolve_profile(built_in_profile())
+
+        def run_case(name: str, elements: list, width: float, height: float) -> dict[str, Any]:
+            created = service.create_document(
+                CreateDocumentRequest(name=name, width=width, height=height)
+            )
+            document = service.apply_transaction(
+                created.id,
+                TransactionRequest(
+                    expected_revision=created.revision,
+                    operations=[AddElementOperation(element=element) for element in elements],
+                ),
+            ).document
+
+            def evaluate(candidate: Document):
+                _graph, report = _rendered_report(candidate, service.symbols)
+                return report.findings
+
+            initial = evaluate(document)
+            before = engineering_semantic_digest(document, service.symbols)
+            result = RepairOrchestrator(service, profile).run_visual_repairs(
+                document.id, initial, evaluate=evaluate
+            )
+            after = service.get_document(document.id)
+            return {
+                "case": name,
+                "detected_reasons": sorted(
+                    {str(finding.details.get("reason", finding.code)) for finding in initial}
+                ),
+                "before_finding_count": len(initial),
+                "after_finding_count": len(result.final_findings),
+                "repair_rounds": result.rounds,
+                "repaired": result.repaired,
+                "semantic_digest_equal": before
+                == engineering_semantic_digest(after, service.symbols),
+                "quality_before": result.quality_before,
+                "quality_after": result.quality_after,
+                "revision_before": document.revision,
+                "revision_after": after.revision,
+                "manual_adjustment_ops": result.manual_adjustment_ops,
+            }
+
+        clipping = run_case(
+            "text_clipping",
+            [
+                TextElement(id="outside", position=Point(x=290, y=150), text="越界文字", font_size=12),
+                TextElement(id="inside", position=Point(x=40, y=40), text="保留", font_size=12),
+            ],
+            300,
+            160,
+        )
+        overlap = run_case(
+            "text_overlap",
+            [
+                TextElement(id="text_a", position=Point(x=60, y=60), text="P-101", font_size=12),
+                TextElement(id="text_b", position=Point(x=60, y=60), text="P-102", font_size=12),
+            ],
+            300,
+            160,
+        )
+        junctions = [
+            JunctionElement(id="ha", position=Point(x=50, y=150)),
+            JunctionElement(id="hb", position=Point(x=250, y=150)),
+            JunctionElement(id="va", position=Point(x=150, y=50)),
+            JunctionElement(id="vb", position=Point(x=150, y=250)),
+        ]
+        horizontal = ConnectorElement(
+            id="h_pipe",
+            points=[junctions[0].position, junctions[1].position],
+            source=ConnectorEndpoint(element_id="ha", port_id="node", point=junctions[0].position),
+            target=ConnectorEndpoint(element_id="hb", port_id="node", point=junctions[1].position),
+            process_tag="PL-1",
+            flow_direction="forward",
+        )
+        vertical = ConnectorElement(
+            id="v_pipe",
+            points=[junctions[2].position, junctions[3].position],
+            source=ConnectorEndpoint(element_id="va", port_id="node", point=junctions[2].position),
+            target=ConnectorEndpoint(element_id="vb", port_id="node", point=junctions[3].position),
+            process_tag="PL-2",
+            flow_direction="forward",
+        )
+        crossing = run_case("crossing", [*junctions, horizontal, vertical], 300, 300)
+        return [clipping, overlap, crossing]
 
 
 def _drawing_error_codes(report: dict[str, Any]) -> set[str]:
@@ -277,6 +451,7 @@ def main() -> None:
                             entry["semantic_check"] = _readback_semantics(
                                 scenario["expected"], document, committed
                             )
+                            entry["readback"] = _readback_receipt(document)
                     runs.append({"run": run_index, "scenarios": scenarios})
                 finally:
                     _stop(server)
@@ -300,6 +475,14 @@ def main() -> None:
             "title": scenario["title"],
             "steps": entry["steps"],
             "semantic_check": entry["semantic_check"],
+            "readback": entry.get("readback", {
+                "passed": False,
+                "engineering_error_count": 0,
+                "total_questions": 0,
+                "correct_questions": 0,
+                "qa_accuracy": 0.0,
+                "manual_adjustment_ops": 0,
+            }),
             "repair": entry.get("repair", {"evaluated": False, "success": None}),
             "manual_correction_count": entry["manual_correction_count"],
             "completion": completion,
@@ -343,8 +526,50 @@ def main() -> None:
         },
     }
     OUT_PATH.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    readback_result = {
+        "schema": "pid-agent.readback-qa-baseline",
+        "version": 1,
+        "corpus": {
+            "sha256": corpus_hash,
+            "scenarios": FROZEN_SCENARIO_IDS,
+        },
+        "provider": {"kind": "local_mock", "real_provider_called": False},
+        "metrics": {
+            key: metrics[key]
+            for key in (
+                "zero_touch_pass_rate",
+                "readback_qa_accuracy",
+                "readback_question_count",
+                "readback_correct_questions",
+                "manual_adjustment_ops",
+            )
+        },
+        "scenarios": [
+            {
+                "scenario": record["scenario"],
+                "zero_touch_passed": record["completion"]["zero_touch_passed"],
+                "readback": record["readback"],
+            }
+            for record in records
+        ],
+        "negative_cases": _negative_readback_cases(),
+        "replay_summary": result["replay_summary"],
+        "layer2": {
+            "status": "not_run_optional_provider",
+            "real_provider_called": False,
+        },
+        "notes": [
+            "Readback answers come only from real SVG/PDF/DXF artifacts.",
+            "Negative cases require independent detection, local repair and unchanged semantic digest.",
+            "No formal engineering approval or release is implied.",
+        ],
+    }
+    READBACK_OUT_PATH.write_text(
+        json.dumps(readback_result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
     print(json.dumps(metrics, ensure_ascii=False, indent=2))
     print(f"saved {OUT_PATH}")
+    print(f"saved {READBACK_OUT_PATH}")
 
 
 if __name__ == "__main__":

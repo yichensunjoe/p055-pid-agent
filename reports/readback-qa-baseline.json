@@ -1,0 +1,183 @@
+{
+  "schema": "pid-agent.readback-qa-baseline",
+  "version": 1,
+  "corpus": {
+    "sha256": "5a2450d9946acf765bf9ed70acefb381c68f5495aba5d70b9742124351893742",
+    "scenarios": [
+      "S1",
+      "S2",
+      "S3",
+      "S4",
+      "S5",
+      "S6"
+    ]
+  },
+  "provider": {
+    "kind": "local_mock",
+    "real_provider_called": false
+  },
+  "metrics": {
+    "zero_touch_pass_rate": 0.6666666666666666,
+    "readback_qa_accuracy": 1.0,
+    "readback_question_count": 78,
+    "readback_correct_questions": 78,
+    "manual_adjustment_ops": 2
+  },
+  "scenarios": [
+    {
+      "scenario": "S1",
+      "zero_touch_passed": true,
+      "readback": {
+        "passed": true,
+        "engineering_error_count": 0,
+        "total_questions": 11,
+        "correct_questions": 11,
+        "qa_accuracy": 1.0,
+        "manual_adjustment_ops": 0,
+        "issue_codes": [],
+        "finding_reasons": [],
+        "incorrect_questions": []
+      }
+    },
+    {
+      "scenario": "S2",
+      "zero_touch_passed": false,
+      "readback": {
+        "passed": false,
+        "engineering_error_count": 0,
+        "total_questions": 0,
+        "correct_questions": 0,
+        "qa_accuracy": 0.0,
+        "manual_adjustment_ops": 1,
+        "issue_codes": [],
+        "finding_reasons": [],
+        "incorrect_questions": []
+      }
+    },
+    {
+      "scenario": "S3",
+      "zero_touch_passed": true,
+      "readback": {
+        "passed": true,
+        "engineering_error_count": 0,
+        "total_questions": 9,
+        "correct_questions": 9,
+        "qa_accuracy": 1.0,
+        "manual_adjustment_ops": 0,
+        "issue_codes": [],
+        "finding_reasons": [],
+        "incorrect_questions": []
+      }
+    },
+    {
+      "scenario": "S4",
+      "zero_touch_passed": true,
+      "readback": {
+        "passed": true,
+        "engineering_error_count": 0,
+        "total_questions": 14,
+        "correct_questions": 14,
+        "qa_accuracy": 1.0,
+        "manual_adjustment_ops": 0,
+        "issue_codes": [],
+        "finding_reasons": [],
+        "incorrect_questions": []
+      }
+    },
+    {
+      "scenario": "S5",
+      "zero_touch_passed": true,
+      "readback": {
+        "passed": true,
+        "engineering_error_count": 0,
+        "total_questions": 20,
+        "correct_questions": 20,
+        "qa_accuracy": 1.0,
+        "manual_adjustment_ops": 0,
+        "issue_codes": [],
+        "finding_reasons": [],
+        "incorrect_questions": []
+      }
+    },
+    {
+      "scenario": "S6",
+      "zero_touch_passed": false,
+      "readback": {
+        "passed": false,
+        "engineering_error_count": 0,
+        "total_questions": 24,
+        "correct_questions": 24,
+        "qa_accuracy": 1.0,
+        "manual_adjustment_ops": 1,
+        "issue_codes": [],
+        "finding_reasons": [
+          "UNBRIDGED_CROSSING"
+        ],
+        "incorrect_questions": []
+      }
+    }
+  ],
+  "negative_cases": [
+    {
+      "case": "text_clipping",
+      "detected_reasons": [
+        "TEXT_CLIPPED"
+      ],
+      "before_finding_count": 1,
+      "after_finding_count": 0,
+      "repair_rounds": 1,
+      "repaired": true,
+      "semantic_digest_equal": true,
+      "quality_before": 90.0,
+      "quality_after": 100.0,
+      "revision_before": 1,
+      "revision_after": 2,
+      "manual_adjustment_ops": 0
+    },
+    {
+      "case": "text_overlap",
+      "detected_reasons": [
+        "TEXT_OVERLAP"
+      ],
+      "before_finding_count": 1,
+      "after_finding_count": 0,
+      "repair_rounds": 1,
+      "repaired": true,
+      "semantic_digest_equal": true,
+      "quality_before": 94.0,
+      "quality_after": 100.0,
+      "revision_before": 1,
+      "revision_after": 2,
+      "manual_adjustment_ops": 0
+    },
+    {
+      "case": "crossing",
+      "detected_reasons": [
+        "UNBRIDGED_CROSSING"
+      ],
+      "before_finding_count": 1,
+      "after_finding_count": 0,
+      "repair_rounds": 1,
+      "repaired": true,
+      "semantic_digest_equal": true,
+      "quality_before": 92.0,
+      "quality_after": 100.0,
+      "revision_before": 1,
+      "revision_after": 2,
+      "manual_adjustment_ops": 0
+    }
+  ],
+  "replay_summary": {
+    "scenarios": 6,
+    "both_match": 6
+  },
+  "layer2": {
+    "status": "not_run_optional_provider",
+    "real_provider_called": false
+  },
+  "notes": [
+    "Readback answers come only from real SVG/PDF/DXF artifacts.",
+    "Negative cases require independent detection, local repair and unchanged semantic digest.",
+    "No formal engineering approval or release is implied."
+  ]
+}

@@ -8,6 +8,7 @@ from html import escape
 from math import atan2, cos, floor, radians, sin
 from typing import Any
 
+from .engineering_ir import engineering_kind_for_symbol
 from .exporting import ExportBounds, elements_in_bounds, visible_elements
 from .models import ConnectorElement, Document, Element, Point, Style
 from .symbols import SymbolRegistry
@@ -144,6 +145,10 @@ def _render_element(element: Element, registry: SymbolRegistry) -> str:
             f'cy="{element.center.y}" r="{element.radius}"{attrs}{common} />'
         )
     if element.type == "text":
+        parent_id = str(element.metadata.get("parent_element_id", ""))
+        parent_attribute = (
+            f' data-parent-element-id="{escape(parent_id, quote=True)}"' if parent_id else ""
+        )
         content = escape(element.text)
         if "\n" in element.text:
             content = "".join(
@@ -156,7 +161,7 @@ def _render_element(element: Element, registry: SymbolRegistry) -> str:
             f'<text id="{escape(element.id, quote=True)}" x="{element.position.x}" '
             f'y="{element.position.y}" font-size="{element.font_size}" '
             f'text-anchor="{element.anchor}" fill="{escape(element.style.stroke, quote=True)}" '
-            f'opacity="{element.style.opacity}"{common}>{content}</text>'
+            f'opacity="{element.style.opacity}"{parent_attribute}{common}>{content}</text>'
         )
     if element.type == "junction":
         label = ""
@@ -174,16 +179,26 @@ def _render_element(element: Element, registry: SymbolRegistry) -> str:
             f'opacity="{element.style.opacity}" />{label}</g>'
         )
     if element.type == "connector":
+        source_id = element.source.element_id if element.source else None
+        target_id = element.target.element_id if element.target else None
+        source_port = element.source.port_id if element.source else None
+        target_port = element.target.port_id if element.target else None
         return (
             f'<polyline id="{escape(element.id, quote=True)}" points="{_points(element.points)}"'
             f'{attrs}{common} data-process-tag="{escape(element.process_tag, quote=True)}" '
             f'data-medium="{escape(element.medium, quote=True)}" '
             f'data-nominal-diameter="{escape(element.nominal_diameter, quote=True)}" '
             f'data-flow-direction="{element.flow_direction}" '
+            f'data-crossing-style="{element.crossing_style}" '
+            f'data-source-element-id="{escape(source_id or "", quote=True)}" '
+            f'data-source-port-id="{escape(source_port or "", quote=True)}" '
+            f'data-target-element-id="{escape(target_id or "", quote=True)}" '
+            f'data-target-port-id="{escape(target_port or "", quote=True)}" '
             f'data-routing="{escape(element.routing, quote=True)}" />'
         )
     if element.type == "symbol":
         definition = registry.get(element.symbol_key)
+        engineering_kind = engineering_kind_for_symbol(element, registry)
         sx = element.width / definition.width
         sy = element.height / definition.height
         embedded_off_page_label = element.metadata.get("embedded_off_page_label")
@@ -245,14 +260,15 @@ def _render_element(element: Element, registry: SymbolRegistry) -> str:
             )
             label = (
                 f'<text x="{label_x:g}" y="{label_y:g}" text-anchor="{escape(anchor, quote=True)}" '
-                f'font-size="12" fill="{escape(element.style.stroke, quote=True)}"{transform}>'
+                f'font-size="12" data-symbol-label="true" fill="{escape(element.style.stroke, quote=True)}"{transform}>'
                 f"{escape(element.label)}</text>"
             )
         return (
             f'<g id="{escape(element.id, quote=True)}" '
             f'transform="translate({element.position.x} {element.position.y}) '
             f'rotate({element.rotation} {element.width / 2} {element.height / 2}) scale({sx} {sy})"'
-            f'{attrs}{common} data-symbol-key="{escape(element.symbol_key, quote=True)}">{shapes}{label}</g>'
+            f'{attrs}{common} data-symbol-key="{escape(element.symbol_key, quote=True)}" '
+            f'data-engineering-kind="{engineering_kind}">{shapes}{label}</g>'
         )
     return ""
 

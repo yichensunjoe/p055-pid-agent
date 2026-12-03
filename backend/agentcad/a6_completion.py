@@ -82,6 +82,36 @@ def scenario_completion(scenario: dict[str, Any], entry: dict[str, Any]) -> dict
             and not false_complete
         )
 
+    readback = entry.get("readback", {})
+    readback_total = int(readback.get("total_questions", 0))
+    readback_correct = int(readback.get("correct_questions", 0))
+    readback_accuracy = (
+        readback_correct / readback_total
+        if readback_total
+        else float(readback.get("qa_accuracy", 0.0))
+    )
+    manual_correction_count = int(entry.get("manual_correction_count", 0))
+    manual_adjustment_ops = max(
+        manual_correction_count,
+        int(readback.get("manual_adjustment_ops", 0)),
+    )
+    quality_score = float(committed[-1].get("quality", {}).get("score", 0.0)) if committed else 0.0
+    final_requirements = _requirements([committed[-1]]) if committed else []
+    zero_touch_passed = bool(
+        committed
+        and not false_complete
+        and not semantic_mismatch
+        and committed[-1].get("completeness") == "complete"
+        and all(requirement.get("status") == "fulfilled" for requirement in final_requirements)
+        and manual_correction_count == 0
+        and covered == total
+        and readback.get("passed") is True
+        and readback_accuracy == 1.0
+        and int(readback.get("engineering_error_count", 1)) == 0
+        and quality_score >= 97
+        and manual_adjustment_ops == 0
+    )
+
     repair = entry.get("repair", {})
     repair_success = None
     if repair.get("evaluated") is True:
@@ -98,7 +128,12 @@ def scenario_completion(scenario: dict[str, Any], entry: dict[str, Any]) -> dict
         "silent_omissions": omissions,
         "first_pass_success": first_pass_success,
         "repair_success": repair_success,
-        "manual_correction_count": int(entry.get("manual_correction_count", 0)),
+        "manual_correction_count": manual_correction_count,
+        "zero_touch_passed": zero_touch_passed,
+        "readback_qa_accuracy": readback_accuracy,
+        "readback_question_count": readback_total,
+        "readback_correct_questions": readback_correct,
+        "manual_adjustment_ops": manual_adjustment_ops,
     }
 
 
@@ -111,6 +146,8 @@ def summarize_completion(entries: list[dict[str, Any]]) -> dict[str, Any]:
     total = sum(item["requirements"]["total"] for item in completions)
     first = [item["first_pass_success"] for item in completions if item["first_pass_success"] is not None]
     repairs = [item["repair_success"] for item in completions if item["repair_success"] is not None]
+    readback_total = sum(item["readback_question_count"] for item in completions)
+    readback_correct = sum(item["readback_correct_questions"] for item in completions)
     return {
         "scenario_count": len(completions),
         "requirements": {
@@ -132,4 +169,15 @@ def summarize_completion(entries: list[dict[str, Any]]) -> dict[str, Any]:
             "scope": "deterministic_annotation_overlap",
         },
         "manual_correction_count": sum(item["manual_correction_count"] for item in completions),
+        "zero_touch_pass_rate": (
+            sum(item["zero_touch_passed"] for item in completions) / len(completions)
+            if completions
+            else None
+        ),
+        "readback_qa_accuracy": (
+            readback_correct / readback_total if readback_total else None
+        ),
+        "readback_question_count": readback_total,
+        "readback_correct_questions": readback_correct,
+        "manual_adjustment_ops": sum(item["manual_adjustment_ops"] for item in completions),
     }

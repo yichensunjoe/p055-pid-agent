@@ -15,6 +15,9 @@ from .agent_semantic_models import (
 )
 from .annotation_layout import measure_annotation_quality
 from .diagram_quality import analyze_diagram_quality
+from .dxf_export import render_dxf
+from .engineering_ir import build_engineering_graph
+from .exporting import ExportBounds
 from .llm import OpenAICompatiblePlanner, PlannerError
 from .models import (
     AddElementOperation,
@@ -28,10 +31,19 @@ from .models import (
     SymbolElement,
     TransactionRequest,
 )
+from .pdf_export import (
+    PdfExportOptions,
+    ProjectSettings,
+    build_pdf_export_plan,
+    render_pdf_bytes,
+)
+from .pidqa_verifier import generate_pidqa_quiz
+from .readback_verifier import verify_rendered_readback
 from .semantic_compiler_engine import SemanticTransactionCompiler
 from .semantic_planner import SemanticAgentPlanner
 from .service import DocumentService
 from .store import SQLiteDocumentStore
+from .svg import render_svg
 from .symbols import SymbolRegistry
 
 MINIMUM_ACCEPTANCE_REPETITIONS = 3
@@ -55,6 +67,11 @@ class ModelMatrixCaseResult(StrictModel):
     issue_codes: list[str] = Field(default_factory=list)
     quality_score: float | None = Field(default=None, ge=0, le=100)
     quality_issue_codes: list[str] = Field(default_factory=list)
+    zero_touch_passed: bool = False
+    readback_qa_accuracy: float = 0.0
+    readback_question_count: int = 0
+    readback_correct_questions: int = 0
+    manual_adjustment_ops: int = 0
     message: str = ""
 
 
@@ -83,7 +100,50 @@ class ModelMatrixReport(StrictModel):
     pass_rate: float
     convergence_rate: float
     accepted: bool
+    zero_touch_pass_rate: float = 0.0
+    readback_qa_accuracy: float = 0.0
+    readback_question_count: int = 0
+    readback_correct_questions: int = 0
+    manual_adjustment_ops: int = 0
     cases: list[ModelMatrixCaseResult]
+
+
+def _readback_metrics(document, symbols: SymbolRegistry) -> dict[str, Any]:
+    graph = build_engineering_graph(document, symbols)
+    quiz = generate_pidqa_quiz(document, graph)
+    bounds = ExportBounds(0, 0, document.canvas.width, document.canvas.height)
+    plan = build_pdf_export_plan(
+        document,
+        bounds,
+        ProjectSettings(name="Model acceptance readback"),
+        PdfExportOptions(),
+    )
+    report = verify_rendered_readback(
+        quiz=quiz,
+        svg_bytes=render_svg(document, symbols).encode("utf-8"),
+        pdf_bytes=render_pdf_bytes(document, symbols, plan),
+        dxf_bytes=render_dxf(document, symbols, bounds).payload.encode("utf-8"),
+        raster_check=False,
+    )
+    engineering_errors = sum(finding.severity == "error" for finding in graph.findings)
+    quality = analyze_diagram_quality(document, symbols)
+    zero_touch = bool(
+        quality.score >= 97
+        and engineering_errors == 0
+        and report.readback_qa_accuracy == 1.0
+        and not report.issues
+        and not report.findings
+    )
+    manual_ops = len(report.issues) + len(report.findings)
+    if report.readback_qa_accuracy < 1.0 and not manual_ops:
+        manual_ops = 1
+    return {
+        "zero_touch_passed": zero_touch,
+        "readback_qa_accuracy": report.readback_qa_accuracy,
+        "readback_question_count": report.total_questions,
+        "readback_correct_questions": report.correct_questions,
+        "manual_adjustment_ops": 0 if zero_touch else manual_ops,
+    }
 
 
 def _symbol_choices(symbols: SymbolRegistry):
@@ -564,6 +624,7 @@ def _run_case(
                         message="semantic plan did not converge to a valid transaction",
                     )
             service.apply_transaction(document.id, compiled.transaction, source="llm")
+            readback = _readback_metrics(service.get_document(document.id), symbols)
             return ModelMatrixCaseResult(
                 scenario=scenario,
                 repetition=repetition,
@@ -573,6 +634,7 @@ def _run_case(
                 issue_codes=issue_codes,
                 quality_score=quality.score,
                 quality_issue_codes=quality_issue_codes,
+                **readback,
                 message="topology assertion passed",
             )
     except PlannerError as exc:
@@ -645,6 +707,8 @@ def run_model_matrix(
         and failed == 0
         and passed == len(cases)
     )
+    readback_total = sum(case.readback_question_count for case in cases)
+    readback_correct = sum(case.readback_correct_questions for case in cases)
     return ModelMatrixReport(
         minimum_completion=minimum_completion,
         provider_base_url=provider.base_url or "",
@@ -660,5 +724,12 @@ def run_model_matrix(
         pass_rate=round(pass_rate, 4),
         convergence_rate=round(convergence_rate, 4),
         accepted=accepted,
+        zero_touch_pass_rate=round(
+            sum(case.zero_touch_passed for case in cases) / len(cases), 4
+        ) if cases else 0.0,
+        readback_qa_accuracy=round(readback_correct / readback_total, 4) if readback_total else 0.0,
+        readback_question_count=readback_total,
+        readback_correct_questions=readback_correct,
+        manual_adjustment_ops=sum(case.manual_adjustment_ops for case in cases),
         cases=cases,
     )

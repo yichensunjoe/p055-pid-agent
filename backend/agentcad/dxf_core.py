@@ -161,6 +161,14 @@ class _Builder:
         ]
         if element.name:
             metadata.append(f"name={_clean_text(element.name, limit=180)}")
+        if element.type == "symbol":
+            metadata.append(f"symbol_key={_clean_text(element.symbol_key, limit=180)}")
+        engineering_kind = str(element.metadata.get("engineering_kind", ""))
+        if engineering_kind:
+            metadata.append(f"engineering_kind={_clean_text(engineering_kind, limit=180)}")
+        parent_id = str(element.metadata.get("parent_element_id", ""))
+        if parent_id:
+            metadata.append(f"parent_element_id={_clean_text(parent_id, limit=180)}")
         metadata.extend(extra_metadata or [])
         xdata: list[tuple[int, Any]] = [(1001, "PID_AGENT")]
         xdata.extend((1000, _clean_text(item)) for item in metadata)

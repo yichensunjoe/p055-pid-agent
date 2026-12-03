@@ -15,7 +15,7 @@
   },
   "provider": {
     "kind": "local_mock",
-    "base_url": "http://127.0.0.1:52586",
+    "base_url": "http://127.0.0.1:53275",
     "real_provider_called": false
   },
   "metrics": {
@@ -38,7 +38,12 @@
       "success_rate": 1.0,
       "scope": "deterministic_annotation_overlap"
     },
-    "manual_correction_count": 0
+    "manual_correction_count": 0,
+    "zero_touch_pass_rate": 0.6666666666666666,
+    "readback_qa_accuracy": 1.0,
+    "readback_question_count": 78,
+    "readback_correct_questions": 78,
+    "manual_adjustment_ops": 2
   },
   "replay_summary": {
     "scenarios": 6,
@@ -51,7 +56,7 @@
       "steps": [
         {
           "http": 200,
-          "wall_ms": 46.0,
+          "wall_ms": 48.9,
           "requirements": [
             {
               "requirement_id": "req_a109c3e6888a65f5cd48",
@@ -134,9 +139,9 @@
           "outcome": "committed",
           "revision": 1,
           "completeness": "complete",
-          "latency_ms": 11.57,
+          "latency_ms": 9.16,
           "judgment_count": 2,
-          "spec_digest": "507be4a6cbc99b6c",
+          "spec_digest": "7b32b18811d38ef2",
           "entities": [
             {
               "tag": "V-101",
@@ -172,7 +177,8 @@
             "target_score": 95.0,
             "blocker_count": 0,
             "issue_codes": [],
-            "engine_version": 3
+            "engine_version": 3,
+            "revision": 1
           },
           "kind": "plan",
           "sentence": "添加一个缓冲罐 V-101，添加一台离心泵 P-101，把 V-101 接到 P-101"
@@ -184,6 +190,17 @@
         "tags_missing": [],
         "connections_missing": [],
         "source": "committed_document_readback"
+      },
+      "readback": {
+        "passed": true,
+        "engineering_error_count": 0,
+        "total_questions": 11,
+        "correct_questions": 11,
+        "qa_accuracy": 1.0,
+        "manual_adjustment_ops": 0,
+        "issue_codes": [],
+        "finding_reasons": [],
+        "incorrect_questions": []
       },
       "repair": {
         "evaluated": true,
@@ -205,7 +222,12 @@
         "silent_omissions": [],
         "first_pass_success": true,
         "repair_success": true,
-        "manual_correction_count": 0
+        "manual_correction_count": 0,
+        "zero_touch_passed": true,
+        "readback_qa_accuracy": 1.0,
+        "readback_question_count": 11,
+        "readback_correct_questions": 11,
+        "manual_adjustment_ops": 0
       },
       "replay": {
         "digest_match": true,
@@ -221,7 +243,7 @@
       "steps": [
         {
           "http": 422,
-          "wall_ms": 17.3,
+          "wall_ms": 17.0,
           "requirements": [
             {
               "requirement_id": "req_b7bbead15e03728643d5",
@@ -537,6 +559,17 @@
         "connections_ok": false,
         "reason": "no committed step"
       },
+      "readback": {
+        "passed": false,
+        "engineering_error_count": 0,
+        "total_questions": 0,
+        "correct_questions": 0,
+        "qa_accuracy": 0.0,
+        "manual_adjustment_ops": 1,
+        "issue_codes": [],
+        "finding_reasons": [],
+        "incorrect_questions": []
+      },
       "repair": {
         "evaluated": false,
         "success": null
@@ -561,7 +594,12 @@
         ],
         "first_pass_success": false,
         "repair_success": null,
-        "manual_correction_count": 0
+        "manual_correction_count": 0,
+        "zero_touch_passed": false,
+        "readback_qa_accuracy": 0.0,
+        "readback_question_count": 0,
+        "readback_correct_questions": 0,
+        "manual_adjustment_ops": 1
       },
       "replay": {
         "digest_match": true,
@@ -577,7 +615,7 @@
       "steps": [
         {
           "http": 200,
-          "wall_ms": 39.5,
+          "wall_ms": 37.8,
           "requirements": [
             {
               "requirement_id": "req_73856ae09c9c95483ffe",
@@ -736,7 +774,7 @@
           "outcome": "committed",
           "revision": 1,
           "completeness": "complete",
-          "latency_ms": 5.06,
+          "latency_ms": 3.89,
           "judgment_count": 3,
           "spec_digest": "db4c8535d07f9ee4",
           "entities": [
@@ -775,7 +813,8 @@
             "target_score": 95.0,
             "blocker_count": 0,
             "issue_codes": [],
-            "engine_version": 3
+            "engine_version": 3,
+            "revision": 1
           },
           "kind": "plan",
           "sentence": "添加一台离心泵 P-101，在 P-101 的出口加一台压力表 PI-101，在 P-101 的出口加一台温度计 TI-101"
@@ -787,6 +826,17 @@
         "tags_missing": [],
         "connections_missing": [],
         "source": "committed_document_readback"
+      },
+      "readback": {
+        "passed": true,
+        "engineering_error_count": 0,
+        "total_questions": 9,
+        "correct_questions": 9,
+        "qa_accuracy": 1.0,
+        "manual_adjustment_ops": 0,
+        "issue_codes": [],
+        "finding_reasons": [],
+        "incorrect_questions": []
       },
       "repair": {
         "evaluated": true,
@@ -808,7 +858,12 @@
         "silent_omissions": [],
         "first_pass_success": true,
         "repair_success": true,
-        "manual_correction_count": 0
+        "manual_correction_count": 0,
+        "zero_touch_passed": true,
+        "readback_qa_accuracy": 1.0,
+        "readback_question_count": 9,
+        "readback_correct_questions": 9,
+        "manual_adjustment_ops": 0
       },
       "replay": {
         "digest_match": true,
@@ -824,7 +879,7 @@
       "steps": [
         {
           "http": 200,
-          "wall_ms": 36.8,
+          "wall_ms": 35.5,
           "requirements": [
             {
               "requirement_id": "req_a109c3e6888a65f5cd48",
@@ -980,9 +1035,9 @@
           "outcome": "committed",
           "revision": 1,
           "completeness": "complete",
-          "latency_ms": 5.31,
+          "latency_ms": 3.76,
           "judgment_count": 3,
-          "spec_digest": "4de345ddae8ba4e7",
+          "spec_digest": "c6c331e4ca2260ea",
           "entities": [
             {
               "tag": "V-101",
@@ -1020,12 +1075,13 @@
           "port_ambiguities": 0,
           "model": "mock-systemone",
           "quality": {
-            "score": 99.5,
+            "score": 99.75,
             "passed": true,
             "target_score": 95.0,
             "blocker_count": 0,
             "issue_codes": [],
-            "engine_version": 3
+            "engine_version": 3,
+            "revision": 1
           },
           "kind": "plan",
           "sentence": "添加一个缓冲罐 V-101，给 V-101 添加一台液位计 LG-101，添加一台控制阀 LCV-101，把 V-101 接到 LCV-101"
@@ -1037,6 +1093,17 @@
         "tags_missing": [],
         "connections_missing": [],
         "source": "committed_document_readback"
+      },
+      "readback": {
+        "passed": true,
+        "engineering_error_count": 0,
+        "total_questions": 14,
+        "correct_questions": 14,
+        "qa_accuracy": 1.0,
+        "manual_adjustment_ops": 0,
+        "issue_codes": [],
+        "finding_reasons": [],
+        "incorrect_questions": []
       },
       "repair": {
         "evaluated": true,
@@ -1058,7 +1125,12 @@
         "silent_omissions": [],
         "first_pass_success": true,
         "repair_success": true,
-        "manual_correction_count": 0
+        "manual_correction_count": 0,
+        "zero_touch_passed": true,
+        "readback_qa_accuracy": 1.0,
+        "readback_question_count": 14,
+        "readback_correct_questions": 14,
+        "manual_adjustment_ops": 0
       },
       "replay": {
         "digest_match": true,
@@ -1074,7 +1146,7 @@
       "steps": [
         {
           "http": 200,
-          "wall_ms": 39.5,
+          "wall_ms": 62.0,
           "requirements": [
             {
               "requirement_id": "req_a109c3e6888a65f5cd48",
@@ -1269,9 +1341,9 @@
           "outcome": "committed",
           "revision": 1,
           "completeness": "complete",
-          "latency_ms": 5.46,
+          "latency_ms": 3.94,
           "judgment_count": 4,
-          "spec_digest": "126b7c3e92a5c62e",
+          "spec_digest": "c155a5bcec281a91",
           "entities": [
             {
               "tag": "V-101",
@@ -1331,14 +1403,15 @@
             "target_score": 95.0,
             "blocker_count": 0,
             "issue_codes": [],
-            "engine_version": 3
+            "engine_version": 3,
+            "revision": 1
           },
           "kind": "plan",
           "sentence": "添加一个缓冲罐 V-101，添加一台离心泵 P-101，添加一个闸阀 XV-101，添加一个缓冲罐 V-102，把 V-101 接到 P-101，把 P-101 接到 XV-101，把 XV-101 接到 V-102"
         },
         {
           "http": 200,
-          "wall_ms": 48.2,
+          "wall_ms": 51.2,
           "requirements": [
             {
               "requirement_id": "req_bb6fc620396196913132",
@@ -1359,9 +1432,9 @@
           "outcome": "committed",
           "revision": 2,
           "completeness": "complete",
-          "latency_ms": 5.17,
+          "latency_ms": 3.8,
           "judgment_count": 1,
-          "spec_digest": "dcbb5a54c80e72d3",
+          "spec_digest": "974a9ea30e7670b2",
           "entities": [
             {
               "tag": "V-101",
@@ -1421,7 +1494,8 @@
             "target_score": 95.0,
             "blocker_count": 0,
             "issue_codes": [],
-            "engine_version": 3
+            "engine_version": 3,
+            "revision": 2
           },
           "kind": "edit",
           "sentence": "把 XV-101 换成一个控制阀"
@@ -1433,6 +1507,17 @@
         "tags_missing": [],
         "connections_missing": [],
         "source": "committed_document_readback"
+      },
+      "readback": {
+        "passed": true,
+        "engineering_error_count": 0,
+        "total_questions": 20,
+        "correct_questions": 20,
+        "qa_accuracy": 1.0,
+        "manual_adjustment_ops": 0,
+        "issue_codes": [],
+        "finding_reasons": [],
+        "incorrect_questions": []
       },
       "repair": {
         "evaluated": true,
@@ -1454,7 +1539,12 @@
         "silent_omissions": [],
         "first_pass_success": null,
         "repair_success": true,
-        "manual_correction_count": 0
+        "manual_correction_count": 0,
+        "zero_touch_passed": true,
+        "readback_qa_accuracy": 1.0,
+        "readback_question_count": 20,
+        "readback_correct_questions": 20,
+        "manual_adjustment_ops": 0
       },
       "replay": {
         "digest_match": true,
@@ -1470,7 +1560,7 @@
       "steps": [
         {
           "http": 200,
-          "wall_ms": 34.2,
+          "wall_ms": 37.0,
           "requirements": [
             {
               "requirement_id": "req_b7bbead15e03728643d5",
@@ -1546,9 +1636,9 @@
           "outcome": "committed",
           "revision": 1,
           "completeness": "complete",
-          "latency_ms": 5.2,
+          "latency_ms": 3.89,
           "judgment_count": 2,
-          "spec_digest": "7abbc3ae96a98399",
+          "spec_digest": "08e99c0dc7bb1aca",
           "entities": [
             {
               "tag": "P-101",
@@ -1584,14 +1674,15 @@
             "target_score": 95.0,
             "blocker_count": 0,
             "issue_codes": [],
-            "engine_version": 3
+            "engine_version": 3,
+            "revision": 1
           },
           "kind": "plan",
           "sentence": "添加一台进料泵 P-101，添加一个精馏塔 T-101，把 P-101 接到 T-101 的原料进料口"
         },
         {
           "http": 200,
-          "wall_ms": 42.2,
+          "wall_ms": 49.6,
           "requirements": [
             {
               "requirement_id": "req_7bc1ccc951235ed18bde",
@@ -1670,7 +1761,7 @@
           "completeness": "complete",
           "latency_ms": 0.0,
           "judgment_count": 0,
-          "spec_digest": "76baeac83fab6a22",
+          "spec_digest": "188109e11bb829c7",
           "entities": [
             {
               "tag": "P-101",
@@ -1718,19 +1809,20 @@
           "port_ambiguities": 0,
           "model": "",
           "quality": {
-            "score": 91.75,
-            "passed": false,
+            "score": 99.75,
+            "passed": true,
             "target_score": 95.0,
             "blocker_count": 0,
             "issue_codes": [],
-            "engine_version": 3
+            "engine_version": 3,
+            "revision": 2
           },
           "kind": "edit",
           "sentence": "添加一个冷凝器 E-101，把 T-101 的塔顶气相出口接到 E-101 的工艺入口，把 E-101 的工艺出口接到 T-101 的回流入口"
         },
         {
           "http": 200,
-          "wall_ms": 75.6,
+          "wall_ms": 57.3,
           "requirements": [
             {
               "requirement_id": "req_78a85eb9330de3f4392b",
@@ -1788,9 +1880,9 @@
           "outcome": "committed",
           "revision": 3,
           "completeness": "complete",
-          "latency_ms": 5.22,
+          "latency_ms": 3.87,
           "judgment_count": 1,
-          "spec_digest": "00782f6e16b59f73",
+          "spec_digest": "1758adeffbfd0f62",
           "entities": [
             {
               "tag": "P-101",
@@ -1850,12 +1942,13 @@
           "port_ambiguities": 0,
           "model": "mock-systemone",
           "quality": {
-            "score": 91.25,
-            "passed": false,
+            "score": 99.75,
+            "passed": true,
             "target_score": 95.0,
             "blocker_count": 0,
             "issue_codes": [],
-            "engine_version": 3
+            "engine_version": 3,
+            "revision": 3
           },
           "kind": "edit",
           "sentence": "把 T-101 的侧线采出口接到一个缓冲罐 V-102"
@@ -1867,6 +1960,19 @@
         "tags_missing": [],
         "connections_missing": [],
         "source": "committed_document_readback"
+      },
+      "readback": {
+        "passed": false,
+        "engineering_error_count": 0,
+        "total_questions": 24,
+        "correct_questions": 24,
+        "qa_accuracy": 1.0,
+        "manual_adjustment_ops": 1,
+        "issue_codes": [],
+        "finding_reasons": [
+          "UNBRIDGED_CROSSING"
+        ],
+        "incorrect_questions": []
       },
       "repair": {
         "evaluated": true,
@@ -1888,7 +1994,12 @@
         "silent_omissions": [],
         "first_pass_success": null,
         "repair_success": true,
-        "manual_correction_count": 0
+        "manual_correction_count": 0,
+        "zero_touch_passed": false,
+        "readback_qa_accuracy": 1.0,
+        "readback_question_count": 24,
+        "readback_correct_questions": 24,
+        "manual_adjustment_ops": 1
       },
       "replay": {
         "digest_match": true,
@@ -1900,9 +2011,9 @@
     }
   ],
   "provenance": {
-    "git_rev_parse_HEAD": "8429ab0975d60cc05fdb129af8f353c026f3bd02",
-    "git_status_porcelain_before_evidence": "M HANDOFF.md\n M REUSE_AND_PITFALL_LOG.md\n M backend/agentcad/agent_semantic_models.py\n M backend/agentcad/annotation_layout.py\n M backend/agentcad/api_semantic_agent.py\n M backend/agentcad/auto_layout_canvas.py\n M backend/agentcad/auto_layout_geometry.py\n M backend/agentcad/auto_layout_identity.py\n M backend/agentcad/auto_layout_semantic.py\n M backend/agentcad/cad_geometry.py\n M backend/agentcad/diagram_quality.py\n M backend/agentcad/diagram_quality_models.py\n M backend/agentcad/drafting_engine.py\n M backend/agentcad/drafting_geometry.py\n M backend/agentcad/drafting_models.py\n M backend/agentcad/dxf_render.py\n M backend/agentcad/exporting.py\n M backend/agentcad/harness.py\n M backend/agentcad/m4_invariance.py\n M backend/agentcad/m7_layout_contract.py\n M backend/agentcad/m7_layout_materialization.py\n M backend/agentcad/m7_port_selectors.py\n M backend/agentcad/m7_symbol_geometry.py\n M backend/agentcad/m7_text_edit.py\n M backend/agentcad/m7_text_planner.py\n M backend/agentcad/quality_harness.py\n M backend/agentcad/runtime/harness.py\n M backend/agentcad/svg.py\n M backend/agentcad/validation_rules.py\n M backend/tests/test_annotation_layout.py\n M backend/tests/test_drafting_engine.py\n M backend/tests/test_dxf_export.py\n M backend/tests/test_harness_permissions.py\n M backend/tests/test_m4_invariance.py\n M backend/tests/test_m7_canvas_bounds.py\n M backend/tests/test_m7_layout_materialization.py\n M backend/tests/test_m7_port_selectors.py\n M backend/tests/test_m7_step3_geometry.py\n M backend/tests/test_m7_symbol_geometry.py\n M backend/tests/test_m7_text_edit.py\n M backend/tests/test_m7_text_planner.py\n M backend/tests/test_svg.py\n M backend/tests/test_text_edit_surface.py\n M backend/tests/test_text_plan_surface.py\n M docs/deterministic-drafting.md\n M docs/m7-2-deterministic-layout.md\n M docs/tasks.md\n M frontend/e2e/dxf-export.spec.ts\n M frontend/e2e/mock-provider.mjs\n M frontend/e2e/nl-draw.spec.ts\n M frontend/e2e/security.shared.spec.ts\n M frontend/playwright.config.ts\n M frontend/playwright.shared.config.ts\n M frontend/src/App.tsx\n M frontend/src/api.ts\n M frontend/src/drafting.ts\n M frontend/src/draftingTypes.ts\n M frontend/src/editor/EditorCanvas.tsx\n M frontend/src/editor/editorGeometry.ts\n M frontend/src/styles.css\n M frontend/tests/drafting.test.ts\n M frontend/tests/editorGeometry.test.ts\n M reports/di1_baseline_runner.py\n?? backend/agentcad/a6_completion.py\n?? backend/agentcad/m7_requirement_ledger.py\n?? backend/tests/test_a6_completion.py\n?? backend/tests/test_m7_requirement_ledger.py\n?? docs/superpowers/\n?? frontend/e2e/annotation-layout.spec.ts\n?? frontend/src/nlWrite.ts\n?? frontend/tests/nlWriteContract.test.ts\n?? reports/a6-completion-baseline.json\n?? reports/a6_completion_benchmark.py",
-    "server_code_root": "/Users/joe/ai/Astra/引擎区/E001-流程图引擎-m7-nl-remediation",
-    "python_executable": "/Users/joe/.local/share/agent-tools/bin/python"
+    "git_rev_parse_HEAD": "1099af92ea9295ad793525364a905f5d07721f04",
+    "git_status_porcelain_before_evidence": "M backend/agentcad/a6_completion.py\n M backend/agentcad/dxf_core.py\n M backend/agentcad/dxf_render.py\n M backend/agentcad/engineering_ir.py\n M backend/agentcad/model_acceptance.py\n M backend/agentcad/repair_orchestrator.py\n M backend/agentcad/svg.py\n M backend/tests/test_a6_completion.py\n M backend/tests/test_model_acceptance.py\n M pyproject.toml\n M reports/a6-completion-baseline.json\n M reports/a6_completion_benchmark.py\n?? backend/agentcad/pidqa_verifier.py\n?? backend/agentcad/readback_verifier.py\n?? backend/agentcad/visual_readback_judge.py\n?? backend/tests/test_pidqa_verifier.py\n?? backend/tests/test_readback_verifier.py\n?? backend/tests/test_visual_readback_judge.py\n?? backend/tests/test_visual_readback_repair.py\n?? docs/superpowers/plans/2026-12-03-phase3-readback-qa.md\n?? reports/readback-qa-baseline.json",
+    "server_code_root": "/Users/joe/ai/Astra/引擎区/E001-流程图引擎",
+    "python_executable": "/Users/joe/ai/Astra/引擎区/E001-流程图引擎/.venv/bin/python"
   }
 }

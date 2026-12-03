@@ -230,6 +230,26 @@ def test_model_matrix_uses_structured_replan_until_valid(monkeypatch):
     assert report.accepted is False
 
 
+def test_matrix_reports_real_zero_touch_and_weighted_readback_metrics(monkeypatch):
+    monkeypatch.setattr(SemanticAgentPlanner, "plan", valid_plan)
+
+    report = run_model_matrix(
+        ModelMatrixRequest(provider=provider(), repetitions=1, max_replans=0),
+        SymbolRegistry(),
+    )
+
+    assert report.readback_question_count > 0
+    assert report.readback_correct_questions <= report.readback_question_count
+    assert report.readback_qa_accuracy == pytest.approx(
+        report.readback_correct_questions / report.readback_question_count, abs=1e-4
+    )
+    assert report.zero_touch_pass_rate == pytest.approx(
+        sum(case.zero_touch_passed for case in report.cases) / len(report.cases), abs=1e-4
+    )
+    assert all(case.readback_question_count > 0 for case in report.cases if case.status == "passed")
+    assert report.manual_adjustment_ops == sum(case.manual_adjustment_ops for case in report.cases)
+
+
 def test_model_matrix_replans_after_applied_topology_assertion_fails():
     class IncompleteThenCompletePlanner(SemanticAgentPlanner):
         def plan(self, document_id, request):

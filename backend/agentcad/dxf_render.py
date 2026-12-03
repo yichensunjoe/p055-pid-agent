@@ -4,6 +4,7 @@ from math import atan2, cos, pi, radians, sin
 from typing import Any
 
 from .dxf_core import DxfExportError, _Builder, _clean_text
+from .engineering_ir import engineering_kind_for_symbol
 from .models import Element, Point, SymbolElement
 from .symbol_paths import SymbolPathError, sample_symbol_path
 from .symbols import SymbolRegistry
@@ -84,6 +85,10 @@ def _path_point(points: list[Point], fraction: float) -> tuple[Point, float]:
 
 
 def _render_symbol(builder: _Builder, element: SymbolElement, registry: SymbolRegistry) -> None:
+    engineering_kind = engineering_kind_for_symbol(element, registry)
+    element = element.model_copy(
+        update={"metadata": {**element.metadata, "engineering_kind": engineering_kind}}
+    )
     definition = registry.get(element.symbol_key)
     sx = element.width / definition.width
     sy = element.height / definition.height
@@ -218,8 +223,12 @@ def _render_element(builder: _Builder, element: Element, registry: SymbolRegistr
                 metadata.append(f"{key}={_clean_text(value, limit=180)}")
         if element.source and element.source.element_id:
             metadata.append(f"source={element.source.element_id}:{element.source.port_id}")
+            metadata.append(f"source_element_id={_clean_text(element.source.element_id, limit=180)}")
+            metadata.append(f"source_port_id={_clean_text(element.source.port_id or '', limit=180)}")
         if element.target and element.target.element_id:
             metadata.append(f"target={element.target.element_id}:{element.target.port_id}")
+            metadata.append(f"target_element_id={_clean_text(element.target.element_id, limit=180)}")
+            metadata.append(f"target_port_id={_clean_text(element.target.port_id or '', limit=180)}")
         builder.polyline(
             element,
             [(point.x, point.y) for point in element.points],

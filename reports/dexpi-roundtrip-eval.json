@@ -9,21 +9,109 @@
       "file": "C01V01-HEX.EX02.xml",
       "sha256": "8502847ccdd604f3f8e36e697fc87279e26625e12b31c17821a45fff09e3fec2",
       "counts": {
-        "candidates": 12,
-        "symbol_class": 2,
-        "connection_relationship": 3,
-        "unresolved": 7
+        "candidates": 67,
+        "symbol_class": 10,
+        "connection_relationship": 5,
+        "unresolved": 52
+      },
+      "extracted_element_counts": {
+        "ActuatingFunction": 3,
+        "ActuatingSystem": 3,
+        "ActuatingSystemComponent": 6,
+        "Association": 62,
+        "Axis": 501,
+        "CenterLine": 37,
+        "Connection": 31,
+        "ConnectionPoints": 44,
+        "Coordinate": 1009,
+        "CrossPageConnection": 2,
+        "Description": 5,
+        "Drawing": 1,
+        "DrawingBorder": 1,
+        "Equipment": 18,
+        "Extent": 938,
+        "GenericAttribute": 2082,
+        "GenericAttributes": 203,
+        "InformationFlow": 6,
+        "InstrumentationLoopFunction": 4,
+        "Label": 87,
+        "Line": 460,
+        "LinkedPersistentID": 2,
+        "Location": 501,
+        "Max": 938,
+        "Min": 938,
+        "Node": 125,
+        "Nozzle": 19,
+        "PersistentID": 89,
+        "PipeConnectorSymbol": 2,
+        "PipeFlowArrow": 10,
+        "PipingComponent": 19,
+        "PipingNetworkSegment": 25,
+        "PipingNetworkSystem": 14,
+        "PlantInformation": 1,
+        "PolyLine": 2,
+        "Position": 501,
+        "Presentation": 918,
+        "ProcessInstrumentationFunction": 4,
+        "ProcessSignalGeneratingFunction": 3,
+        "PropertyBreak": 2,
+        "Reference": 501,
+        "Scale": 50,
+        "Text": 232,
+        "UnitsOfMeasure": 1
+      },
+      "candidate_source_counts": {
+        "Connection": {
+          "connection_relationship": 5
+        },
+        "Equipment": {
+          "symbol_class": 2,
+          "unresolved": 16
+        },
+        "PipingComponent": {
+          "symbol_class": 8,
+          "unresolved": 11
+        },
+        "PipingNetworkSegment": {
+          "unresolved": 21
+        },
+        "ProcessInstrumentationFunction": {
+          "unresolved": 4
+        }
       },
       "unresolved_ids": [
+        "SG00313896441D4AD8AADE6A0C10F342EE",
+        "SG043C45C1F8ED42C092CDCC5BF3456CB4",
+        "SG1F37391ED2314597A4A128606FDD1B01",
+        "SG2531924E221141E7AA72D305081CC321",
+        "SG2A8F2127ACC547A9916605C97E511F16",
+        "SG372658577E894C15BCE95902E0DDB52C",
+        "SG4EADF07FD30D46F6A60DBD7D472AD216",
+        "SG50752A9D1D594DDABF1CE2574A7F183F",
+        "SG5D814AA7FC0A47F5921830DCF5A4A8EB",
+        "SG708551978F43471FA98F8244FC0A913F",
+        "SG7AB7647E910F4C5E9A09C13379B5738B",
+        "SG823ED83CA9884DDCB4FC998AF641D8A2",
+        "SG87DEBCF9FAC64245A593D771DBF71633",
+        "SG8B12D6816E9F432695222500F08A648F",
+        "SGAEBFFC9AB2C94F5993EA8C4D89EC1125",
+        "SGC8600D3134C846DCAA8B22D0869C220A",
+        "SGDBC754C5951E4010AF7E034C6059FA46",
+        "SGF0E638DCE25148A0ADE8BE802F8AFAE3",
+        "SGF20C52DAB81A42D19331F749B484A9D9",
+        "SGF2C61F6FA6C04D32B8D40D09ABC4B458",
+        "SGFB17039076384904A167BA11552AC5A0",
         "SP06BEA591AF5C4565B72FE4CB688DD14A",
+        "SP10D64A8588FD4ED2851638CAADD0B39C",
+        "SP15D8798E32674D37895509EF2BCB204B",
         "SP394804117CEC4E45917514CDC302C825",
-        "SP80B1E87317254ED2B14B798DEE432AE5",
-        "SP8F1256539D684240959558BAA5FA2EF5",
-        "SPA7F70109728F4F779F29A129EE302A4A",
-        "SPB52E735974724BD6816CED21DA255545",
-        "SPE1075562BFB740308DE2105490C105F0"
+        "SP3D14F870DEB44B129D3E37D162D6A661",
+        "SP44F79E87D3EA426E8E77CECF7C3C86FA",
+        "SP4DC0DD74113544F5BCC07B3BF5107D29",
+        "SP51732E8B2D0F4811AE0CCEB74D821232",
+        "SP5539EA46F497411B981BAE19533D67D7"
       ],
-      "extraction_digest": "6b1983cb065cd492be3b9be665f9c2cce2b425634ed07a0b415907b50650b44a",
+      "extraction_digest": "1adb245405d4be1584abbc3aeafc6584d19226fb403bdc8ec6cc94e6c8dddb61",
       "target_revision": 0,
       "engineering_write_performed": false
     },
@@ -31,19 +119,94 @@
       "file": "C02V01-AVV.EX01.xml",
       "sha256": "d39150922aee85c5cb2eab6fb3fda72617701ad3e9d8e0a3ec1adf134a5b7a47",
       "counts": {
-        "candidates": 7,
-        "symbol_class": 0,
+        "candidates": 48,
+        "symbol_class": 8,
         "connection_relationship": 2,
-        "unresolved": 5
+        "unresolved": 38
+      },
+      "extracted_element_counts": {
+        "Axis": 413,
+        "CenterLine": 31,
+        "Connection": 26,
+        "ConnectionPoints": 38,
+        "Coordinate": 341,
+        "CrossPageConnection": 2,
+        "Drawing": 1,
+        "Equipment": 5,
+        "Extent": 522,
+        "GenericAttribute": 2657,
+        "GenericAttributes": 83,
+        "Location": 413,
+        "Max": 522,
+        "Min": 522,
+        "Node": 96,
+        "NominalDiameter": 110,
+        "Nozzle": 19,
+        "PersistentID": 86,
+        "PipeConnectorSymbol": 2,
+        "PipeFlowArrow": 4,
+        "PipingComponent": 17,
+        "PipingNetworkSegment": 26,
+        "PipingNetworkSystem": 11,
+        "PlantInformation": 1,
+        "PolyLine": 127,
+        "Position": 413,
+        "Presentation": 513,
+        "PropertyBreak": 2,
+        "Reference": 413,
+        "Scale": 37,
+        "Shape": 4,
+        "Text": 272,
+        "UnitsOfMeasure": 1
+      },
+      "candidate_source_counts": {
+        "Connection": {
+          "connection_relationship": 2
+        },
+        "Equipment": {
+          "unresolved": 5
+        },
+        "PipingComponent": {
+          "symbol_class": 8,
+          "unresolved": 9
+        },
+        "PipingNetworkSegment": {
+          "unresolved": 24
+        }
       },
       "unresolved_ids": [
+        "XMP_136",
+        "XMP_138",
+        "XMP_144",
+        "XMP_146",
+        "XMP_148",
+        "XMP_150",
+        "XMP_152",
+        "XMP_154",
+        "XMP_158",
+        "XMP_160",
+        "XMP_162",
+        "XMP_164",
+        "XMP_166",
+        "XMP_170",
+        "XMP_172",
+        "XMP_174",
+        "XMP_176",
         "XMP_18",
-        "XMP_32",
-        "XMP_37",
-        "XMP_46",
-        "XMP_51"
+        "XMP_180",
+        "XMP_182",
+        "XMP_184",
+        "XMP_186",
+        "XMP_190",
+        "XMP_194",
+        "XMP_196",
+        "XMP_278",
+        "XMP_283",
+        "XMP_288",
+        "XMP_293",
+        "XMP_298"
       ],
-      "extraction_digest": "ff9625c77eacd7cd0e244102a901d1bc603e59aa6e6c0564d2dc4efb1eefd361",
+      "extraction_digest": "e7f48dc2c8a808e31da86e065d8b42cc37f2795df40976648d170d9e0e93ff33",
       "target_revision": 0,
       "engineering_write_performed": false
     },
@@ -51,19 +214,99 @@
       "file": "C02V01-ING.EX01.xml",
       "sha256": "6bdf06c26682a8f0a5ad6f62dc5cfc76a8472dc100d9cf758d6141c5b524ef54",
       "counts": {
-        "candidates": 9,
-        "symbol_class": 1,
+        "candidates": 55,
+        "symbol_class": 9,
         "connection_relationship": 3,
-        "unresolved": 5
+        "unresolved": 43
+      },
+      "extracted_element_counts": {
+        "Axis": 425,
+        "CenterLine": 26,
+        "Circle": 20,
+        "Connection": 23,
+        "ConnectionPoints": 33,
+        "Coordinate": 653,
+        "CrossPageConnection": 2,
+        "Description": 6,
+        "Drawing": 1,
+        "DrawingBorder": 1,
+        "Equipment": 18,
+        "Extent": 706,
+        "GenericAttribute": 1566,
+        "GenericAttributes": 151,
+        "Label": 76,
+        "Line": 293,
+        "LinkedPersistentID": 2,
+        "Location": 425,
+        "Max": 706,
+        "Min": 706,
+        "Node": 85,
+        "Nozzle": 18,
+        "PersistentID": 66,
+        "PipeConnectorSymbol": 2,
+        "PipeFlowArrow": 11,
+        "PipingComponent": 14,
+        "PipingNetworkSegment": 23,
+        "PipingNetworkSystem": 11,
+        "PlantInformation": 1,
+        "PolyLine": 3,
+        "Position": 425,
+        "Presentation": 689,
+        "PropertyBreak": 3,
+        "Reference": 425,
+        "Text": 194,
+        "TrimmedCurve": 6,
+        "UnitsOfMeasure": 1
+      },
+      "candidate_source_counts": {
+        "Connection": {
+          "connection_relationship": 3
+        },
+        "Equipment": {
+          "symbol_class": 1,
+          "unresolved": 17
+        },
+        "PipingComponent": {
+          "symbol_class": 8,
+          "unresolved": 6
+        },
+        "PipingNetworkSegment": {
+          "unresolved": 20
+        }
       },
       "unresolved_ids": [
+        "SG00313896441D4AD8AADE6A0C10F342EE",
+        "SG01B386E6D7CA40E4ABBBEC6ED92100C9",
+        "SG043C45C1F8ED42C092CDCC5BF3456CB4",
+        "SG1AB9625E1B4240EBAD9F6E57E0013834",
+        "SG1F37391ED2314597A4A128606FDD1B01",
+        "SG2531924E221141E7AA72D305081CC321",
+        "SG372658577E894C15BCE95902E0DDB52C",
+        "SG4E15027282EC4FD3996CF33A9B333624",
+        "SG517C71D62698463B98B58634F03CE80D",
+        "SG5D814AA7FC0A47F5921830DCF5A4A8EB",
+        "SG6035F26ECBF54BDCB98A28768453E88B",
+        "SG60FEEB46BAD442D7A36B9F53303920E4",
+        "SG71CCD76CC8834227A39D7E53B5A247F6",
+        "SG81B60830D9704258BEF1D3AE208A6677",
+        "SG8A2FBD0D0ECF4C2BACBA15201C538B79",
+        "SGAEBFFC9AB2C94F5993EA8C4D89EC1125",
+        "SGE48BB28FADEF449D8F373CB27FBD7123",
+        "SGE90DDC0DB1B44C0BA8ECD65A16C6821C",
+        "SGF2C61F6FA6C04D32B8D40D09ABC4B458",
+        "SGFDEE5D7EEFD94C8285EECE7531C53387",
+        "SP15D8798E32674D37895509EF2BCB204B",
+        "SP2D2AC6D7855B4817951F3B0FD5181684",
+        "SP3220BC64E8434B49AEEDC23802A21558",
+        "SP4B2C62C44DF34B90884B463FE0B7A6D2",
+        "SP4DC0DD74113544F5BCC07B3BF5107D29",
         "SP570CBE2AF8344DD29AF899EE341A7808",
+        "SP570CBE2AF8344DD29AF899EE341A7808_SE001",
+        "SP570CBE2AF8344DD29AF899EE341A7808_SE002",
         "SP80B1E87317254ED2B14B798DEE432AE5",
-        "SP8F1256539D684240959558BAA5FA2EF5",
-        "SPDB3C16999AEF4E3E8BD3B03BA86CDD1B",
-        "SPE1075562BFB740308DE2105490C105F0"
+        "SP80B1E87317254ED2B14B798DEE432AE5_SE001"
       ],
-      "extraction_digest": "34f0c0528cc058a76ec634f120b0188f938dddb7cac83de79864c2b807532968",
+      "extraction_digest": "9d883c24be8591e582d7ccf00afa52caf3722fc57c8bea062a65f317427fd90a",
       "target_revision": 0,
       "engineering_write_performed": false
     },
@@ -71,15 +314,87 @@
       "file": "C03V01-HEX.EX02.xml",
       "sha256": "e481d8da373a26370afbf9ab19fc33ec2a6a687c16062fc2070b8fe892bec6e5",
       "counts": {
-        "candidates": 2,
-        "symbol_class": 1,
+        "candidates": 29,
+        "symbol_class": 8,
         "connection_relationship": 0,
-        "unresolved": 1
+        "unresolved": 21
+      },
+      "extracted_element_counts": {
+        "Association": 16,
+        "Axis": 120,
+        "CenterLine": 14,
+        "Connection": 11,
+        "ConnectionPoints": 17,
+        "Coordinate": 95,
+        "CrossPageConnection": 1,
+        "Description": 2,
+        "Drawing": 1,
+        "Equipment": 7,
+        "Extent": 140,
+        "GenericAttribute": 792,
+        "GenericAttributes": 76,
+        "Label": 25,
+        "Line": 30,
+        "LinkedPersistentID": 1,
+        "Location": 120,
+        "Max": 140,
+        "Min": 140,
+        "Node": 49,
+        "Nozzle": 4,
+        "PersistentID": 32,
+        "PipeConnectorSymbol": 1,
+        "PipeFlowArrow": 2,
+        "PipingComponent": 11,
+        "PipingNetworkSegment": 11,
+        "PipingNetworkSystem": 3,
+        "PlantInformation": 1,
+        "PlantStructureItem": 3,
+        "PolyLine": 3,
+        "Position": 120,
+        "Presentation": 133,
+        "PropertyBreak": 3,
+        "Reference": 120,
+        "Scale": 17,
+        "Text": 28,
+        "UnitsOfMeasure": 1
+      },
+      "candidate_source_counts": {
+        "Equipment": {
+          "symbol_class": 1,
+          "unresolved": 6
+        },
+        "PipingComponent": {
+          "symbol_class": 7,
+          "unresolved": 4
+        },
+        "PipingNetworkSegment": {
+          "unresolved": 11
+        }
       },
       "unresolved_ids": [
-        "SPDAFEA8641A274A729F6AD4166E59AA56"
+        "SG1AC50508B027498480D215E26CFDDA50",
+        "SG3B67100A76A84C958403D07BDB5559DC",
+        "SG64AA0C24FC5B40E9BA42A570005BF5A8",
+        "SG6AE7E4DD3F414EDCBE916C6A1F050B01",
+        "SG82D3C86FA4E0404EBBA52CEEE311A0F5",
+        "SGA7ADE933D2284AD588A1D0469DCE1709",
+        "SGB9DAA43F9F6E45B7A6EDF3CA68084952",
+        "SGC0F0009111B543EFBDBEB40AC52B9031",
+        "SGD5FD2679F14C43C49F589752D86941C7",
+        "SGE34633E8B2834A66AA06920EFA6551C9",
+        "SGF11AAACF254E472A89515B01242BA1A4",
+        "SP069C8D8627C14BF1A475309625E9CFA0_SE001",
+        "SP069C8D8627C14BF1A475309625E9CFA0_SE002",
+        "SP069C8D8627C14BF1A475309625E9CFA0_SE003",
+        "SP234F9742522C4E57946F6BCFDE42D063",
+        "SP4D3F484B703843F492001969B26442A2",
+        "SP7283B1B37A424A59AE8589DC07951E5F",
+        "SPB2E6FC60C98F40C18FE307663B6BC44D",
+        "SPDAFEA8641A274A729F6AD4166E59AA56",
+        "SPDAFEA8641A274A729F6AD4166E59AA56_SE001",
+        "SPDAFEA8641A274A729F6AD4166E59AA56_SE002"
       ],
-      "extraction_digest": "e7c8feb7f4cbbd78b1af552a29517576804dfb9f72c4f82e360e5fec1ae657ca",
+      "extraction_digest": "81800ca9461095d2cd7a1456290025217f0c30668510b11f5e9ffd284b60b420",
       "target_revision": 0,
       "engineering_write_performed": false
     },
@@ -87,17 +402,78 @@
       "file": "C03V01-SAG.EX01.xml",
       "sha256": "539eba257bdf043e9a041f6b42ce4c16d4d05e17147ed3ead97a9c4dad75674f",
       "counts": {
-        "candidates": 3,
-        "symbol_class": 0,
-        "connection_relationship": 0,
-        "unresolved": 3
+        "candidates": 26,
+        "symbol_class": 7,
+        "connection_relationship": 4,
+        "unresolved": 15
+      },
+      "extracted_element_counts": {
+        "Axis": 101,
+        "CenterLine": 10,
+        "Circle": 2,
+        "Connection": 7,
+        "ConnectionPoints": 22,
+        "Coordinate": 127,
+        "Drawing": 1,
+        "Equipment": 5,
+        "Extent": 144,
+        "GenericAttribute": 576,
+        "GenericAttributes": 100,
+        "Label": 10,
+        "Line": 53,
+        "Location": 101,
+        "Max": 144,
+        "Min": 144,
+        "Node": 61,
+        "Nozzle": 4,
+        "PersistentID": 31,
+        "PipeFlowArrow": 10,
+        "PipingComponent": 13,
+        "PipingNetworkSegment": 8,
+        "PipingNetworkSystem": 3,
+        "PlantInformation": 1,
+        "Position": 101,
+        "Presentation": 101,
+        "Reference": 101,
+        "Scale": 17,
+        "Text": 11,
+        "TrimmedCurve": 2,
+        "UnitsOfMeasure": 1
+      },
+      "candidate_source_counts": {
+        "Connection": {
+          "connection_relationship": 4
+        },
+        "Equipment": {
+          "symbol_class": 1,
+          "unresolved": 4
+        },
+        "PipingComponent": {
+          "symbol_class": 6,
+          "unresolved": 7
+        },
+        "PipingNetworkSegment": {
+          "unresolved": 4
+        }
       },
       "unresolved_ids": [
         "XMP_1",
+        "XMP_101",
+        "XMP_106",
+        "XMP_114",
+        "XMP_13",
         "XMP_15",
-        "XMP_37"
+        "XMP_17",
+        "XMP_29",
+        "XMP_66",
+        "XMP_71",
+        "XMP_84",
+        "XMP_87",
+        "XMP_9",
+        "XMP_90",
+        "XMP_96"
       ],
-      "extraction_digest": "67c5c5f5056234c1bf752c11a5d08993979329ae3ef7e4536c37142e00d7bd23",
+      "extraction_digest": "7d2367f2496ade45f61c9c1e5ccfd193f1e073bb9510d7b2b1331c217c625a45",
       "target_revision": 0,
       "engineering_write_performed": false
     },
@@ -109,6 +485,32 @@
         "symbol_class": 0,
         "connection_relationship": 0,
         "unresolved": 1
+      },
+      "extracted_element_counts": {
+        "Axis": 15,
+        "Drawing": 1,
+        "Equipment": 1,
+        "Extent": 17,
+        "GenericAttribute": 87,
+        "GenericAttributes": 10,
+        "Label": 5,
+        "Location": 15,
+        "Max": 17,
+        "Min": 17,
+        "Nozzle": 4,
+        "PersistentID": 5,
+        "PlantInformation": 1,
+        "Position": 15,
+        "Presentation": 6,
+        "Reference": 15,
+        "Scale": 5,
+        "Text": 5,
+        "UnitsOfMeasure": 1
+      },
+      "candidate_source_counts": {
+        "Equipment": {
+          "unresolved": 1
+        }
       },
       "unresolved_ids": [
         "XMP_7430"
@@ -126,6 +528,32 @@
         "connection_relationship": 0,
         "unresolved": 1
       },
+      "extracted_element_counts": {
+        "Axis": 18,
+        "Drawing": 1,
+        "Equipment": 1,
+        "Extent": 20,
+        "GenericAttribute": 104,
+        "GenericAttributes": 12,
+        "Label": 6,
+        "Location": 18,
+        "Max": 20,
+        "Min": 20,
+        "Nozzle": 5,
+        "PersistentID": 6,
+        "PlantInformation": 1,
+        "Position": 18,
+        "Presentation": 7,
+        "Reference": 18,
+        "Scale": 6,
+        "Text": 6,
+        "UnitsOfMeasure": 1
+      },
+      "candidate_source_counts": {
+        "Equipment": {
+          "unresolved": 1
+        }
+      },
       "unresolved_ids": [
         "XMP_23388"
       ],
@@ -137,15 +565,50 @@
       "file": "E09V01-HEX.EX02.xml",
       "sha256": "8b48fa29c24c099e84a43ffdbecc1f353b8173784397d5e8cf7f828104b5479f",
       "counts": {
-        "candidates": 1,
+        "candidates": 3,
         "symbol_class": 0,
         "connection_relationship": 0,
-        "unresolved": 1
+        "unresolved": 3
+      },
+      "extracted_element_counts": {
+        "Association": 6,
+        "Axis": 75,
+        "ConnectionPoints": 6,
+        "Coordinate": 32,
+        "Description": 1,
+        "Drawing": 1,
+        "Equipment": 3,
+        "Extent": 87,
+        "GenericAttribute": 709,
+        "GenericAttributes": 48,
+        "Label": 17,
+        "Line": 16,
+        "Location": 75,
+        "Max": 87,
+        "Min": 87,
+        "Node": 12,
+        "Nozzle": 7,
+        "PersistentID": 8,
+        "PlantInformation": 1,
+        "PlantStructureItem": 3,
+        "Position": 75,
+        "Presentation": 86,
+        "Reference": 75,
+        "Scale": 8,
+        "Text": 38,
+        "UnitsOfMeasure": 1
+      },
+      "candidate_source_counts": {
+        "Equipment": {
+          "unresolved": 3
+        }
       },
       "unresolved_ids": [
-        "SPBC1B36F45DF74FA6895416A84108EC27"
+        "SPBC1B36F45DF74FA6895416A84108EC27",
+        "SPBC1B36F45DF74FA6895416A84108EC27_SE001",
+        "SPBC1B36F45DF74FA6895416A84108EC27_SE002"
       ],
-      "extraction_digest": "76c7e6ced2ad75837d0735c947e94aa888a6061dfcd443c4810d5ca88bea9f43",
+      "extraction_digest": "39ea185c96533d5fdd909c2a69da4ca658ee1ba72f6327b9f5dd4edad57df634",
       "target_revision": 0,
       "engineering_write_performed": false
     },
@@ -157,6 +620,35 @@
         "symbol_class": 0,
         "connection_relationship": 0,
         "unresolved": 1
+      },
+      "extracted_element_counts": {
+        "Axis": 16,
+        "ConnectionPoints": 1,
+        "Coordinate": 36,
+        "Drawing": 1,
+        "Equipment": 1,
+        "Extent": 36,
+        "GenericAttribute": 84,
+        "GenericAttributes": 10,
+        "Label": 5,
+        "Line": 18,
+        "Location": 16,
+        "Max": 36,
+        "Min": 36,
+        "Node": 1,
+        "PersistentID": 1,
+        "PlantInformation": 1,
+        "Position": 16,
+        "Presentation": 29,
+        "Reference": 16,
+        "Scale": 1,
+        "Text": 9,
+        "UnitsOfMeasure": 1
+      },
+      "candidate_source_counts": {
+        "Equipment": {
+          "unresolved": 1
+        }
       },
       "unresolved_ids": [
         "XMP_1"

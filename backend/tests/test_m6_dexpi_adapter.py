@@ -135,3 +135,127 @@ def test_ingest_payload_must_match_the_pinned_source_hash(tmp_path) -> None:
         )
     assert raised.value.code == "source_payload_mismatch"
     assert service.get_document(target.id).revision == 0
+
+
+def test_nested_plant_objects_and_standard_connections_are_ingested(tmp_path) -> None:
+    service = DocumentService(SQLiteDocumentStore(tmp_path / "nested.db"), SymbolRegistry())
+    payload = b"""<PlantModel>
+      <ShapeCatalogue>
+        <Equipment ID="shape-pump" TagName="SHOULD-NOT-IMPORT" ComponentClass="CentrifugalPump" />
+      </ShapeCatalogue>
+      <Equipment ID="pump" TagName="P-1" ComponentClass="PositiveDisplacementPump">
+        <Nozzle ID="pump-out" ComponentClass="Nozzle" />
+      </Equipment>
+      <PipingNetworkSystem ID="system">
+        <PipingNetworkSegment ID="segment">
+          <PipingComponent ID="check" TagName="XV-1" ComponentClass="SwingCheckValve" />
+          <ConnectionPoints NumPoints="1">
+            <Connection FromID="pump-out" ToID="check" />
+          </ConnectionPoints>
+        </PipingNetworkSegment>
+      </PipingNetworkSystem>
+    </PlantModel>"""
+    source = import_dexpi_source(service, payload)
+    target = service.create_document(CreateDocumentRequest(name="target"))
+
+    summary = ingest_dexpi_xml(service, source, payload, target_document_id=target.id)
+
+    assert summary["counts"] == {
+        "candidates": 3,
+        "symbol_class": 2,
+        "connection_relationship": 1,
+        "unresolved": 0,
+    }
+    candidates = [service.store.get_semantic_candidate(item) for item in summary["candidate_ids"]]
+    assert {candidate.proposed_semantics.equipment_tag for candidate in candidates if candidate.candidate_type == "symbol_class"} == {"P-1", "XV-1"}
+    relationship = next(candidate for candidate in candidates if candidate.candidate_type == "connection_relationship")
+    assert relationship.proposed_semantics.relationship_source == "P-1"
+    assert relationship.proposed_semantics.relationship_target == "XV-1"
+    assert service.get_document(target.id).revision == 0
+
+
+def test_missing_xml_ids_use_unique_deterministic_tree_paths(tmp_path) -> None:
+    service = DocumentService(SQLiteDocumentStore(tmp_path / "paths.db"), SymbolRegistry())
+    payload = b"""<PlantModel>
+      <PipingComponent TagName="XV-1" ComponentClass="BallValve" />
+      <PipingComponent TagName="XV-2" ComponentClass="BallValve" />
+    </PlantModel>"""
+    source = import_dexpi_source(service, payload)
+    target = service.create_document(CreateDocumentRequest(name="target"))
+
+    summary = ingest_dexpi_xml(service, source, payload, target_document_id=target.id)
+
+    candidates = [service.store.get_semantic_candidate(item) for item in summary["candidate_ids"]]
+    region_ids = [candidate.region.region_id for candidate in candidates]
+    element_refs = [candidate.region.element_refs[0] for candidate in candidates]
+    assert len(set(region_ids)) == 2
+    assert len(set(element_refs)) == 2
+    assert all(element_refs)
+    assert ingest_dexpi_xml(service, source, payload, target_document_id=target.id)["extraction_digest"] == summary["extraction_digest"]
+
+
+def test_segment_with_unresolved_standard_connection_is_explicitly_unresolved(tmp_path) -> None:
+    service = DocumentService(SQLiteDocumentStore(tmp_path / "unresolved-segment.db"), SymbolRegistry())
+    payload = b"""<PlantModel>
+      <PipingNetworkSystem ID="system">
+        <PipingNetworkSegment ID="segment">
+          <ConnectionPoints NumPoints="1">
+            <Connection FromID="missing-source" ToID="missing-target" />
+          </ConnectionPoints>
+        </PipingNetworkSegment>
+      </PipingNetworkSystem>
+    </PlantModel>"""
+    source = import_dexpi_source(service, payload)
+    target = service.create_document(CreateDocumentRequest(name="target"))
+
+    summary = ingest_dexpi_xml(service, source, payload, target_document_id=target.id)
+
+    assert summary["counts"] == {
+        "candidates": 1,
+        "symbol_class": 0,
+        "connection_relationship": 0,
+        "unresolved": 1,
+    }
+    assert summary["unresolved_ids"] == ["segment"]
+    candidate = service.store.get_semantic_candidate(summary["candidate_ids"][0])
+    assert candidate.candidate_type == "unresolved"
+    assert candidate.proposed_semantics.unresolved_reason == "insufficient_evidence"
+    assert service.get_document(target.id).revision == 0
+
+
+def test_legacy_port_only_connections_fall_back_to_generic_endpoint_tags(tmp_path) -> None:
+    service = DocumentService(SQLiteDocumentStore(tmp_path / "legacy-export.db"), SymbolRegistry())
+    payload = b"""<PlantModel>
+      <Equipment ID="source" TagName="P-1" ComponentClass="CentrifugalPump" />
+      <Equipment ID="target" TagName="V-1" ComponentClass="CustomEquipment">
+        <GenericAttributes Number="1" Set="DexpiAttributes">
+          <GenericAttribute Name="AgentcadSymbolKey" Value="buffer_tank" Format="string" />
+        </GenericAttributes>
+      </Equipment>
+      <PipingNetworkSegment ID="cn_1">
+        <GenericAttributes Number="2" Set="DexpiAttributes">
+          <GenericAttribute Name="AgentcadSourceTag" Value="P-1" Format="string" />
+          <GenericAttribute Name="AgentcadTargetTag" Value="V-1" Format="string" />
+        </GenericAttributes>
+        <ConnectionPoints NumPoints="2">
+          <Connection FromID="source" PortID="out" />
+          <Connection FromID="target" PortID="in" />
+        </ConnectionPoints>
+      </PipingNetworkSegment>
+    </PlantModel>"""
+    source = import_dexpi_source(service, payload)
+    target = service.create_document(CreateDocumentRequest(name="target"))
+
+    summary = ingest_dexpi_xml(service, source, payload, target_document_id=target.id)
+
+    assert summary["counts"] == {
+        "candidates": 3,
+        "symbol_class": 2,
+        "connection_relationship": 1,
+        "unresolved": 0,
+    }
+    candidates = [service.store.get_semantic_candidate(item) for item in summary["candidate_ids"]]
+    relationship = next(candidate for candidate in candidates if candidate.candidate_type == "connection_relationship")
+    assert relationship.proposed_semantics.relationship_source == "P-1"
+    assert relationship.proposed_semantics.relationship_target == "V-1"
+    assert service.get_document(target.id).revision == 0

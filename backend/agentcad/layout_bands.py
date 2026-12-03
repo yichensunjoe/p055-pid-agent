@@ -70,12 +70,21 @@ def apply_layout_bands(
             relief.add(node_id)
         if any(token in lowered for token in _UTILITY_TOKENS):
             utility.add(node_id)
+    incident: dict[str, list] = {}
     for edge in plan.connections:
-        medium = edge.medium.casefold()
-        if any(token in medium for token in ("relief", "vent", "flare")):
-            relief.update((edge.source_engineering_id, edge.target_engineering_id))
-        if any(token in medium for token in _UTILITY_TOKENS):
-            utility.update((edge.source_engineering_id, edge.target_engineering_id))
+        for node_id in (edge.source_engineering_id, edge.target_engineering_id):
+            incident.setdefault(node_id, []).append(edge)
+    for node_id, edges in incident.items():
+        if all(
+            any(token in edge.medium.casefold() for token in ("relief", "vent", "flare"))
+            for edge in edges
+        ):
+            relief.add(node_id)
+        if all(
+            any(token in edge.medium.casefold() for token in _UTILITY_TOKENS)
+            for edge in edges
+        ):
+            utility.add(node_id)
     relief = {node_id for node_id in relief if kinds.get(node_id) == "equipment"}
     utility = {node_id for node_id in utility if kinds.get(node_id) == "equipment"} - relief
     hosted = {
@@ -108,12 +117,6 @@ def apply_layout_bands(
         if row["engineering_id"] not in relief | utility | all_instruments
     ]
     main_top = min((row["y"] for row in main_rows), default=0.0)
-    main_before = {row["engineering_id"]: dict(row) for row in main_rows}
-    for row in main_rows:
-        row["y"] = _quantize(main_top)
-    if _overlap(rows):
-        for row in main_rows:
-            row.update(main_before[row["engineering_id"]])
     main_bottom = max((row["y"] + row["height"] for row in main_rows), default=0.0)
 
     def stack_above(node_ids: set[str], upper_bottom: float) -> float:
@@ -148,14 +151,23 @@ def apply_layout_bands(
     stack_above(relief, upper)
     if _overlap(rows):
         restore(relief, before)
-    for node_id in sorted(utility, key=lambda item: (by_id[item]["x"], item)):
-        row = by_id[node_id]
-        before_utility = dict(row)
-        row["y"] = _quantize(main_bottom + gap)
-        main_bottom = row["y"] + row["height"]
+    before = {node_id: dict(by_id[node_id]) for node_id in utility}
+    if utility:
+        ordered = sorted(utility, key=lambda item: (by_id[item]["x"], item))
+        total_width = sum(by_id[node_id]["width"] for node_id in ordered) + gap * (len(ordered) - 1)
+        center_rows = main_rows or [by_id[node_id] for node_id in ordered]
+        center_x = sum(
+            row["x"] + row["width"] / 2 for row in center_rows
+        ) / len(center_rows)
+        x = center_x - total_width / 2
+        y = _quantize(main_bottom + gap)
+        for node_id in ordered:
+            row = by_id[node_id]
+            row["x"] = _quantize(x)
+            row["y"] = y
+            x += row["width"] + gap
         if _overlap(rows):
-            restore({node_id}, {node_id: before_utility})
-            main_bottom = row["y"] + row["height"]
+            restore(utility, before)
 
     for group in groups:
         members = [by_id[node_id] for node_id in group if node_id in by_id]

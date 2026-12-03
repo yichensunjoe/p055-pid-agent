@@ -28,8 +28,15 @@ from .m6_source_adapter import M6SourceAdapter
 from .models import CreateDocumentRequest, Document
 from .service import DocumentService
 
-M6_DEXPI_ADAPTER_VERSION = "0.1.0"
-M6_DEXPI_RULES = "m6-dexpi-rules/1"
+M6_DEXPI_ADAPTER_VERSION = "0.2.0"
+M6_DEXPI_RULES = "m6-dexpi-rules/2"
+
+_OBJECT_TAGS = {
+    "Equipment",
+    "PipingComponent",
+    "ProcessInstrumentationFunction",
+    "OffPageConnector",
+}
 
 
 class DexpiImportError(ValueError):
@@ -91,6 +98,18 @@ def _symbol_key(element: ET.Element) -> str | None:
     return symbol_key_for(component_class, kind_hint=element.tag)
 
 
+def _walk_placed_elements(root: ET.Element):
+    def visit(parent: ET.Element, path: str):
+        for index, child in enumerate(parent):
+            if child.tag == "ShapeCatalogue":
+                continue
+            child_path = f"{path}/{child.tag}[{index}]"
+            yield child, child_path
+            yield from visit(child, child_path)
+
+    yield from visit(root, "/PlantModel")
+
+
 def _candidate(
     *,
     artifact,
@@ -101,10 +120,16 @@ def _candidate(
     semantics: ProposedSemantics,
     unresolved: bool = False,
     xml_id_override: str = "",
+    xml_path: str = "",
 ) -> SemanticCandidate:
-    xml_id = xml_id_override or element.get("ID", "") or element.get("ComponentName", "")
+    xml_id = xml_id_override or element.get("ID", "") or xml_path
     region_id = "m6reg_" + canonical_digest(
-        {"artifact": artifact.artifact_id, "xml_id": xml_id, "type": candidate_type}
+        {
+            "artifact": artifact.artifact_id,
+            "xml_id": xml_id,
+            "xml_path": xml_path,
+            "type": candidate_type,
+        }
     )[:32]
     candidate_id = "m6cand_" + canonical_digest(
         {"region": region_id, "type": candidate_type, "semantics": semantics.model_dump(mode="json")}
@@ -179,10 +204,27 @@ def ingest_dexpi_xml(
     artifact = adapter.pin_source(source.id)
     candidates: list[SemanticCandidate] = []
     unresolved: list[str] = []
-    for element in root:
-        if element.tag not in {"Equipment", "PipingComponent", "ProcessInstrumentationFunction", "OffPageConnector"}:
+    placed = list(_walk_placed_elements(root))
+    paths = {id(element): path for element, path in placed}
+    id_to_object: dict[str, ET.Element] = {}
+
+    def index_objects(element: ET.Element, owner: ET.Element | None = None) -> None:
+        if element.tag == "ShapeCatalogue":
+            return
+        current_owner = element if element.tag in _OBJECT_TAGS else owner
+        element_id = element.get("ID", "")
+        if element_id and current_owner is not None:
+            id_to_object[element_id] = current_owner
+        for child in element:
+            index_objects(child, current_owner)
+
+    for child in root:
+        index_objects(child)
+
+    for element, path in placed:
+        if element.tag not in _OBJECT_TAGS:
             continue
-        xml_id = element.get("ID", "")
+        xml_id = element.get("ID", "") or path
         symbol_key = _symbol_key(element)
         if symbol_key is None:
             candidate_type = "unresolved"
@@ -203,47 +245,30 @@ def ingest_dexpi_xml(
                 candidate_type=candidate_type,
                 semantics=semantics,
                 unresolved=symbol_key is None,
+                xml_path=path,
             )
         )
-    for segment in root.findall("PipingNetworkSegment"):
-        values = _generic_values(segment)
-        source_tag = values.get("AgentcadSourceTag", "").strip()
-        target_tag = values.get("AgentcadTargetTag", "").strip()
-        if source_tag and target_tag:
-            candidate_type = "connection_relationship"
-            semantics = ProposedSemantics(
-                relationship_source=source_tag, relationship_target=target_tag
-            )
-        else:
-            candidate_type = "unresolved"
-            semantics = ProposedSemantics(unresolved_reason="insufficient_evidence")
-            unresolved.append(segment.get("ID", ""))
-        candidates.append(
-            _candidate(
-                artifact=artifact,
-                target_document_id=target_document_id,
-                source_document_id=source.id,
-                element=segment,
-                candidate_type=candidate_type,
-                semantics=semantics,
-                unresolved=candidate_type == "unresolved",
-            )
+
+    segments = [element for element, _path in placed if element.tag == "PipingNetworkSegment"]
+    standard_connections = {
+        id(segment): tuple(
+            connection
+            for connection in segment.iter("Connection")
+            if connection.get("FromID") and connection.get("ToID")
         )
-    id_to_root: dict[str, ET.Element] = {}
-    for child in root:
-        if child.tag not in {"Equipment", "PipingComponent", "ProcessInstrumentationFunction", "OffPageConnector"}:
-            continue
-        for node in child.iter():
-            if node.get("ID"):
-                id_to_root[node.get("ID", "")] = child
+        for segment in segments
+    }
+    resolved_connection_ids: set[int] = set()
     seen_connections: set[tuple[str, str, str, str]] = set()
-    for connection in root.iter("Connection"):
+    for connection, path in placed:
+        if connection.tag != "Connection":
+            continue
         from_id = connection.get("FromID", "")
         to_id = connection.get("ToID", "")
         if not from_id or not to_id:
             continue
-        source_object = id_to_root.get(from_id)
-        target_object = id_to_root.get(to_id)
+        source_object = id_to_object.get(from_id)
+        target_object = id_to_object.get(to_id)
         if source_object is None or target_object is None:
             continue
         source_tag = source_object.get("TagName", "").strip()
@@ -252,8 +277,10 @@ def ingest_dexpi_xml(
             continue
         key = (from_id, to_id, source_tag, target_tag)
         if key in seen_connections:
+            resolved_connection_ids.add(id(connection))
             continue
         seen_connections.add(key)
+        resolved_connection_ids.add(id(connection))
         candidates.append(
             _candidate(
                 artifact=artifact,
@@ -265,6 +292,40 @@ def ingest_dexpi_xml(
                     relationship_source=source_tag, relationship_target=target_tag
                 ),
                 xml_id_override=f"{from_id}->{to_id}",
+                xml_path=path,
+            )
+        )
+
+    for segment in segments:
+        connections = standard_connections[id(segment)]
+        if connections and all(id(connection) in resolved_connection_ids for connection in connections):
+            continue
+        path = paths[id(segment)]
+        if connections:
+            source_tag = target_tag = ""
+        else:
+            values = _generic_values(segment)
+            source_tag = values.get("AgentcadSourceTag", "").strip()
+            target_tag = values.get("AgentcadTargetTag", "").strip()
+        if source_tag and target_tag:
+            candidate_type = "connection_relationship"
+            semantics = ProposedSemantics(
+                relationship_source=source_tag, relationship_target=target_tag
+            )
+        else:
+            candidate_type = "unresolved"
+            semantics = ProposedSemantics(unresolved_reason="insufficient_evidence")
+            unresolved.append(segment.get("ID", "") or path)
+        candidates.append(
+            _candidate(
+                artifact=artifact,
+                target_document_id=target_document_id,
+                source_document_id=source.id,
+                element=segment,
+                candidate_type=candidate_type,
+                semantics=semantics,
+                unresolved=candidate_type == "unresolved",
+                xml_path=path,
             )
         )
     filed, present = service.store.file_semantic_candidates(

@@ -292,15 +292,19 @@ def engineering_frame(
         )
         if index:
             boundary = inner + (width - 2 * inner) * index / 4
-            operations.append(
-                AddElementOperation(
-                    element=_frame_line(
-                        f"zone_line_{zone}",
-                        Point(x=boundary, y=inner),
-                        Point(x=boundary, y=height - inner),
+            for side, start_y, end_y in (
+                ("top", outer, inner),
+                ("bottom", height - inner, height - outer),
+            ):
+                operations.append(
+                    AddElementOperation(
+                        element=_frame_line(
+                            f"zone_line_{zone}_{side}",
+                            Point(x=boundary, y=start_y),
+                            Point(x=boundary, y=end_y),
+                        )
                     )
                 )
-            )
     for index in range(1, 7):
         y = inner + (height - 2 * inner) * (index - 0.5) / 6
         operations.append(
@@ -312,15 +316,19 @@ def engineering_frame(
         )
         if index > 1:
             boundary = inner + (height - 2 * inner) * (index - 1) / 6
-            operations.append(
-                AddElementOperation(
-                    element=_frame_line(
-                        f"zone_line_{index}",
-                        Point(x=inner, y=boundary),
-                        Point(x=width - inner, y=boundary),
+            for side, start_x, end_x in (
+                ("left", outer, inner),
+                ("right", width - inner, width - outer),
+            ):
+                operations.append(
+                    AddElementOperation(
+                        element=_frame_line(
+                            f"zone_line_{index}_{side}",
+                            Point(x=start_x, y=boundary),
+                            Point(x=end_x, y=boundary),
+                        )
                     )
                 )
-            )
 
     block_x = width - inner - TITLE_BLOCK_WIDTH
     block_y = height - inner - TITLE_BLOCK_HEIGHT

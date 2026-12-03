@@ -2,16 +2,47 @@
 
 from __future__ import annotations
 
-import json
 import hashlib
+import json
 import tempfile
+from collections import Counter
 from pathlib import Path
 
-from agentcad.m6_dexpi_adapter import import_dexpi_source, ingest_dexpi_xml
+from agentcad.m6_dexpi_adapter import (
+    import_dexpi_source,
+    ingest_dexpi_xml,
+    parse_dexpi_xml,
+)
 from agentcad.models import CreateDocumentRequest
 from agentcad.service import DocumentService
 from agentcad.store import SQLiteDocumentStore
 from agentcad.symbols import SymbolRegistry
+
+
+def _placed_element_counts(root) -> dict[str, int]:
+    counts: Counter[str] = Counter()
+
+    def visit(element) -> None:
+        for child in element:
+            if child.tag == "ShapeCatalogue":
+                continue
+            counts[child.tag] += 1
+            visit(child)
+
+    visit(root)
+    return dict(sorted(counts.items()))
+
+
+def _candidate_source_counts(service, candidate_ids: list[str]) -> dict[str, dict[str, int]]:
+    counts: dict[str, Counter[str]] = {}
+    for candidate_id in candidate_ids:
+        candidate = service.store.get_semantic_candidate(candidate_id)
+        source_tag = candidate.evidence[0].detail.split()[1]
+        counts.setdefault(source_tag, Counter())[candidate.candidate_type] += 1
+    return {
+        source_tag: dict(sorted(source_counts.items()))
+        for source_tag, source_counts in sorted(counts.items())
+    }
 
 
 def main() -> None:
@@ -38,6 +69,10 @@ def main() -> None:
                     "file": path.name,
                     "sha256": file_sha256,
                     "counts": summary["counts"],
+                    "extracted_element_counts": _placed_element_counts(parse_dexpi_xml(payload)),
+                    "candidate_source_counts": _candidate_source_counts(
+                        service, summary["candidate_ids"]
+                    ),
                     "unresolved_ids": summary["unresolved_ids"][:30],
                     "extraction_digest": hashlib.sha256(
                         json.dumps(

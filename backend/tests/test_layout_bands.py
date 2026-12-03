@@ -34,7 +34,9 @@ def test_instruments_sit_in_the_band_above_the_main_process_spine() -> None:
     plan = _finalize_spec_layout(spec)
     rows = _placement(plan)
     assert rows["pi"]["y"] + rows["pi"]["height"] < rows["el_V_101"]["y"]
-    assert rows["el_V_101"]["y"] == rows["el_P_101"]["y"]
+    main_route = next(row for row in plan.routing if row["engineering_id"] == "cn_1")
+    route_points = [(main_route["x"], main_route["y"]), *main_route["ordered_waypoints"]]
+    assert len({point[1] for point in route_points}) == 1
 
 
 def test_hosted_instruments_keep_their_aligned_landing() -> None:
@@ -213,3 +215,109 @@ def test_connected_instruments_are_not_lifted_out_of_the_process_spine() -> None
     )
     plan = _finalize_spec_layout(spec)
     assert apply_layout_bands(plan).placement == plan.placement
+
+
+def test_main_vessel_with_process_and_relief_edges_stays_on_the_spine() -> None:
+    spec = _tap_probe_spec(hosted=True)
+    spec.entities[0] = spec.entities[0].model_copy(update={"symbol_key": "horizontal_vessel"})
+    spec.entities.append(
+        DiagramEntity(
+            engineering_id="psv", kind="equipment", system_id="S_main", tag="PSV-101",
+            name="安全泄放阀", symbol_key="safety_relief_valve",
+        )
+    )
+    spec.connections.append(
+        DiagramConnection(
+            engineering_id="relief", source_engineering_id="el_V_101", source_port_id="top",
+            target_engineering_id="psv", target_port_id="inlet", medium="relief",
+        )
+    )
+
+    from dataclasses import replace
+
+    from agentcad.auto_layout_semantic import plan_semantic_layout
+    from agentcad.m7_diagram_adapter import adapt
+    from agentcad.m7_diagram_spec import load_diagram_spec
+
+    staged = plan_semantic_layout(adapt(load_diagram_spec(spec.model_dump(mode="json"))))
+    placement = tuple(
+        {
+            "placement_kind": entity.kind,
+            "engineering_id": entity.engineering_id,
+            "x": index * 200.0,
+            "y": 100.0,
+            "width": 120.0,
+            "height": 80.0,
+        }
+        for index, entity in enumerate(spec.entities)
+    )
+    rows = _placement(apply_layout_bands(replace(staged, placement=placement)))
+
+    assert rows["el_V_101"]["y"] == 100.0
+    assert rows["el_P_101"]["y"] == 100.0
+    assert rows["psv"]["y"] + rows["psv"]["height"] < rows["el_V_101"]["y"]
+
+
+def test_utility_devices_stack_horizontally_without_moving_main_equipment() -> None:
+    spec = _tap_probe_spec(hosted=True)
+    for index in range(2):
+        spec.entities.append(
+            DiagramEntity(
+                engineering_id=f"drain_{index}", kind="equipment", system_id="S_main",
+                tag=f"D-10{index}", name="排液罐", symbol_key="drain_vessel",
+            )
+        )
+        spec.connections.append(
+            DiagramConnection(
+                engineering_id=f"drain_edge_{index}", source_engineering_id="el_V_101",
+                source_port_id="out", target_engineering_id=f"drain_{index}",
+                target_port_id="in", medium="drain",
+            )
+        )
+
+    from agentcad.auto_layout_semantic import place_semantic_layout, plan_semantic_layout
+    from agentcad.m7_diagram_adapter import adapt
+    from agentcad.m7_diagram_spec import load_diagram_spec
+
+    topology = adapt(load_diagram_spec(spec.model_dump(mode="json")))
+    baseline = _placement(place_semantic_layout(plan_semantic_layout(topology)))
+    rows = _placement(_finalize_spec_layout(spec))
+
+    assert rows["el_V_101"]["y"] == baseline["el_V_101"]["y"]
+    assert rows["el_P_101"]["y"] == baseline["el_P_101"]["y"]
+    assert rows["drain_0"]["y"] == rows["drain_1"]["y"]
+    assert rows["drain_0"]["x"] != rows["drain_1"]["x"]
+    assert rows["drain_0"]["y"] > rows["el_V_101"]["y"]
+
+
+def test_top_corridor_slots_ignore_preceding_ordinary_connections() -> None:
+    from unittest.mock import patch
+
+    import agentcad.auto_layout_geometry as geometry
+
+    spec = _tap_probe_spec(hosted=True)
+    spec.entities[0] = spec.entities[0].model_copy(update={"symbol_key": "horizontal_vessel"})
+    spec.entities.append(
+        DiagramEntity(
+            engineering_id="psv", kind="equipment", system_id="S_main", tag="PSV-101",
+            name="安全泄放阀", symbol_key="safety_relief_valve",
+        )
+    )
+    spec.connections.append(
+        DiagramConnection(
+            engineering_id="relief", source_engineering_id="el_V_101", source_port_id="top",
+            target_engineering_id="psv", target_port_id="inlet", medium="relief",
+        )
+    )
+    corridor_slots = []
+    original = geometry._first_clear_route
+
+    def record_corridor(*args, **kwargs):
+        if kwargs.get("allow_top_corridor"):
+            corridor_slots.append(kwargs["corridor_index"])
+        return original(*args, **kwargs)
+
+    with patch.object(geometry, "_first_clear_route", record_corridor):
+        _finalize_spec_layout(spec)
+
+    assert corridor_slots == [0]

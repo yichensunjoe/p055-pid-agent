@@ -115,6 +115,53 @@ def test_reverse_mapping_does_not_guess_between_multiple_agentcad_equipment_keys
     from agentcad.dexpi_mapping import symbol_key_for
 
     assert symbol_key_for("CentrifugalPump") == "centrifugal_pump"
+    assert symbol_key_for("PositiveDisplacementPump") == "positive_displacement_pump"
+    assert symbol_key_for("SwingCheckValve") == "check_valve"
+    assert symbol_key_for("SpringLoadedAngleGlobeSafetyValve") == "safety_relief_valve"
     assert symbol_key_for("Tank") is None
     assert symbol_key_for("Vessel") is None
     assert symbol_key_for("ProcessColumn") is None
+
+
+def test_dexpi_segments_are_nested_with_standard_connections(tmp_path) -> None:
+    import xml.etree.ElementTree as ET
+
+    service = DocumentService(SQLiteDocumentStore(tmp_path / "nested.db"), SymbolRegistry())
+    document = _document(tmp_path)
+    graph = build_engineering_graph(document, service.symbols)
+    root = ET.fromstring(export_dexpi_xml(document, service.symbols))
+
+    assert root.findall("PipingNetworkSegment") == []
+    edges = {edge.connector_id: edge for edge in graph.edges if edge.edge_class == "process"}
+    for connector_id, edge in edges.items():
+        segment = root.find(
+            f"./PipingNetworkSystem[@ID='{edge.pipeline_engineering_id}']/"
+            f"PipingNetworkSegment[@ID='{connector_id}']"
+        )
+        assert segment is not None
+        connections = segment.findall("./ConnectionPoints/Connection")
+        assert len(connections) == 1
+        assert connections[0].get("FromID") == edge.source_engineering_id
+        assert connections[0].get("ToID") == edge.target_engineering_id
+
+
+def test_dexpi_verifier_uses_safe_parser_and_typed_mismatch_errors(tmp_path) -> None:
+    import pytest
+
+    from agentcad.m6_dexpi_adapter import DexpiImportError
+
+    service = DocumentService(SQLiteDocumentStore(tmp_path / "verify.db"), SymbolRegistry())
+    document = _document(tmp_path)
+    graph = build_engineering_graph(document, service.symbols)
+    payload = export_dexpi_xml(document, service.symbols)
+
+    with pytest.raises(DexpiImportError) as xxe:
+        verify_dexpi_xml(
+            b'<!DOCTYPE PlantModel [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><PlantModel />',
+            graph,
+        )
+    assert xxe.value.code == "xxe_not_allowed"
+
+    with pytest.raises(DexpiImportError) as mismatch:
+        verify_dexpi_xml(payload.replace(b'TagName="P-101A"', b'TagName="WRONG"'), graph)
+    assert mismatch.value.code == "dexpi_verification_failed"

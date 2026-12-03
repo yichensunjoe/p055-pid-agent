@@ -996,7 +996,8 @@ def route_semantic_layout(
     facts_by_symbol = {fact.symbol_key: fact for fact in snapshot.facts}
 
     rows: list[dict[str, Any]] = []
-    for connection_index, connection in enumerate(plan.connections):
+    top_corridor_slot = 0
+    for connection in plan.connections:
         source_binding = bindings.get((connection.connection_id, "source"))
         target_binding = bindings.get((connection.connection_id, "target"))
         if source_binding is None or target_binding is None:
@@ -1025,6 +1026,13 @@ def route_semantic_layout(
             rect for node_id, rect in rects.items() if node_id not in served_ids
         ]
         served = [rects[source_binding.node_id], rects[target_binding.node_id]]
+        allow_top_corridor = any(
+            token in connection.medium.casefold()
+            for token in ("relief", "vent", "flare", "recycle")
+        ) or end[0] < start[0]
+        corridor_index = top_corridor_slot
+        if allow_top_corridor:
+            top_corridor_slot += 1
         route = _first_clear_route(
             start,
             end,
@@ -1032,14 +1040,8 @@ def route_semantic_layout(
             end_stub,
             [*obstacles, *served],
             served=served,
-            allow_top_corridor=(
-                any(
-                    token in connection.medium.casefold()
-                    for token in ("relief", "vent", "flare", "recycle")
-                )
-                or end[0] < start[0]
-            ),
-            corridor_index=connection_index,
+            allow_top_corridor=allow_top_corridor,
+            corridor_index=corridor_index,
         )
         if route is None:
             raise UnroutableEdgeError(

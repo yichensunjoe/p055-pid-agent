@@ -106,6 +106,7 @@ def export_dexpi_xml(document: Document, registry: SymbolRegistry) -> bytes:
         key=lambda item: (item.kind, item.engineering_id),
     ):
         root.append(_object_element(obj))
+    systems: dict[str, ET.Element] = {}
     for line in sorted((obj for obj in graph.objects if obj.kind == "line"), key=lambda item: item.engineering_id):
         system = ET.SubElement(
             root,
@@ -118,9 +119,10 @@ def export_dexpi_xml(document: Document, registry: SymbolRegistry) -> bytes:
             },
         )
         _generic_attributes(system, {"AgentcadLineNumber": line.tag})
+        systems[line.engineering_id] = system
     for edge in sorted((edge for edge in graph.edges if edge.edge_class == "process"), key=lambda item: item.connector_id):
         segment = ET.SubElement(
-            root,
+            systems[edge.pipeline_engineering_id],
             "PipingNetworkSegment",
             {
                 "ID": edge.connector_id,
@@ -143,8 +145,11 @@ def export_dexpi_xml(document: Document, registry: SymbolRegistry) -> bytes:
             },
         )
         points = ET.SubElement(segment, "ConnectionPoints", {"NumPoints": "2"})
-        ET.SubElement(points, "Connection", {"FromID": edge.source_engineering_id, "PortID": edge.source_port_id})
-        ET.SubElement(points, "Connection", {"FromID": edge.target_engineering_id, "PortID": edge.target_port_id})
+        ET.SubElement(
+            points,
+            "Connection",
+            {"FromID": edge.source_engineering_id, "ToID": edge.target_engineering_id},
+        )
     for signal_id in sorted(graph.signals):
         ET.SubElement(
             root,
@@ -172,9 +177,15 @@ def _generic_values(element: ET.Element) -> dict[str, str]:
 
 
 def verify_dexpi_xml(xml_bytes: bytes, source_graph: EngineeringGraph) -> dict[str, Any]:
-    root = ET.fromstring(xml_bytes)
+    from .m6_dexpi_adapter import DexpiImportError, parse_dexpi_xml
+
+    root = parse_dexpi_xml(xml_bytes)
+
+    def fail(message: str) -> None:
+        raise DexpiImportError(message, code="dexpi_verification_failed")
+
     objects = {}
-    for element in root:
+    for element in root.iter():
         if element.tag not in {"Equipment", "PipingComponent", "ProcessInstrumentationFunction", "OffPageConnector"}:
             continue
         objects[element.get("ID", "")] = element
@@ -183,22 +194,34 @@ def verify_dexpi_xml(xml_bytes: bytes, source_graph: EngineeringGraph) -> dict[s
         for obj in source_graph.objects
         if obj.kind in {"equipment", "valve", "instrument", "off_page_connector"}
     }
-    assert set(objects) == set(expected_objects), (sorted(set(objects) - set(expected_objects)), sorted(set(expected_objects) - set(objects)))
+    if set(objects) != set(expected_objects):
+        fail(
+            "DEXPI object mismatch: "
+            f"unexpected={sorted(set(objects) - set(expected_objects))}, "
+            f"missing={sorted(set(expected_objects) - set(objects))}"
+        )
     for object_id, obj in expected_objects.items():
-        assert objects[object_id].get("TagName", "") == obj.tag
-        assert _generic_values(objects[object_id])["AgentcadSymbolKey"] == obj.symbol_key
+        if objects[object_id].get("TagName", "") != obj.tag:
+            fail(f"DEXPI tag mismatch for {object_id}")
+        if _generic_values(objects[object_id]).get("AgentcadSymbolKey") != obj.symbol_key:
+            fail(f"DEXPI symbol mismatch for {object_id}")
     segments = {
         element.get("ID", ""): _generic_values(element)
-        for element in root.findall("PipingNetworkSegment")
+        for element in root.iter("PipingNetworkSegment")
     }
     expected_edges = {edge.connector_id: edge for edge in source_graph.edges if edge.edge_class == "process"}
-    assert set(segments) == set(expected_edges)
+    if set(segments) != set(expected_edges):
+        fail("DEXPI piping segment mismatch")
     for connector_id, edge in expected_edges.items():
         values = segments[connector_id]
-        assert values["AgentcadSourceObjectId"] == edge.source_engineering_id
-        assert values["AgentcadTargetObjectId"] == edge.target_engineering_id
-        assert values["AgentcadSourcePortId"] == edge.source_port_id
-        assert values["AgentcadTargetPortId"] == edge.target_port_id
+        expected_values = {
+            "AgentcadSourceObjectId": edge.source_engineering_id,
+            "AgentcadTargetObjectId": edge.target_engineering_id,
+            "AgentcadSourcePortId": edge.source_port_id,
+            "AgentcadTargetPortId": edge.target_port_id,
+        }
+        if any(values.get(name) != value for name, value in expected_values.items()):
+            fail(f"DEXPI endpoint mismatch for {connector_id}")
     return {
         "verified": True,
         "object_count": len(objects),

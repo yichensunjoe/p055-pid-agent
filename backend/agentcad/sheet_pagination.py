@@ -61,15 +61,27 @@ def plan_sheet_pagination(
         for node_id, rank, _lane in system_rank_lanes(node_ids, plan.flow_edges)
     }
     ordered = sorted(node_ids, key=lambda item: (ranks[item], item))
-    page_count = (len(ordered) + max_nodes - 1) // max_nodes
-    chunk_size = (len(ordered) + page_count - 1) // page_count
-    sheets = tuple(
-        SheetSplit(
-            sheet_id=f"SHEET-{index + 1:02d}",
-            node_ids=tuple(ordered[index * chunk_size : (index + 1) * chunk_size]),
-        )
-        for index in range(page_count)
+    page_count = min(
+        len(ordered),
+        max(
+            2,
+            (len(ordered) + max_nodes - 1) // max_nodes,
+            (len(plan.connections) + max_connections - 1) // max_connections,
+        ),
     )
+    base_size, larger_sheets = divmod(len(ordered), page_count)
+    sheet_rows: list[SheetSplit] = []
+    offset = 0
+    for index in range(page_count):
+        size = base_size + (1 if index < larger_sheets else 0)
+        sheet_rows.append(
+            SheetSplit(
+                sheet_id=f"SHEET-{index + 1:02d}",
+                node_ids=tuple(ordered[offset : offset + size]),
+            )
+        )
+        offset += size
+    sheets = tuple(sheet_rows)
     sheet_of = {
         node_id: sheet.sheet_id
         for sheet in sheets

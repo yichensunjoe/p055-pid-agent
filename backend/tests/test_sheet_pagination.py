@@ -70,3 +70,43 @@ def test_density_thresholds_are_explicit() -> None:
         "CONNECTION_DENSITY_EXCEEDS_READABLE_THRESHOLD",
     }
     assert len(result.off_page_pairs) == 1
+
+
+def test_connection_only_overdensity_splits_and_creates_reciprocal_pairs() -> None:
+    spec = _chain(6)
+    spec.connections.extend(
+        DiagramConnection(
+            engineering_id=f"parallel_{index:02d}",
+            source_engineering_id="node_00",
+            source_port_id="out",
+            target_engineering_id="node_05",
+            target_port_id="in",
+        )
+        for index in range(3)
+    )
+    plan = plan_semantic_layout(adapt(load_diagram_spec(spec.model_dump(mode="json"))))
+
+    result = plan_sheet_pagination(plan, max_nodes=6, max_connections=4)
+
+    assert result.over_dense is True
+    assert result.reason_codes == ("CONNECTION_DENSITY_EXCEEDS_READABLE_THRESHOLD",)
+    assert len(result.sheets) >= 2
+    assert all(sheet.node_ids for sheet in result.sheets)
+    assert result.off_page_pairs
+    for pair in result.off_page_pairs:
+        assert pair.out_id == f"OPC-{pair.connection_id}-OUT"
+        assert pair.in_id == f"OPC-{pair.connection_id}-IN"
+        assert pair.source_sheet_id != pair.target_sheet_id
+
+
+def test_extreme_connection_density_keeps_every_requested_page_nonempty() -> None:
+    plan = plan_semantic_layout(adapt(load_diagram_spec(_chain(25).model_dump(mode="json"))))
+
+    result = plan_sheet_pagination(plan, max_nodes=24, max_connections=1)
+
+    assert len(result.sheets) == 24
+    assert all(sheet.node_ids for sheet in result.sheets)
+    assert sum(len(sheet.node_ids) for sheet in result.sheets) == 25
+    assert max(len(sheet.node_ids) for sheet in result.sheets) - min(
+        len(sheet.node_ids) for sheet in result.sheets
+    ) <= 1

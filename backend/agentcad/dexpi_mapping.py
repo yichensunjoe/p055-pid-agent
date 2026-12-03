@@ -39,8 +39,11 @@ VALVE_MAP: dict[str, str] = {
 #: original AgentcadSymbolKey instead of guessing a catalogue entry.
 REVERSE_MAP: dict[str, str] = {
     "CentrifugalPump": "centrifugal_pump",
+    "PositiveDisplacementPump": "positive_displacement_pump",
     "ReciprocatingPump": "positive_displacement_pump",
     "Reactor": "reactor_vessel",
+    "SpringLoadedAngleGlobeSafetyValve": "safety_relief_valve",
+    "SwingCheckValve": "check_valve",
     **{value: key for key, value in VALVE_MAP.items()},
 }
 

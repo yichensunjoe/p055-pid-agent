@@ -217,3 +217,24 @@ def test_signed_title_block_requires_a_real_human_approval_record(client) -> Non
     result = client.post("/api/v2/agent/draw-spec", json=payload)
     assert result.status_code == 422
     assert client.get("/api/v2/documents").json() == []
+
+
+def test_zone_ticks_never_enter_the_inner_drawing_area() -> None:
+    from agentcad.engineering_sheet_composer import PAPER_SIZES, engineering_frame
+
+    for paper_size, (width, height) in PAPER_SIZES.items():
+        operations = engineering_frame(paper_size, drawing_name="边框刻度")
+        zone_lines = [
+            operation.element
+            for operation in operations
+            if operation.element.id.startswith("zone_line_")
+        ]
+        assert len(zone_lines) == 16
+        for line in zone_lines:
+            assert min(line.start.x, line.end.x) >= 12
+            assert max(line.start.x, line.end.x) <= width - 12
+            assert min(line.start.y, line.end.y) >= 12
+            assert max(line.start.y, line.end.y) <= height - 12
+            enters_inner_x = max(line.start.x, line.end.x) > 28 and min(line.start.x, line.end.x) < width - 28
+            enters_inner_y = max(line.start.y, line.end.y) > 28 and min(line.start.y, line.end.y) < height - 28
+            assert not (enters_inner_x and enters_inner_y), (paper_size, line.id, line.start, line.end)

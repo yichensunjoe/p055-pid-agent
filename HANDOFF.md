@@ -9,7 +9,7 @@
 - **M6 摄取**：`m6_dexpi_adapter.py` 将真实 XML 解析为 pinned source + m6reg 区域 + proposed 候选，全部走既有 `file_semantic_candidates` 单事务；支持标准 Connection FromID/ToID 与自有 GenericAttributes；unknown class、缺端点、无符号键仪表均 fail-closed 为 unresolved。payload 与 source SHA 强绑定；UTF-8/UTF-16 DTD/ENTITY 全部拒绝；confirm→compile→apply→revert 与审计链通过。
 - **真实样例**：`scripts/eval_dexpi_roundtrip.py` 在临时库评测 9 份公开 DEXPI XML，报告 `reports/dexpi-roundtrip-eval.json` 连续两次运行字节一致；真实文件 SHA 可复算，目标库始终 r0。保守映射下只确认可证明的设备，未宣称全拓扑重建；未确认端点保持 unresolved。
 - **审查**：独立 agent-5 初审 4 项 Important（报告哈希、UTF-16 DTD 绕过、反向映射猜测、pin/payload 脱钩）已全部修复并复核无 Critical/Important；未复制 openpidl/LGPL 代码。
-- **验证**：DEXPI/M6 专项 11 passed；最终后端全量 **2236 passed / 0 failed**；ruff 通过；前端 **185 passed** 与 production/E2E build；隔离 E2E **88 passed + 1 skipped**；现场库精确 **147 图**。
+- **验证**：DEXPI/M6 专项 11 passed；最终后端全量 **2236 passed / 0 failed**；ruff 通过；前端 **185 passed** 与 production/E2E build；隔离 E2E **88 passed + 1 skipped**；现场服务 DEXPI 导出 200，文档 148 张（较 Phase 0 多 1 张 2026-11-30 真实 DSH「方案 PFD-A03-B」制图，非本轮写入，未删除）。
 - **下一步**：提交推送并确认 GitHub Actions 4/4；停在 Phase 2，待 Owner 确认再进入 Phase 3（PIDQA 式生成→读回→问答核验→定向修复闭环）。
 
 ## 上一状态（2026-11-30 —— Phase 1B-2 宏观布局走廊、G4、自动分幅完成；LAYOUT_RULES_VERSION=/7）

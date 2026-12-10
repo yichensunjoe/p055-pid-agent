@@ -2,6 +2,14 @@
 
 > 按问题关键词检索，不默认通读、非每轮必写、不双写。只记录会复发且已有验证结论的问题，优先固化为测试或代码；跨项目共享仅写短摘要和来源链接。历史条目与“待同步”字样为当时记录，不产生当前同步义务。
 
+## 2026-12-10 · 联合端口/跨线判断与工程先验的全链验收（E001-流程图引擎）
+
+- 场景：S2 逐端点端口歧义还掩盖回流环排序问题；S6 同一设备不同端口交叉被检测、质量、材料化和 SVG 共同跳过。Phase 4A 初版又暴露 CLI 可覆盖输入库、模板不可 finalize、否定/全图触发、实体幂等失效和假 OPC 证据。
+- 结论做法：仅接受普通 process 双未定端点的唯一最优联合分配，其他介质/平局继续拒绝；简单 SCC 沿真实边排序。交叉只按真实线段内点判定，跨线样式进入材料化 digest。先验库重算指纹并校验端口方向；否定词不展开，edit 只处理 delta/点名宿主，实体与连接 ID 同时验幂等。CLI 禁止输出等于输入 SQLite。
+- OPC 与模板：真实对端 Document、revision、反向 OPC、共享 connection_id 和回本图 target 缺一不可；独立 `materialize_canonical_layout_with_priors` 写本地 OPC，不改变原冻结签名。五类模板必须全部经过 finalize/materialize，不能只数对象。
+- 验证：S1–S6 35/35、107/107、zero-touch 6/6、manual ops 0；真实 OPC 与泵模板提交、undo/redo 通过；质量门 9/9、M5 dev 24/acceptance 72/scale 5、独立 reviewer 的 Critical/Important 均以 RED→GREEN 关闭。
+- 适用场景：多端口联合消歧、共享设备跨线、版本化工程先验、跨页 OPC 证据绑定、只读候选蒸馏。
+
 ## 2026-12-04 · 独立读回要按真实格式对象边界解析，视觉修复必须先影子验收（E001-流程图引擎）
 
 - 场景：Cairo PDF 会把文本拆到多个 Tj，也会把不同对象合并进 TJ；SVG 透明文字、transform 内标签和只有 `jump` 属性无实际 mask/arc 的跨线会造成假通过；DXF `element:port` 字符串无法安全表示含冒号 ID。

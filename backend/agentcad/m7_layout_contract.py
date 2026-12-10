@@ -1303,7 +1303,8 @@ UNROUTABLE_EDGE_FALLS_BACK_TO_A_STRAIGHT_LINE_THROUGH_EQUIPMENT = False
 DEGRADED_ROUTING_POLICY_IS_DEFINED = False
 
 #: Port binding. An explicit port is checked against the frozen geometry and its direction; an
-#: omitted port may be inferred only when exactly one candidate exists. "Sort the candidates and
+#: omitted port may be inferred only when exactly one candidate exists, or two omitted process
+#: endpoints on one node have exactly one optimal joint allocation. "Sort the candidates and
 #: take the first" is rejected on purpose: that is a deterministic arbitrary choice, not an
 #: engineering derivation, and on a three-way valve it would quietly pick one of three.
 CONNECTION_PORT_IDS_MUST_EXIST_ON_THE_RESOLVED_SYMBOL = True
@@ -1313,6 +1314,7 @@ OMITTED_PORT_ID_WITH_NO_CANDIDATE_IS_A_HARD_FAILURE = True
 OMITTED_PORT_ID_WITH_SEVERAL_CANDIDATES_IS_A_HARD_FAILURE = True
 SORTED_PORT_IDS_ARE_NOT_AN_INFERENCE_RULE = True
 CATALOGUE_DEFAULT_PORT_IS_NOT_INVENTED_IN_V1 = True
+OMITTED_PORT_IDS_MAY_USE_A_UNIQUE_JOINT_NODE_ALLOCATION = True
 PORT_ROLE_COMPATIBLE_DIRECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("source", ("out", "bidirectional")),
     ("target", ("in", "bidirectional")),
@@ -1761,8 +1763,8 @@ PHASE_5_REPLACE_REQUIRES_EXACT_PRIOR_MATERIALIZATION = True
 
 #: Two versions, for the same reason the layout has two: the materializer is a program and the
 #: digest describes what it digested.
-MATERIALIZER_VERSION = "m7-materializer/2"
-MATERIALIZATION_DIGEST_VERSION = "m7-materialization-digest/2"
+MATERIALIZER_VERSION = "m7-materializer/3"
+MATERIALIZATION_DIGEST_VERSION = "m7-materialization-digest/3"
 MATERIALIZATION_DIGEST_IS_NOT_THE_LAYOUT_DIGEST = True
 MATERIALIZATION_DIGEST_INPUTS: tuple[str, ...] = (
     "materialization_digest_version",
@@ -2870,6 +2872,8 @@ def validate_contract() -> list[str]:
         )
     if not CATALOGUE_DEFAULT_PORT_IS_NOT_INVENTED_IN_V1:
         problems.append("v1 does not invent a catalogue default port")
+    if not OMITTED_PORT_IDS_MAY_USE_A_UNIQUE_JOINT_NODE_ALLOCATION:
+        problems.append("joint port inference requires a unique node allocation")
     if not PORT_BINDING_IS_RESOLVED_BEFORE_ROUTING:
         problems.append("endpoint bindings are resolved before routing, not during it")
     if not ROUTING_CONSUMES_RESOLVED_BINDINGS_ONLY:

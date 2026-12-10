@@ -5,11 +5,16 @@ from test_drafting_engine import crossing_document
 from test_readback_verifier import _artifacts
 from test_repair_contract import _context
 
+from agentcad.diagram_quality import analyze_diagram_quality, connector_crosses_existing
 from agentcad.drafting_engine import DraftingEngine
+from agentcad.drafting_geometry import detect_crossings
 from agentcad.models import (
     AddElementOperation,
+    ConnectorElement,
+    ConnectorEndpoint,
     CreateDocumentRequest,
     Point,
+    SymbolElement,
     TextElement,
     TransactionRequest,
     UpdateElementOperation,
@@ -120,6 +125,121 @@ def test_unbridged_crossing_is_repaired_by_a_layout_only_bridge(tmp_path) -> Non
     assert result.engineering_semantic_digest_after == before
     styles = {element.id: element.crossing_style for element in after.elements if element.type == "connector"}
     assert styles == {"h_pipe": "none", "v_pipe": "jump"}
+
+
+def _shared_symbol_crossing_document(context):
+    symbols = [
+        SymbolElement(
+            id="pump", symbol_key="centrifugal_pump",
+            position=Point(x=49.5, y=73.75), width=80, height=70,
+        ),
+        SymbolElement(
+            id="column", symbol_key="fractionation_column",
+            position=Point(x=489.5, y=73.75), width=70, height=160,
+        ),
+        SymbolElement(
+            id="condenser", symbol_key="condenser",
+            position=Point(x=269.5, y=74.75), width=140, height=100,
+        ),
+    ]
+    feed_points = [
+        Point(x=97.5, y=73.75), Point(x=97.5, y=49.75),
+        Point(x=465.5, y=49.75), Point(x=465.5, y=153.75),
+        Point(x=489.5, y=153.75),
+    ]
+    reflux_points = [Point(x=409.5, y=108.75), Point(x=489.5, y=108.75)]
+    connectors = [
+        ConnectorElement(
+            id="feed", points=feed_points,
+            source=ConnectorEndpoint(element_id="pump", port_id="discharge", point=feed_points[0]),
+            target=ConnectorEndpoint(element_id="column", port_id="feed", point=feed_points[-1]),
+            routing="manual", flow_direction="forward",
+        ),
+        ConnectorElement(
+            id="reflux", points=reflux_points,
+            source=ConnectorEndpoint(element_id="condenser", port_id="process_out", point=reflux_points[0]),
+            target=ConnectorEndpoint(element_id="column", port_id="reflux", point=reflux_points[-1]),
+            routing="manual", flow_direction="forward",
+        ),
+    ]
+    created = context.service.create_document(
+        CreateDocumentRequest(name="shared symbol crossing", width=900, height=400)
+    )
+    return context.service.apply_transaction(
+        created.id,
+        TransactionRequest(
+            expected_revision=created.revision,
+            operations=[AddElementOperation(element=element) for element in [*symbols, *connectors]],
+        ),
+    ).document
+
+
+def test_crossing_between_different_ports_on_one_symbol_is_not_hidden(tmp_path) -> None:
+    context = _context(tmp_path)
+    document = _shared_symbol_crossing_document(context)
+
+    crossings = detect_crossings(document)
+    quality = analyze_diagram_quality(document, context.registry)
+
+    assert [(item.first_connector_id, item.second_connector_id, item.x, item.y) for item in crossings] == [
+        ("feed", "reflux", 465.5, 108.75)
+    ]
+    assert any(issue.code == "UNBRIDGED_CROSSING" for issue in quality.issues)
+    reflux = next(element for element in document.elements if element.id == "reflux")
+    assert connector_crosses_existing(document, reflux, connector_ids={"feed"}) is True
+
+
+def test_shared_symbol_crossing_is_repaired_with_real_svg_jump_geometry(tmp_path) -> None:
+    context = _context(tmp_path)
+    document = _shared_symbol_crossing_document(context)
+    evaluate = _evaluate(tmp_path)
+    findings = [
+        finding for finding in evaluate(document)
+        if finding.details.get("reason") == "UNBRIDGED_CROSSING"
+    ]
+    assert len(findings) == 1
+    before = engineering_semantic_digest(document, context.registry)
+
+    result = RepairOrchestrator(context.service, context.profile).run_visual_repairs(
+        document.id, findings, evaluate=evaluate
+    )
+
+    after = context.service.get_document(document.id)
+    assert result.repaired is True
+    assert result.final_findings == []
+    assert result.engineering_semantic_digest_after == before
+    styles = {element.id: element.crossing_style for element in after.elements if element.type == "connector"}
+    assert sorted(styles.values()) == ["jump", "none"]
+
+
+def test_m7_materialization_bridges_shared_symbol_crossings_in_the_first_draft(tmp_path) -> None:
+    from agentcad.m7_layout_materialization import _operations, document_rows
+
+    context = _context(tmp_path)
+    document = _shared_symbol_crossing_document(context)
+
+    elements = {element.id: element for element in document.elements}
+    rows = []
+    for row in document_rows(document):
+        element = elements[row["element_id"]]
+        row["element_id_role"] = element.type
+        row["engineering_id"] = element.id
+        if element.type == "connector":
+            row.update({
+                "medium": element.medium,
+                "flow_direction": element.flow_direction,
+                "source": {"element_id": element.source.element_id, "port_id": element.source.port_id},
+                "target": {"element_id": element.target.element_id, "port_id": element.target.port_id},
+            })
+        rows.append(row)
+    operations = _operations(rows, systems=(), origin_x=0.0, origin_y=0.0)
+
+    styles = {
+        operation.element.id: operation.element.crossing_style
+        for operation in operations
+        if isinstance(operation, AddElementOperation) and operation.element.type == "connector"
+    }
+    assert sorted(styles.values()) == ["jump", "none"]
 
 
 def test_non_improving_candidate_never_writes(tmp_path) -> None:

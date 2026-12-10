@@ -630,10 +630,6 @@ def _bound_element_ids(connector: ConnectorElement) -> set[str]:
     }
 
 
-def shared_bound_element(first: ConnectorElement, second: ConnectorElement) -> bool:
-    return bool(_bound_element_ids(first) & _bound_element_ids(second))
-
-
 def detect_crossings(document: Document) -> list[DraftingCrossing]:
     """Geometric crossings that are *not* connections, and whether they are bridged.
 
@@ -653,8 +649,6 @@ def detect_crossings(document: Document) -> list[DraftingCrossing]:
     crossings: list[DraftingCrossing] = []
     for index, first in enumerate(connectors):
         for second in connectors[index + 1 :]:
-            if shared_bound_element(first, second):
-                continue
             for first_segment in connector_segments(first):
                 for second_segment in connector_segments(second):
                     point = crossing_point(first_segment, second_segment)

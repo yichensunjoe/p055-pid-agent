@@ -2,7 +2,16 @@
 
 > 交接文档：每次开新会话先读本文件。更新规则见 `AGENTS.md`「HANDOFF 交接规则」。
 
-## 当前状态（2026-12-04 —— Phase 3 PIDQA 生成→独立读回→问答核验→有界局部修复完成）
+## 当前状态（2026-12-10 —— S2/S6 清零与 Phase 4A 可审查工程先验库完成）
+
+- **S2/S6**：S2 以唯一联合端口分配 + 简单 SCC 真实边排序解决；S6 同设备不同端口交叉在检测、质量、材料化与 SVG 全链修复。冻结 S1–S6 **35/35 需求、107/107 QA、zero-touch 6/6、首稿 4/4、manual ops 0**。
+- **Phase 4A**：版本化五类工程先验带指纹、显式触发、edit 限定 delta/点名宿主；`kind="prior"` 记录来源。CLI 只读蒸馏仅产 `candidate_draft`，禁止覆盖输入 SQLite；OPC 核验真实对端 Document/revision/反向连接并写入本地属性，原 `materialize_canonical_layout` 冻结签名不变。
+- **审查**：独立 reviewer 初报 **1 Critical + 5 Important**（S2/S6 无问题），全部 RED→GREEN 关闭；两项 Minor 延期：独立审批状态核验与额外覆盖增强，未混入本轮。
+- **验证**：后端全量 **2333 passed / 0 failed**；前端 185、production/E2E build、浏览器 **88+1**、shared **9/9**、secrets、Ruff、diff-check 通过；质量门 **9/9**、M5 dev **24/24**、acceptance **72/72**、scale **5/5**、冻结身份复算通过。
+- **现场与边界**：真实泵模板与 OPC 提交、三格式读回、undo/redo 通过；现场库 **schema v17、integrity ok、148 图**，未写现场数据。
+- **交付状态**：当前在唯一 `main` 工作树，**未提交、未推送、未部署**。下一阶段为 **Phase 4B：矢量 SVG 的 M6 治理化摄取**。
+
+## 上一状态（2026-12-04 —— Phase 3 PIDQA 生成→独立读回→问答核验→有界局部修复完成）
 
 - **前置加固**：4 项 P1 与审查追加边界以独立提交 `1099af9` 推送，CI run `47117567378` **4/4 全绿**；DEXPI 九样本 231 候选、42 个可映射 symbol，目标全部 r0，现场保持 148 图。
 - **3A 确定性出题**：`pidqa_verifier.py` 从 EngineeringGraph + Document 生成四类 PIDQA 题和精确 Ground-Truth，零 LLM、双进程字节一致；隐藏/重名/多路径保持保守，语义 digest 排除几何、路由与文字换行但捕获真实工程变化。
@@ -172,6 +181,15 @@ DSH 自动启动使用本目录的 `.venv/bin/pid-agent`。旧入口的解释器
 - **下一步（外部恢复条件）**：B2/B3/B4/B5/C1/C2/C3/C4/C5 与 D1–D5 已关闭，C6 与 C7 无法由本地 mock 或文档操作完成。恢复 C6 需要明确的真实 provider 调用授权及目标 endpoint/model/凭据；恢复 C7 需要真实工程师、真实项目试点、外部意见与人工批准，A6 人工 usability 仍需 Owner 评价。B4 首版仅覆盖单条水平/垂直管段；S2 端口角色默认不得猜测。冻结语料与历史 DI-1 证据不得改写，Linux/远端验收另行验证。
 
 ## 近期轮次
+
+### 2026-12-10 · S2/S6 清零与 Phase 4A 工程先验库完成
+
+- S2 联合唯一端口分配 + 简单 SCC 排序，S6 同设备交叉全链跳桥；冻结基线 **35/35、107/107、zero-touch 6/6、manual ops 0**。
+- Phase 4A 完成五类先验、指纹、显式作用域、透明需求来源和只读候选蒸馏；CLI 输入库覆盖被硬拒。
+- OPC 以真实对端 Document/revision/反向连接闭环，材料化写入本地属性且保留原冻结签名；真实泵/OPC 提交与 undo/redo 通过。
+- 独立 reviewer 的 **1 Critical + 5 Important** 全部 RED→GREEN 关闭；两项 Minor 延期记录。
+- 后端 **2333 passed**，前端 185、浏览器 88+1、shared 9、质量 9/9、M5 dev/72/scale 与冻结身份全通过。
+- 现场 **v17 / integrity ok / 148 图**；当前未提交未推送，下一步 Phase 4B 矢量 SVG 的 M6 摄取。
 
 ### 2026-12-04 · Phase 3 独立读回与有界视觉修复完成
 

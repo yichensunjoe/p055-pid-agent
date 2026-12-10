@@ -14,6 +14,7 @@ from .auto_layout_semantic import SemanticLayoutPlan, _quantize
 
 _RELIEF_TOKENS = ("safety", "relief", "rupture", "psv", "prv")
 _UTILITY_TOKENS = ("drain", "utility", "cooling_water", "instrument_air", "flare")
+_BYPASS_TOKENS = ("bypass",)
 
 
 def _parallel_groups(plan: SemanticLayoutPlan) -> list[list[str]]:
@@ -64,12 +65,15 @@ def apply_layout_bands(
     kinds = dict(plan.node_kinds)
     relief: set[str] = set()
     utility: set[str] = set()
+    bypass: set[str] = set()
     for node_id, symbol_key in plan.node_symbols:
         lowered = symbol_key.casefold()
         if any(token in lowered for token in _RELIEF_TOKENS):
             relief.add(node_id)
         if any(token in lowered for token in _UTILITY_TOKENS):
             utility.add(node_id)
+        if any(token in lowered or token in node_id.casefold() for token in _BYPASS_TOKENS):
+            bypass.add(node_id)
     incident: dict[str, list] = {}
     for edge in plan.connections:
         for node_id in (edge.source_engineering_id, edge.target_engineering_id):
@@ -87,6 +91,7 @@ def apply_layout_bands(
             utility.add(node_id)
     relief = {node_id for node_id in relief if kinds.get(node_id) == "equipment"}
     utility = {node_id for node_id in utility if kinds.get(node_id) == "equipment"} - relief
+    bypass = {node_id for node_id in bypass if kinds.get(node_id) == "equipment"} - relief - utility
     hosted = {
         fact.engineering_id
         for fact in plan.engineering_entities
@@ -102,7 +107,7 @@ def apply_layout_bands(
         node_id for node_id, kind in plan.node_kinds if kind == "instrument"
     } - hosted - connected_instruments
     groups = _parallel_groups(plan)
-    if not relief and not instruments and not utility and not groups:
+    if not relief and not instruments and not utility and not bypass and not groups:
         return plan
 
     rows = [dict(row) for row in plan.placement]
@@ -114,7 +119,7 @@ def apply_layout_bands(
     main_rows = [
         row
         for row in rows
-        if row["engineering_id"] not in relief | utility | all_instruments
+        if row["engineering_id"] not in relief | utility | bypass | all_instruments
     ]
     main_top = min((row["y"] for row in main_rows), default=0.0)
     main_bottom = max((row["y"] + row["height"] for row in main_rows), default=0.0)
@@ -146,6 +151,11 @@ def apply_layout_bands(
     upper = stack_above(instrument_ids, main_top)
     if _overlap(rows):
         restore(instrument_ids, before)
+        upper = main_top
+    before = {node_id: dict(by_id[node_id]) for node_id in bypass}
+    upper = stack_above(bypass, upper)
+    if _overlap(rows):
+        restore(bypass, before)
         upper = main_top
     before = {node_id: dict(by_id[node_id]) for node_id in relief}
     stack_above(relief, upper)

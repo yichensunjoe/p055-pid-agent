@@ -31,6 +31,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from typing import Any
 
 from .device_phrases import (
     ADD_VERBS,
@@ -182,6 +183,7 @@ class PlannedDiagram:
     #: second state machine.
     attachment_gaps: tuple[dict, ...] = ()
     requirements: tuple[RequirementLedgerEntry, ...] = ()
+    prior_uses: tuple[Any, ...] = ()
 
 
 def _undelivered_clause_receipt(clause: Clause) -> str:
@@ -714,6 +716,18 @@ class TypesafeDiagramSpecPlanner:
 
         spec, reference_evidence = expand_reference_diagram(spec, registry=self.symbols)
         notes.extend(reference_evidence)
+        from .engineering_priors import EngineeringPriorError, expand_engineering_priors
+
+        try:
+            spec, prior_uses = expand_engineering_priors(
+                spec, source=prompt, registry=self.symbols
+            )
+        except EngineeringPriorError as exc:
+            raise DiagramSpecPlanningError(exc.code, str(exc), status_code=422) from exc
+        notes.extend(
+            f"engineering_prior={use.pattern_id};fingerprint={use.fingerprint}"
+            for use in prior_uses
+        )
         # Clause ledger: every declared device the spec does not carry is receipted, with the
         # catalogue gap named as its own reason. A gap is never widened into a judgment -- the
         # model may not pick a look-alike the sentence did not ask for.
@@ -823,6 +837,7 @@ class TypesafeDiagramSpecPlanner:
             undelivered=tuple(undelivered),
             catalog_gaps=tuple(catalog_gaps),
             attachment_gaps=attachment_gaps,
+            prior_uses=tuple(prior_uses),
         )
         return with_requirement_ledger(planned, source=prompt, symbols=self.symbols)
 

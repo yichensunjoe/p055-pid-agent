@@ -58,7 +58,7 @@ LAYOUT_ENGINE_VERSION = "auto_layout/1"
 #: v7: functional bands (relief/instrument/main/utility), shared parallel-train
 #: symmetry, and the guarded top relief/recycle corridor. Pagination advice is read-only
 #: and deliberately does not alter layout identity.
-LAYOUT_RULES_VERSION = "deterministic-layout-rules/7"
+LAYOUT_RULES_VERSION = "deterministic-layout-rules/8"
 
 #: The plan's own digest version, so a plan identity cannot be confused with the canonical
 #: layout digest that step 5 will produce. Deliberately absent from ``LAYOUT_DIGEST_INPUTS``.
@@ -733,6 +733,27 @@ def _strongly_connected_components(
     return tuple(components)
 
 
+def _simple_cycle_order(
+    component: tuple[str, ...], edges: tuple[tuple[str, str], ...]
+) -> tuple[str, ...]:
+    """Follow a one-outgoing-edge cycle from its canonical member; otherwise keep ID order."""
+    if len(component) < 2:
+        return component
+    members = set(component)
+    successors = {
+        node_id: sorted({target for source, target in edges if source == node_id and target in members})
+        for node_id in component
+    }
+    if any(len(targets) != 1 for targets in successors.values()):
+        return component
+    ordered = [component[0]]
+    for _ in range(len(component) - 1):
+        ordered.append(successors[ordered[-1]][0])
+    if successors[ordered[-1]][0] != ordered[0] or set(ordered) != members:
+        return component
+    return tuple(ordered)
+
+
 def _ranks(node_ids: tuple[str, ...], edges: tuple[tuple[str, str], ...]) -> dict[str, int]:
     """Longest-path ranks on the condensation of the system's own subgraph.
 
@@ -768,7 +789,7 @@ def _ranks(node_ids: tuple[str, ...], edges: tuple[tuple[str, str], ...]) -> dic
 
     ranks: dict[str, int] = {}
     for index, component in enumerate(components):
-        for offset, node_id in enumerate(component):
+        for offset, node_id in enumerate(_simple_cycle_order(component, edges)):
             ranks[node_id] = base_rank[index] + offset
     return ranks
 

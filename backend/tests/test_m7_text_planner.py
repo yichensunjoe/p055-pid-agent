@@ -474,6 +474,43 @@ def test_instrument_on_host_location_clause_is_an_attachment() -> None:
     assert _host_tag_of("在 P-101 的出口加一台压力表 PI-101") == "P-101"
 
 
+def test_s2_reflux_drum_uses_the_unique_joint_inlet_outlet_allocation() -> None:
+    """The two omitted V-102 endpoints have one allocation using only directional ports.
+
+    Resolving either endpoint in isolation raises on in/top or out/top. The joint incident
+    connections must instead recover E-101 -> in and out -> P-102, without a vessel default.
+    """
+    from agentcad.api_semantic_agent import _finalize_spec_layout
+
+    plan = _planner(_Recorder({
+        "el_P_101": {"choice": "centrifugal_pump", "confidence": 0.9},
+        "el_P_102": {"choice": "centrifugal_pump", "confidence": 0.9},
+    })).plan(
+        "添加一台进料泵 P-101，添加一个精馏塔 T-101，添加一个冷凝器 E-101，"
+        "添加一个回流罐 V-102，添加一台回流泵 P-102，把 P-101 接到 T-101 的原料进料口，"
+        "把 T-101 的塔顶气相出口接到 E-101 的工艺入口，把 E-101 的工艺出口接到 V-102，"
+        "把 V-102 接到 P-102，把 P-102 接到 T-101 的回流入口",
+        typesafe_config=_config(),
+    )
+    selectors = {
+        (connection.engineering_id, role): selector
+        for connection in plan.connections
+        for role, selector in (
+            ("source", connection.source_port_selector),
+            ("target", connection.target_port_selector),
+        )
+        if selector
+    }
+
+    finalized = _finalize_spec_layout(plan.spec, port_selectors=selectors)
+
+    bindings = {binding.key: binding for binding in finalized.endpoint_bindings}
+    assert bindings[("cn_3", "target")].port_id == "in"
+    assert bindings[("cn_3", "target")].resolution == "inferred_unique"
+    assert bindings[("cn_4", "source")].port_id == "out"
+    assert bindings[("cn_4", "source")].resolution == "inferred_unique"
+
+
 def test_reflux_drum_is_an_exact_lookup_not_a_confidence_gamble() -> None:
     """DI-1-D4 F-a: 「回流罐」 names a reflux drum — exactly one horizontal_vessel candidate,
     resolved by lookup without asking the model (the baseline showed the generic 罐 pool

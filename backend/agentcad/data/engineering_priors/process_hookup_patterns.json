@@ -1,0 +1,223 @@
+{
+  "schema_version": "engineering-priors/1",
+  "library_id": "standard-process-hookups",
+  "version": "2026.12-A",
+  "fingerprint": "440010144330b1b2255ed3b926208d5dc244dee2e5a234d1c28a1e85ddb97c11",
+  "patterns": [
+    {
+      "pattern_id": "pump_centrifugal_standard",
+      "order": 1,
+      "domain": "process",
+      "provenance": {
+        "basis": "离心泵常用吸入过滤、隔离、出口止回与压力指示接管惯例",
+        "scope": "reviewed_project_template_not_industry_mandate",
+        "review_reference": "E001 Phase 4A approved template review 2026-12-10"
+      },
+      "review_status": "approved_template",
+      "trigger_phrases": ["离心泵标准接管", "离心泵标准阀组"],
+      "applies_to": {
+        "kind": "connection",
+        "source_symbol_keys": ["buffer_tank"],
+        "target_symbol_keys": ["buffer_tank"]
+      },
+      "sub_topology": {
+        "insertions": [
+          {"id": "suction_isolation", "symbol_key": "gate_valve", "tag_prefix": "GEN-XV-S-01"},
+          {"id": "suction_filter", "symbol_key": "basket_strainer", "tag_prefix": "GEN-STR-01"},
+          {"id": "pump", "symbol_key": "centrifugal_pump", "tag_prefix": "GEN-P-01"},
+          {"id": "discharge_check", "symbol_key": "check_valve", "tag_prefix": "GEN-CV-01"},
+          {"id": "discharge_isolation", "symbol_key": "gate_valve", "tag_prefix": "GEN-XV-D-01"},
+          {"id": "pressure_indicator", "symbol_key": "pressure_indicator", "tag_prefix": "GEN-PI-01", "kind": "instrument", "instrument_type": "pressure", "measurement": "pressure", "host": "pump"}
+        ],
+        "segments": [
+          {"source": "source", "source_port": "out", "target": "suction_isolation", "target_port": "in"},
+          {"source": "suction_isolation", "source_port": "out", "target": "suction_filter", "target_port": "in"},
+          {"source": "suction_filter", "source_port": "out", "target": "pump", "target_port": "suction"},
+          {"source": "pump", "source_port": "discharge", "target": "discharge_check", "target_port": "in"},
+          {"source": "discharge_check", "source_port": "out", "target": "discharge_isolation", "target_port": "in"},
+          {"source": "discharge_isolation", "source_port": "out", "target": "target", "target_port": "in"}
+        ]
+      },
+      "port_bindings": {
+        "process_source": "source.out",
+        "pump_suction": "pump.suction",
+        "pump_discharge": "pump.discharge",
+        "process_target": "target.in",
+        "pressure_tap": "pump.tap_pt"
+      },
+      "default_layout_hint": {"band": "main_process", "symmetry": "inline", "corridor": "short_instrument_tap"}
+    },
+    {
+      "pattern_id": "pump_parallel_ab_standard",
+      "order": 2,
+      "domain": "process",
+      "provenance": {
+        "basis": "A/B 备用离心泵共用进出边界的对称隔离与止回接管惯例",
+        "scope": "reviewed_project_template_not_industry_mandate",
+        "review_reference": "E001 Phase 4A approved template review 2026-12-10"
+      },
+      "review_status": "approved_template",
+      "trigger_phrases": ["双泵并联标准接管", "备用双泵标准接管"],
+      "applies_to": {
+        "kind": "connection",
+        "source_symbol_keys": ["off_page_connector_in"],
+        "target_symbol_keys": ["off_page_connector_out"]
+      },
+      "sub_topology": {
+        "insertions": [
+          {"id": "a_suction", "symbol_key": "gate_valve", "tag_prefix": "GEN-XV-A-S-01"},
+          {"id": "a_pump", "symbol_key": "centrifugal_pump", "tag_prefix": "GEN-P-A-01"},
+          {"id": "a_check", "symbol_key": "check_valve", "tag_prefix": "GEN-CV-A-01"},
+          {"id": "a_discharge", "symbol_key": "gate_valve", "tag_prefix": "GEN-XV-A-D-01"},
+          {"id": "b_suction", "symbol_key": "gate_valve", "tag_prefix": "GEN-XV-B-S-01"},
+          {"id": "b_pump", "symbol_key": "centrifugal_pump", "tag_prefix": "GEN-P-B-01"},
+          {"id": "b_check", "symbol_key": "check_valve", "tag_prefix": "GEN-CV-B-01"},
+          {"id": "b_discharge", "symbol_key": "gate_valve", "tag_prefix": "GEN-XV-B-D-01"}
+        ],
+        "segments": [
+          {"source": "source", "source_port": "process", "target": "a_suction", "target_port": "in"},
+          {"source": "a_suction", "source_port": "out", "target": "a_pump", "target_port": "suction"},
+          {"source": "a_pump", "source_port": "discharge", "target": "a_check", "target_port": "in"},
+          {"source": "a_check", "source_port": "out", "target": "a_discharge", "target_port": "in"},
+          {"source": "a_discharge", "source_port": "out", "target": "target", "target_port": "process"},
+          {"source": "source", "source_port": "process", "target": "b_suction", "target_port": "in"},
+          {"source": "b_suction", "source_port": "out", "target": "b_pump", "target_port": "suction"},
+          {"source": "b_pump", "source_port": "discharge", "target": "b_check", "target_port": "in"},
+          {"source": "b_check", "source_port": "out", "target": "b_discharge", "target_port": "in"},
+          {"source": "b_discharge", "source_port": "out", "target": "target", "target_port": "process"}
+        ]
+      },
+      "port_bindings": {
+        "shared_suction_boundary": "source.process",
+        "shared_discharge_boundary": "target.process",
+        "pump_a_suction": "a_pump.suction",
+        "pump_a_discharge": "a_pump.discharge",
+        "pump_b_suction": "b_pump.suction",
+        "pump_b_discharge": "b_pump.discharge"
+      },
+      "default_layout_hint": {"band": "main_process", "symmetry": "parallel_ab_equal_x_vertical_spacing", "corridor": "shared_headers"}
+    },
+    {
+      "pattern_id": "control_valve_bypass_standard",
+      "order": 3,
+      "domain": "process",
+      "provenance": {
+        "basis": "控制阀上下游隔离、旁路截止与受控排液接管惯例",
+        "scope": "reviewed_project_template_not_industry_mandate",
+        "review_reference": "E001 Phase 4A approved template review 2026-12-10"
+      },
+      "review_status": "approved_template",
+      "trigger_phrases": ["控制阀标准旁路", "控制阀标准阀组"],
+      "applies_to": {
+        "kind": "connection",
+        "source_symbol_keys": ["buffer_tank"],
+        "target_symbol_keys": ["buffer_tank"]
+      },
+      "sub_topology": {
+        "insertions": [
+          {"id": "upstream_isolation", "symbol_key": "gate_valve", "tag_prefix": "GEN-XV-U-01"},
+          {"id": "control_valve", "symbol_key": "control_valve", "tag_prefix": "GEN-CV-CTRL-01"},
+          {"id": "downstream_isolation", "symbol_key": "gate_valve", "tag_prefix": "GEN-XV-D-01"},
+          {"id": "bypass_valve", "symbol_key": "globe_valve", "tag_prefix": "GEN-XV-BYP-01"},
+          {"id": "drain_valve", "symbol_key": "needle_valve", "tag_prefix": "GEN-XV-DRN-01"},
+          {"id": "drain_pot", "symbol_key": "drain_vessel", "tag_prefix": "GEN-DRN-01"}
+        ],
+        "segments": [
+          {"source": "source", "source_port": "out", "target": "upstream_isolation", "target_port": "in"},
+          {"source": "upstream_isolation", "source_port": "out", "target": "control_valve", "target_port": "in", "inherit_tag": false},
+          {"source": "control_valve", "source_port": "out", "target": "downstream_isolation", "target_port": "in", "inherit_tag": false},
+          {"source": "downstream_isolation", "source_port": "out", "target": "target", "target_port": "in", "inherit_tag": false},
+          {"source": "source", "source_port": "out", "target": "bypass_valve", "target_port": "in", "inherit_tag": false},
+          {"source": "bypass_valve", "source_port": "out", "target": "target", "target_port": "in", "inherit_tag": false},
+          {"source": "upstream_isolation", "source_port": "out", "target": "drain_valve", "target_port": "in", "medium": "drain", "inherit_medium": false, "inherit_tag": false},
+          {"source": "drain_valve", "source_port": "out", "target": "drain_pot", "target_port": "in", "medium": "drain", "inherit_medium": false, "inherit_tag": false}
+        ]
+      },
+      "port_bindings": {
+        "process_source": "source.out",
+        "control_inlet": "control_valve.in",
+        "control_outlet": "control_valve.out",
+        "process_target": "target.in",
+        "bypass": "bypass_valve.in",
+        "drain": "drain_pot.in"
+      },
+      "default_layout_hint": {"band": "main_process", "symmetry": "bypass_above_main", "corridor": "drain_below"}
+    },
+    {
+      "pattern_id": "vessel_safety_standard",
+      "order": 4,
+      "domain": "process",
+      "provenance": {
+        "basis": "承压卧式容器压力/液位指示、顶部泄放与底部排液接管惯例",
+        "scope": "reviewed_project_template_not_industry_mandate",
+        "review_reference": "E001 Phase 4A approved template review 2026-12-10"
+      },
+      "review_status": "approved_template",
+      "trigger_phrases": ["容器标准安全附件", "储罐标准安全附件"],
+      "applies_to": {
+        "kind": "entity",
+        "entity_symbol_keys": ["horizontal_vessel"]
+      },
+      "sub_topology": {
+        "insertions": [
+          {"id": "pressure_indicator", "symbol_key": "pressure_indicator", "tag_prefix": "GEN-PI-01", "kind": "instrument", "instrument_type": "pressure", "measurement": "pressure", "host": "host"},
+          {"id": "level_gauge", "symbol_key": "level_gauge", "tag_prefix": "GEN-LG-01", "kind": "instrument", "instrument_type": "level", "measurement": "level", "host": "host"},
+          {"id": "relief_valve", "symbol_key": "safety_relief_valve", "tag_prefix": "GEN-PSV-01"},
+          {"id": "drain_valve", "symbol_key": "gate_valve", "tag_prefix": "GEN-XV-DRN-01"},
+          {"id": "drain_pot", "symbol_key": "drain_vessel", "tag_prefix": "GEN-DRN-01"}
+        ],
+        "segments": [
+          {"source": "host", "source_port": "top", "target": "relief_valve", "target_port": "inlet", "medium": "relief", "inherit_medium": false, "inherit_tag": false},
+          {"source": "relief_valve", "source_port": "outlet", "target": "drain_pot", "target_port": "top", "medium": "relief", "inherit_medium": false, "inherit_tag": false},
+          {"source": "host", "source_port": "drain", "target": "drain_valve", "target_port": "in", "medium": "drain", "inherit_medium": false, "inherit_tag": false},
+          {"source": "drain_valve", "source_port": "out", "target": "drain_pot", "target_port": "in", "medium": "drain", "inherit_medium": false, "inherit_tag": false}
+        ]
+      },
+      "port_bindings": {
+        "pressure_nozzle": "host.tap_pt",
+        "level_connection": "host.tap_level",
+        "relief_inlet": "relief_valve.inlet",
+        "relief_outlet": "relief_valve.outlet",
+        "drain_nozzle": "host.drain",
+        "drain_collection": "drain_pot.in"
+      },
+      "default_layout_hint": {"band": "pressure_vessel", "symmetry": "instruments_above_drain_below", "corridor": "relief_top"}
+    },
+    {
+      "pattern_id": "heat_exchanger_utility_standard",
+      "order": 5,
+      "domain": "process",
+      "provenance": {
+        "basis": "管壳式换热器管程温度指示与壳程冷却水跨页接管惯例",
+        "scope": "reviewed_project_template_not_industry_mandate",
+        "review_reference": "E001 Phase 4A approved template review 2026-12-10"
+      },
+      "review_status": "approved_template",
+      "trigger_phrases": ["换热器标准公用工程", "换热器标准接管"],
+      "applies_to": {
+        "kind": "entity",
+        "entity_symbol_keys": ["heat_exchanger_horizontal_shell"],
+        "boundary_tags": {"utility_in": "CW-IN", "utility_out": "CW-OUT"},
+        "boundary_symbol_keys": {"utility_in": "off_page_connector_in", "utility_out": "off_page_connector_out"}
+      },
+      "sub_topology": {
+        "insertions": [
+          {"id": "outlet_temperature", "symbol_key": "temperature_indicator", "tag_prefix": "GEN-TI-OUT-01", "kind": "instrument", "instrument_type": "temperature", "measurement": "temperature"}
+        ],
+        "segments": [
+          {"source": "host", "source_port": "tube_out", "target": "outlet_temperature", "target_port": "process", "medium": "instrument", "inherit_medium": false, "inherit_tag": false},
+          {"source": "utility_in", "source_port": "process", "target": "host", "target_port": "shell_in", "medium": "cooling_water", "inherit_medium": false, "inherit_tag": false},
+          {"source": "host", "source_port": "shell_out", "target": "utility_out", "target_port": "process", "medium": "cooling_water", "inherit_medium": false, "inherit_tag": false}
+        ]
+      },
+      "port_bindings": {
+        "tube_outlet_temperature": "outlet_temperature.process",
+        "cooling_water_inlet": "utility_in.process",
+        "cooling_water_shell_inlet": "host.shell_in",
+        "cooling_water_shell_outlet": "host.shell_out",
+        "cooling_water_outlet": "utility_out.process"
+      },
+      "default_layout_hint": {"band": "heat_exchanger", "symmetry": "process_main_utility_below", "corridor": "cooling_water"}
+    }
+  ]
+}

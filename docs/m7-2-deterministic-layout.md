@@ -4,6 +4,12 @@
 > 数据与本文由 `backend/tests/test_m7_layout_contract.py` 逐条对拍：**凡是契约里声明的名字，
 > 本文必须出现**，否则测试报错。契约版本 `m7-layout-contract/1`。
 
+## 2026-12-10 S2/S6 端口与跨线闭环增量
+
+- 省略端口仍不得使用目录默认或按 ID 取第一个。对同一节点恰好两个未定的普通工艺端点，`OMITTED_PORT_IDS_MAY_USE_A_UNIQUE_JOINT_NODE_ALLOCATION = True` 允许联合分配：介质匹配且方向明确的端口优先，一个候选端口不得同时占两个端点；只有最优分配唯一时才以 `inferred_unique` 绑定，单端点、其他介质和平局继续拒绝。
+- 简单强连通环内若每个节点只有一条环内出边，排名从规范节点开始沿真实工艺边遍历，不再按位号拼写排列；复杂分支环保留原规则。`LAYOUT_RULES_VERSION` 升级为 `deterministic-layout-rules/8`。
+- 共享同一设备的连接不再整对豁免交叉检查，严格内点交叉才计数。M7 材料化对最终路由给次管线写入真实 `jump`，样式进入 digest 与提交后对账；`MATERIALIZER_VERSION` 与 `MATERIALIZATION_DIGEST_VERSION` 升级为 `m7-materializer/3`、`m7-materialization-digest/3`。
+
 ## 2026-11-15 原生工程信息增量
 
 - 默认设备标注统一由 `engineering_label_text` 派生为 `name + tag`；布局测量与材料化读取同一规则，不能先按位号摆放再换文字。

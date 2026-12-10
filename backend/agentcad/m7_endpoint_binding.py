@@ -15,11 +15,11 @@ Three rules, each with a stated refusal:
   route from a guessed anchor.
 * **An explicit port must point the way the connection runs.** A source endpoint on an input-only
   port is ``port_direction_mismatch``; it is not silently replaced by the nearest output.
-* **An omitted port may be inferred only when exactly one candidate exists.** One candidate is a
-  derivation -- the symbol can only mean one thing. Zero is ``no_compatible_port``, several is
-  ``ambiguous_port_binding`` with the candidates named. "Sort them and take the first" is
-  rejected on purpose: on a three-way valve it would quietly pick one of three, which is an
-  arbitrary choice wearing the clothes of a rule.
+* **An omitted port may be inferred only from a unique derivation.** One compatible candidate is
+  unique; two omitted ordinary-process endpoints on one node may also have a unique optimal joint
+  allocation. Zero is ``no_compatible_port`` and an unresolved remainder is
+  ``ambiguous_port_binding`` with the candidates named. "Sort them and take the first" is rejected:
+  on a three-way valve it would quietly pick one of three, an arbitrary choice dressed as a rule.
 
 A bidirectional port satisfies either role: a symbol that can flow both ways is not thereby
 unusable, and refusing it would push the caller towards a worse symbol rather than a better
@@ -313,6 +313,75 @@ def bind_endpoint(
     )
 
 
+def _resolve_unique_joint_pair(
+    pending: tuple[tuple[str, str, str, PortBindingError], ...],
+    *,
+    facts: dict[str, SymbolGeometryFact],
+    nodes_by_id: dict[str, Any],
+    connections_by_id: dict[str, Any],
+) -> tuple[ResolvedEndpointBinding, ...]:
+    """Resolve two omitted process endpoints only when their joint optimum is unique.
+
+    Ordinary process media and directional ports cost less than special-service or
+    bidirectional ports, and one port cannot serve both candidate endpoints. Other media,
+    a tie, a larger unresolved group, or a lone ambiguous endpoint keeps the original refusal.
+    """
+    first_error = pending[0][3]
+    media = {
+        str(getattr(connections_by_id[item[0]], "medium", "") or "process")
+        .strip()
+        .casefold()
+        .replace("-", "_")
+        for item in pending
+    }
+    if len(pending) != 2 or not media <= {"", "process"}:
+        raise first_error
+    allocations: list[tuple[int, str, str]] = []
+    first, second = pending
+    for first_port_id in first[3].candidates:
+        for second_port_id in second[3].candidates:
+            if first_port_id == second_port_id:
+                continue
+            first_port = facts[first[2]].port(first_port_id)
+            second_port = facts[second[2]].port(second_port_id)
+            assert first_port is not None and second_port is not None
+            cost = (
+                int(first_port.medium != "process")
+                + int(second_port.medium != "process")
+                + int(first_port.direction == "bidirectional")
+                + int(second_port.direction == "bidirectional")
+            )
+            allocations.append((cost, first_port_id, second_port_id))
+    if not allocations:
+        raise first_error
+    best_cost = min(allocation[0] for allocation in allocations)
+    best = [allocation for allocation in allocations if allocation[0] == best_cost]
+    if len(best) != 1:
+        raise first_error
+    _, first_port_id, second_port_id = best[0]
+    resolved: list[ResolvedEndpointBinding] = []
+    for (connection_id, role, node_id, _error), port_id in zip(
+        pending, (first_port_id, second_port_id), strict=True
+    ):
+        fact = facts[node_id]
+        port = fact.port(port_id)
+        assert port is not None
+        resolved.append(
+            ResolvedEndpointBinding(
+                connection_id=connection_id,
+                role=role,
+                node_id=node_id,
+                symbol_key=fact.symbol_key,
+                port_id=port.port_id,
+                direction=port.direction,
+                medium=port.medium,
+                resolution="inferred_unique",
+                node_kind=nodes_by_id[node_id].kind,
+            )
+        )
+    return tuple(resolved)
+
+
 def resolve_endpoint_bindings(
     *,
     connections: Any,
@@ -334,6 +403,8 @@ def resolve_endpoint_bindings(
         facts[node.engineering_id] = require_node_symbol(node, snapshot)
 
     bindings: list[ResolvedEndpointBinding] = []
+    pending: list[tuple[str, str, str, PortBindingError]] = []
+    connections_by_id = {connection.connection_id: connection for connection in connections}
     for connection in connections:
         for role, node_field, port_field in (
             ("source", "source_engineering_id", "source_port_id"),
@@ -349,8 +420,8 @@ def resolve_endpoint_bindings(
                     connection_id=connection.connection_id,
                     role=role,
                 )
-            bindings.append(
-                bind_endpoint(
+            try:
+                binding = bind_endpoint(
                     connection_id=connection.connection_id,
                     role=role,
                     node_id=node_id,
@@ -361,7 +432,26 @@ def resolve_endpoint_bindings(
                         (port_selectors or {}).get((connection.connection_id, role), "")
                     ),
                 )
+            except PortBindingError as exc:
+                if exc.code != "ambiguous_port_binding" or exc.record is None:
+                    raise
+                pending.append((connection.connection_id, role, node_id, exc))
+            else:
+                bindings.append(binding)
+
+    pending_by_node: dict[str, list[tuple[str, str, str, PortBindingError]]] = {}
+    for item in pending:
+        pending_by_node.setdefault(item[2], []).append(item)
+    for node_id in sorted(pending_by_node):
+        group = tuple(pending_by_node[node_id])
+        bindings.extend(
+            _resolve_unique_joint_pair(
+                group,
+                facts=facts,
+                nodes_by_id=nodes_by_id,
+                connections_by_id=connections_by_id,
             )
+        )
     return tuple(sorted(bindings, key=lambda binding: binding.key))
 
 

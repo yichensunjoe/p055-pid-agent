@@ -320,20 +320,6 @@ def _crossing(first: _Segment, second: _Segment) -> Point | None:
     return Point(x=x, y=y)
 
 
-def _shares_bound_endpoint(first: ConnectorElement, second: ConnectorElement) -> bool:
-    first_ids = {
-        endpoint.element_id
-        for endpoint in (first.source, first.target)
-        if endpoint is not None and endpoint.element_id is not None
-    }
-    second_ids = {
-        endpoint.element_id
-        for endpoint in (second.source, second.target)
-        if endpoint is not None and endpoint.element_id is not None
-    }
-    return bool(first_ids & second_ids)
-
-
 def _bisect_first(items: list[tuple[float, float, float]], value: float) -> int:
     low = 0
     high = len(items)
@@ -353,24 +339,11 @@ def _build_segment_indexes(
     """把既有连接段建成按主轴排序的一维索引，供交叉计数快速过滤。
 
     返回 (vertical_index, horizontal_index)，每项为 (主轴坐标, 区间起, 区间止)。
-    与 connector 共享端点元素的连接不参与计数（语义与 _crossing 调用处的
-    _shares_bound_endpoint 过滤一致）。
+    严格内点交叉与 _crossing 一致；共享设备不豁免发生在别处的真实交叉。
     """
-    shared_ids = {
-        endpoint.element_id
-        for endpoint in (connector.source, connector.target)
-        if endpoint is not None and endpoint.element_id is not None
-    }
     vertical_index: list[tuple[float, float, float]] = []
     horizontal_index: list[tuple[float, float, float]] = []
     for other in existing:
-        other_ids = {
-            endpoint.element_id
-            for endpoint in (other.source, other.target)
-            if endpoint is not None and endpoint.element_id is not None
-        }
-        if shared_ids & other_ids:
-            continue
         for segment in _segments(other.points):
             if segment.horizontal:
                 horizontal_index.append(
@@ -661,8 +634,6 @@ def connector_crosses_existing(
         if other.type != "connector" or other.id == connector.id:
             continue
         if connector_ids is not None and other.id not in connector_ids:
-            continue
-        if _shares_bound_endpoint(connector, other):
             continue
         if any(
             _crossing(first, second) is not None
@@ -973,8 +944,6 @@ def analyze_diagram_quality(
     seen_crossings: set[tuple[str, str, float, float]] = set()
     for index, first in enumerate(connectors):
         for second in connectors[index + 1 :]:
-            if _shares_bound_endpoint(first, second):
-                continue
             for first_segment in _segments(first.points, first.id):
                 for second_segment in _segments(second.points, second.id):
                     point = _crossing(first_segment, second_segment)

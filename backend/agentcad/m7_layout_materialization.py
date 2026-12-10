@@ -64,6 +64,7 @@ from .auto_layout_identity import (
     plan_engineering_digest,
 )
 from .auto_layout_semantic import STEP_5, SemanticLayoutPlan
+from .drafting_geometry import detect_crossings
 from .m7_diagram_spec import SPEC_SCHEMA
 from .m7_layout_contract import (
     ADAPTER_TOPOLOGY_DIGEST_VERSION,
@@ -310,6 +311,7 @@ RECONCILED_IDENTITY_FIELDS: tuple[str, ...] = (
     "symbol_key",
     "system_id",
     "nominal_diameter",
+    "crossing_style",
 )
 RECONCILED_TEXT_FIELDS: tuple[str, ...] = (
     "text",
@@ -333,6 +335,7 @@ DIGEST_ROW_FIELDS: frozenset[str] = frozenset(
         "medium",
         "nominal_diameter",
         "flow_direction",
+        "crossing_style",
         "subject_element_id",
         "source",
         "target",
@@ -461,6 +464,7 @@ def document_rows(document: Document) -> tuple[dict[str, Any], ...]:
                     "label": "",
                     "text": "",
                     "nominal_diameter": element.nominal_diameter,
+                    "crossing_style": element.crossing_style,
                     "system_id": element.system_id,
                     "x": _quantize(element.points[0].x),
                     "y": _quantize(element.points[0].y),
@@ -694,6 +698,7 @@ def _plan_rows(plan: SemanticLayoutPlan) -> tuple[dict[str, Any], ...]:
                 "flow_direction": "forward"
                 if (connection.source_engineering_id, connection.target_engineering_id) in flow_pairs
                 else "none",
+                "crossing_style": "none",
                 "x": points[0][0],
                 "y": points[0][1],
                 "width": 0.0,
@@ -924,6 +929,7 @@ def _attachment_tap_rows(
                 "source": {"node_id": host_id, "port_id": resolution.resolved_port_id},
                 "target": {"node_id": fact.engineering_id, "port_id": land_port},
                 "flow_direction": "none",
+                "crossing_style": "none",
                 "x": _quantize(bound[0].x),
                 "y": _quantize(bound[0].y),
                 "width": 0.0,
@@ -941,15 +947,76 @@ def _attachment_tap_rows(
 
 
 
+def _apply_crossing_bridges(
+    operations: list[Operation],
+    rows: Sequence[Mapping[str, Any]],
+    systems: Sequence[tuple[str, str]],
+) -> tuple[Operation, ...]:
+    from .drafting_engine import DraftingEngine
+
+    elements = [
+        operation.element
+        for operation in operations
+        if isinstance(operation, AddElementOperation)
+    ]
+    preview = Document(
+        id="doc_m7_crossing_preview",
+        name="M7 crossing preview",
+        systems=[
+            SystemGroup(id=DEFAULT_SYSTEM_GROUP_ID, name="Default"),
+            *[
+                SystemGroup(id=system_id, name=name)
+                for system_id, name in systems
+                if system_id != DEFAULT_SYSTEM_GROUP_ID
+            ],
+        ],
+        elements=elements,
+    )
+    connectors = {element.id: element for element in elements if element.type == "connector"}
+    jump_ids: set[str] = set()
+    for crossing in detect_crossings(preview):
+        if crossing.at_junction_id or crossing.bridged_by:
+            continue
+        first = connectors[crossing.first_connector_id]
+        second = connectors[crossing.second_connector_id]
+        primary = min((first, second), key=DraftingEngine._connector_priority)
+        secondary = second if primary.id == first.id else first
+        jump_ids.add(secondary.id)
+    if not jump_ids:
+        return tuple(operations)
+    for row in rows:
+        if str(row["element_id"]) in jump_ids:
+            row["crossing_style"] = "jump"
+    return tuple(
+        operation.model_copy(
+            update={
+                "element": operation.element.model_copy(update={"crossing_style": "jump"})
+            }
+        )
+        if isinstance(operation, AddElementOperation)
+        and operation.element.id in jump_ids
+        and operation.element.type == "connector"
+        else operation
+        for operation in operations
+    )
+
+
 def _operations(
     rows: Sequence[Mapping[str, Any]],
     *,
     systems: Sequence[tuple[str, str]],
     origin_x: float,
     origin_y: float,
+    prior_uses=(),
 ) -> tuple[Operation, ...]:
     """The writer-ready operations, in the order the document will hold them."""
 
+    boundary_bindings = {}
+    for use in prior_uses:
+        peers = dict(use.boundary_peer_targets)
+        for role, engineering_id in use.boundary_element_ids:
+            peer = peers[role]
+            boundary_bindings[engineering_id] = (peer.document_id, peer.connection_id)
     operations: list[Operation] = [
         AddSystemOperation(system=SystemGroup(id=system_id, name=name))
         for system_id, name in systems
@@ -958,6 +1025,17 @@ def _operations(
         element_id = str(row["element_id"])
         system_id = str(row["system_id"])
         if row["kind"] == "symbol":
+            properties = {
+                "engineering_id": str(row["engineering_id"]),
+                "tag": str(row["tag"]),
+            }
+            engineering_id = str(row["engineering_id"])
+            if engineering_id in boundary_bindings:
+                target_document_id, connection_id = boundary_bindings[engineering_id]
+                properties.update(
+                    target_document_id=target_document_id,
+                    connection_id=connection_id,
+                )
             operations.append(
                 AddElementOperation(
                     element=SymbolElement(
@@ -976,10 +1054,7 @@ def _operations(
                         width=float(row["width"]),
                         height=float(row["height"]),
                         metadata={"engineering_id": str(row["engineering_id"])},
-                        properties={
-                            "engineering_id": str(row["engineering_id"]),
-                            "tag": str(row["tag"]),
-                        },
+                        properties=properties,
                     )
                 )
             )
@@ -1022,6 +1097,7 @@ def _operations(
                         medium=str(row["medium"]),
                         nominal_diameter=str(row.get("nominal_diameter", "")),
                         flow_direction=str(row["flow_direction"]),
+                        crossing_style=str(row.get("crossing_style", "none")),
                         metadata={"engineering_id": str(row["engineering_id"])},
                     )
                 )
@@ -1052,13 +1128,14 @@ def _operations(
                     )
                 )
             )
-    return tuple(operations)
+    return _apply_crossing_bridges(operations, rows, systems)
 
 
-def materialize_canonical_layout(
+def _materialize_layout(
     plan: SemanticLayoutPlan,
     *,
     document_id: str,
+    prior_uses=(),
 ) -> MaterializedLayout:
     """Phase 3: compile a finalized canonical layout into the production writer's input.
 
@@ -1095,7 +1172,7 @@ def materialize_canonical_layout(
         for fact in sorted(plan.engineering_systems, key=lambda item: item.system_id)
     )
     operations = _operations(
-        rows, systems=systems, origin_x=origin_x, origin_y=origin_y
+        rows, systems=systems, origin_x=origin_x, origin_y=origin_y, prior_uses=prior_uses
     )
     digest_rows = [_digest_row(row, origin_x, origin_y) for row in rows]
     digest = materialization_digest(
@@ -1131,6 +1208,23 @@ def materialize_canonical_layout(
         materialization_digest=digest,
         provenance_identities=tuple(sorted(provenance.items())),
     )
+
+
+def materialize_canonical_layout(
+    plan: SemanticLayoutPlan,
+    *,
+    document_id: str,
+) -> MaterializedLayout:
+    return _materialize_layout(plan, document_id=document_id)
+
+
+def materialize_canonical_layout_with_priors(
+    plan: SemanticLayoutPlan,
+    *,
+    document_id: str,
+    prior_uses,
+) -> MaterializedLayout:
+    return _materialize_layout(plan, document_id=document_id, prior_uses=prior_uses)
 
 
 def _digest_row(row: Mapping[str, Any], origin_x: float, origin_y: float) -> dict[str, Any]:

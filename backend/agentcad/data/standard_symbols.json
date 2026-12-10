@@ -733,6 +733,22 @@
           "medium": "process"
         },
         {
+          "id": "tap_pt",
+          "name": "压力取压口",
+          "x": 65,
+          "y": 0,
+          "direction": "bidirectional",
+          "medium": "instrument"
+        },
+        {
+          "id": "tap_level",
+          "name": "液位取压口",
+          "x": 0,
+          "y": 40,
+          "direction": "bidirectional",
+          "medium": "instrument"
+        },
+        {
           "id": "drain",
           "name": "底部排放",
           "x": 65,

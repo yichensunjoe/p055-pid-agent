@@ -1312,7 +1312,10 @@ def _diameter_annotation_rows(
         if not text:
             continue
         route = routes[connection.connection_id]
-        points = [(route["x"], route["y"]), *route["ordered_waypoints"]]
+        points = [
+            (route["x"], route["y"]),
+            *[tuple(point) for point in route["ordered_waypoints"]],
+        ]
         segments = sorted(
             zip(points, points[1:], strict=False),
             key=lambda segment: (

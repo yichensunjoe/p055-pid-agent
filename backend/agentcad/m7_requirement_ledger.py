@@ -744,6 +744,30 @@ def with_requirement_ledger(
                 },
             )
         )
+    for use in getattr(planned, "prior_uses", ()):
+        entries.append(
+            _entry(
+                source=f"工程先验 {use.pattern_id}",
+                kind="prior",
+                status="fulfilled",
+                reason="engineering_prior_expanded",
+                object_ids=list(use.expanded_engineering_ids),
+                evidence={
+                    "source": f"approved_engineering_prior:{use.pattern_id}",
+                    "pattern_id": use.pattern_id,
+                    "prior_fingerprint": use.fingerprint,
+                    "source_connection_id": use.source_connection_id,
+                    "boundary_peer_targets": {
+                        role: {
+                            "document_id": peer.document_id,
+                            "connection_id": peer.connection_id,
+                            "revision": peer.revision,
+                        }
+                        for role, peer in use.boundary_peer_targets
+                    },
+                },
+            )
+        )
     entries = list(_unique_ids(entries))
     completeness = planned.completeness
     if completeness == "complete" and any(row.status != "fulfilled" for row in entries):

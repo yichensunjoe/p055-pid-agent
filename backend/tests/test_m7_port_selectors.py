@@ -282,6 +282,24 @@ def test_no_port_question_is_ever_asked_of_the_model(client: TestClient, monkeyp
         )
 
 
+def test_a_lone_horizontal_vessel_inlet_still_requires_a_selector() -> None:
+    """Joint inference must not become a catalogue default for a single incident edge."""
+    snapshot = freeze_symbol_geometry(["horizontal_vessel"])
+    fact = snapshot.facts[0]
+    with pytest.raises(PortBindingError) as raised:
+        from agentcad.m7_endpoint_binding import bind_endpoint
+
+        bind_endpoint(
+            connection_id="cn_1",
+            role="target",
+            node_id="el_V_102",
+            fact=fact,
+            declared_port_id="",
+        )
+    assert raised.value.code == "ambiguous_port_binding"
+    assert raised.value.candidates == ("in", "top")
+
+
 def test_the_old_ambiguous_error_code_and_message_are_unchanged() -> None:
     """No-selector refusal: same code, same human message, same hard-fail semantics --
     the receipt rides alongside, it does not replace the error."""

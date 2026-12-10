@@ -196,7 +196,6 @@ class TypesafeSpecEditor(TypesafeDiagramSpecPlanner):
         problems = spec.problems()
         if problems:
             raise self._incoherent(problems)
-
         # The merged spec remints connection ids so they never collide with the base's
         # (delta cn_1/cn_2 become cn_2/cn_3 when the base already holds a cn_1). The
         # selector map downstream is keyed by the *planner's* connection ids, so the
@@ -210,6 +209,32 @@ class TypesafeSpecEditor(TypesafeDiagramSpecPlanner):
             else connection
             for connection in connections
         ]
+
+        from .engineering_priors import EngineeringPriorError, expand_engineering_priors
+        from .m7_text_planner import DiagramSpecPlanningError
+
+        try:
+            spec, prior_uses = expand_engineering_priors(
+                spec,
+                source=prompt,
+                registry=self.symbols,
+                connection_ids={
+                    connection.engineering_id
+                    for connection in connections
+                    if connection.chosen is not None
+                },
+                entity_ids={
+                    entity.engineering_id
+                    for entity in spec.entities
+                    if entity.tag in extract_tags(prompt)
+                },
+            )
+        except EngineeringPriorError as exc:
+            raise DiagramSpecPlanningError(exc.code, str(exc), status_code=422) from exc
+        notes.extend(
+            f"engineering_prior={use.pattern_id};fingerprint={use.fingerprint}"
+            for use in prior_uses
+        )
 
         resolved_count = len(spec.entities)
         attachment_gaps, attachment_receipts = self._attachment_ledger(spec)
@@ -241,6 +266,7 @@ class TypesafeSpecEditor(TypesafeDiagramSpecPlanner):
             undelivered=tuple(undelivered),
             catalog_gaps=tuple(catalog_gaps),
             attachment_gaps=attachment_gaps,
+            prior_uses=tuple(prior_uses),
         )
         return with_requirement_ledger(
             planned, source=prompt, base_spec=base_spec, symbols=self.symbols

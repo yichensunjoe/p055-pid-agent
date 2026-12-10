@@ -699,6 +699,28 @@ def test_a_recycle_successor_starts_after_every_rank_the_cycle_occupies() -> Non
     )
 
 
+def test_a_simple_reflux_cycle_is_ranked_along_its_process_edges() -> None:
+    """S2's four-node loop must not be ordered by incidental tag spelling."""
+    rows = system_rank_lanes(
+        ("el_E_101", "el_P_101", "el_P_102", "el_T_101", "el_V_102"),
+        (
+            ("el_P_101", "el_T_101"),
+            ("el_T_101", "el_E_101"),
+            ("el_E_101", "el_V_102"),
+            ("el_V_102", "el_P_102"),
+            ("el_P_102", "el_T_101"),
+        ),
+    )
+
+    assert rows == (
+        ("el_E_101", 1, 0),
+        ("el_P_101", 0, 0),
+        ("el_P_102", 3, 0),
+        ("el_T_101", 4, 0),
+        ("el_V_102", 2, 0),
+    )
+
+
 def test_long_semantic_labels_use_multiline_boxes_without_overlap() -> None:
     plan = annotated_fixture_a()
     labels = {

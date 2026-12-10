@@ -367,18 +367,6 @@ def _crossing(first: Point, second: Point, third: Point, fourth: Point) -> Point
     return Point(x=x, y=y)
 
 
-def _shares_endpoint(left: ConnectorElement, right: ConnectorElement) -> bool:
-    left_ids = {
-        endpoint.element_id
-        for endpoint in (left.source, left.target)
-        if endpoint and endpoint.element_id
-    }
-    return any(
-        endpoint and endpoint.element_id in left_ids
-        for endpoint in (right.source, right.target)
-    )
-
-
 def _segment_cells(record: _SegmentRecord, cell_size: float) -> set[tuple[int, int]]:
     x1 = floor(min(record.first.x, record.second.x) / cell_size)
     x2 = floor(max(record.first.x, record.second.x) / cell_size)
@@ -413,7 +401,7 @@ def _render_jumps(connectors: list[ConnectorElement], background: str, cell_size
             if candidate_index == record_index:
                 continue
             other = records[candidate_index]
-            if other.connector.id == connector.id or _shares_endpoint(connector, other.connector):
+            if other.connector.id == connector.id:
                 continue
             point = _crossing(record.first, record.second, other.first, other.second)
             if point is None or (point.x, point.y) in seen_points:

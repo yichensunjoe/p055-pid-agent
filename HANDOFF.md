@@ -9,7 +9,7 @@
 - **审查**：独立 reviewer 初报 0 Critical + 9 Important，命名空间/词法、id 语义、嵌套冲突、CSS、tspan、viewport、资源上限与读失败隔离均以 RED→GREEN 关闭；4 项 Minor 延期记录，未混入本轮。
 - **已验证**：最终后端全量 **2392 passed / 0 failed**；M6 关联 **238 passed**；前端 185、双 build、secrets、浏览器 **88+1**、shared **9/9**、Ruff、diff-check、质量 **9/9**、M5 dev **24/24**、acceptance **72/72**、scale **5/5**、coverage 与冻结身份通过。
 - **现场与边界**：现场库 **schema v17、integrity ok、148 图**，HTTP 健康；未写现场数据。21 份已恢复原件的错误页备份在 `/tmp/e001-wikimedia-invalid-svg-backup-20261210`，其余 10 份错误页仍在原语料路径，仅本机。
-- **交付状态**：实现位于 `.freebuff/worktrees/phase4b-svg-ingestion`，未 commit、未 push、未部署；停在 Phase 4B，待 Owner 审阅并明确授权后再决定是否提交，不提前进入 Phase 4C。
+- **交付状态**：实现 `c924f55` 已快进合入并推送 `origin/main`，CI run `48513264098` **4/4 全绿**。备份 `data/backups/pid-agent-pre-phase4b-20261210-214116.pidbak`（原生格式与 SQLite payload 均验证）后部署，PID `83316`；健康、148 图、v17、integrity ok、历史 SVG 与部署前逐字节一致。停在 Phase 4B，不提前进入 Phase 4C。
 
 ## 上一状态（2026-12-10 —— S2/S6 清零与 Phase 4A 可审查工程先验库完成）
 
@@ -197,7 +197,7 @@ DSH 自动启动使用本目录的 `.venv/bin/pid-agent`。旧入口的解释器
 - 33 份真实输入 22 份入队，10 HTML + 1 DTD 明示拒绝；报告双跑一致，微标签仅 2 条，不宣称全语料精度。
 - 独立审查 9 项 Important 全部 RED→GREEN，4 项 Minor 延期；M6 关联 238 项通过。
 - 前端 185、浏览器 88+1、shared 9、质量 9/9、M5 24/72/5、coverage/身份通过；最终后端全量 **2392 passed / 0 failed**。
-- 现场 v17、integrity ok、148 图；实现留在隔离 worktree，未提交/推送/部署，待 Owner 审阅。
+- 现场 v17、integrity ok、148 图；`c924f55` 已推送，CI `48513264098` 4/4 全绿；备份后部署 PID `83316`，历史 SVG 字节一致。
 
 ### 2026-12-10 · S2/S6 清零与 Phase 4A 工程先验库完成
 

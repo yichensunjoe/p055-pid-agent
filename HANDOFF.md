@@ -9,7 +9,7 @@
 - **审查**：独立 reviewer 初报 **1 Critical + 5 Important**（S2/S6 无问题），全部 RED→GREEN 关闭；两项 Minor 延期：独立审批状态核验与额外覆盖增强，未混入本轮。
 - **验证**：后端全量 **2333 passed / 0 failed**；前端 185、production/E2E build、浏览器 **88+1**、shared **9/9**、secrets、Ruff、diff-check 通过；质量门 **9/9**、M5 dev **24/24**、acceptance **72/72**、scale **5/5**、冻结身份复算通过。
 - **现场与边界**：真实泵模板与 OPC 提交、三格式读回、undo/redo 通过；现场库 **schema v17、integrity ok、148 图**，未写现场数据。
-- **交付状态**：当前在唯一 `main` 工作树，**未提交、未推送、未部署**。下一阶段为 **Phase 4B：矢量 SVG 的 M6 治理化摄取**。
+- **交付状态**：`6636770` 与基线补充 `1462301` 已推送 `origin/main`；CI run `48490972320` **4/4 全绿**。现场库备份 `data/backups/pid-agent-pre-phase4a-20261210.db` 后已重启部署，PID `35164`，健康、148 图与历史 SVG 复核通过。下一阶段为 **Phase 4B：矢量 SVG 的 M6 治理化摄取**。
 
 ## 上一状态（2026-12-04 —— Phase 3 PIDQA 生成→独立读回→问答核验→有界局部修复完成）
 
@@ -189,7 +189,7 @@ DSH 自动启动使用本目录的 `.venv/bin/pid-agent`。旧入口的解释器
 - OPC 以真实对端 Document/revision/反向连接闭环，材料化写入本地属性且保留原冻结签名；真实泵/OPC 提交与 undo/redo 通过。
 - 独立 reviewer 的 **1 Critical + 5 Important** 全部 RED→GREEN 关闭；两项 Minor 延期记录。
 - 后端 **2333 passed**，前端 185、浏览器 88+1、shared 9、质量 9/9、M5 dev/72/scale 与冻结身份全通过。
-- 现场 **v17 / integrity ok / 148 图**；当前未提交未推送，下一步 Phase 4B 矢量 SVG 的 M6 摄取。
+- 现场 **v17 / integrity ok / 148 图**；`6636770` 与 `1462301` 已推送，CI run `48490972320` **4/4 全绿**；备份后部署 PID `35164`，健康与历史 SVG 通过，下一步 Phase 4B。
 
 ### 2026-12-04 · Phase 3 独立读回与有界视觉修复完成
 

@@ -15,35 +15,35 @@
   },
   "provider": {
     "kind": "local_mock",
-    "base_url": "http://127.0.0.1:53275",
+    "base_url": "http://127.0.0.1:56481",
     "real_provider_called": false
   },
   "metrics": {
     "scenario_count": 6,
     "requirements": {
-      "covered": 28,
+      "covered": 35,
       "total": 35,
-      "coverage_ratio": 0.8
+      "coverage_ratio": 1.0
     },
     "false_complete_count": 0,
-    "silent_omission_count": 7,
+    "silent_omission_count": 0,
     "first_pass": {
       "evaluated": 4,
-      "succeeded": 3,
-      "success_rate": 0.75
+      "succeeded": 4,
+      "success_rate": 1.0
     },
     "repair": {
-      "evaluated": 5,
-      "succeeded": 5,
+      "evaluated": 6,
+      "succeeded": 6,
       "success_rate": 1.0,
       "scope": "deterministic_annotation_overlap"
     },
     "manual_correction_count": 0,
-    "zero_touch_pass_rate": 0.6666666666666666,
+    "zero_touch_pass_rate": 1.0,
     "readback_qa_accuracy": 1.0,
-    "readback_question_count": 78,
-    "readback_correct_questions": 78,
-    "manual_adjustment_ops": 2
+    "readback_question_count": 107,
+    "readback_correct_questions": 107,
+    "manual_adjustment_ops": 0
   },
   "replay_summary": {
     "scenarios": 6,
@@ -56,7 +56,7 @@
       "steps": [
         {
           "http": 200,
-          "wall_ms": 48.9,
+          "wall_ms": 147.9,
           "requirements": [
             {
               "requirement_id": "req_a109c3e6888a65f5cd48",
@@ -139,7 +139,7 @@
           "outcome": "committed",
           "revision": 1,
           "completeness": "complete",
-          "latency_ms": 9.16,
+          "latency_ms": 21.46,
           "judgment_count": 2,
           "spec_digest": "7b32b18811d38ef2",
           "entities": [
@@ -242,8 +242,8 @@
       "title": "塔顶冷凝回流系统",
       "steps": [
         {
-          "http": 422,
-          "wall_ms": 17.0,
+          "http": 200,
+          "wall_ms": 133.0,
           "requirements": [
             {
               "requirement_id": "req_b7bbead15e03728643d5",
@@ -353,7 +353,7 @@
               }
             },
             {
-              "requirement_id": "req_400cc6799e8f7cea1dd4",
+              "requirement_id": "req_bae15a776ccd40bf8b8f",
               "source_requirement": "把 P-101 接到 T-101 的原料进料口",
               "kind": "connect",
               "status": "fulfilled",
@@ -372,12 +372,14 @@
                   ]
                 ],
                 "delivered": true,
-                "source_port_id": "",
-                "target_port_id": ""
+                "source_port_id": "discharge",
+                "target_port_id": "feed",
+                "source_port_resolution": "inferred_unique",
+                "target_port_resolution": "selected"
               }
             },
             {
-              "requirement_id": "req_e3f647d623232460fea9",
+              "requirement_id": "req_170764dcca9739975910",
               "source_requirement": "把 T-101 的塔顶气相出口接到 E-101 的工艺入口",
               "kind": "connect",
               "status": "fulfilled",
@@ -396,12 +398,14 @@
                   ]
                 ],
                 "delivered": true,
-                "source_port_id": "",
-                "target_port_id": ""
+                "source_port_id": "overhead",
+                "target_port_id": "process_in",
+                "source_port_resolution": "selected",
+                "target_port_resolution": "selected"
               }
             },
             {
-              "requirement_id": "req_2ed49fbca62d8039b01f",
+              "requirement_id": "req_d02c78acc9a700e4b695",
               "source_requirement": "把 E-101 的工艺出口接到 V-102",
               "kind": "connect",
               "status": "fulfilled",
@@ -420,12 +424,14 @@
                   ]
                 ],
                 "delivered": true,
-                "source_port_id": "",
-                "target_port_id": ""
+                "source_port_id": "process_out",
+                "target_port_id": "in",
+                "source_port_resolution": "selected",
+                "target_port_resolution": "inferred_unique"
               }
             },
             {
-              "requirement_id": "req_7acd87ac6bbd9585a9b3",
+              "requirement_id": "req_11389ba507c659eb3f75",
               "source_requirement": "把 V-102 接到 P-102",
               "kind": "connect",
               "status": "fulfilled",
@@ -444,12 +450,14 @@
                   ]
                 ],
                 "delivered": true,
-                "source_port_id": "",
-                "target_port_id": ""
+                "source_port_id": "out",
+                "target_port_id": "suction",
+                "source_port_resolution": "inferred_unique",
+                "target_port_resolution": "inferred_unique"
               }
             },
             {
-              "requirement_id": "req_2a0a0877167bac837678",
+              "requirement_id": "req_c855b7486f8a6eb2fe7e",
               "source_requirement": "把 P-102 接到 T-101 的回流入口",
               "kind": "connect",
               "status": "fulfilled",
@@ -468,138 +476,146 @@
                   ]
                 ],
                 "delivered": true,
-                "source_port_id": "",
-                "target_port_id": ""
+                "source_port_id": "discharge",
+                "target_port_id": "reflux",
+                "source_port_resolution": "inferred_unique",
+                "target_port_resolution": "selected"
               }
+            }
+          ],
+          "outcome": "committed",
+          "revision": 1,
+          "completeness": "complete",
+          "latency_ms": 9.6,
+          "judgment_count": 4,
+          "spec_digest": "1624ebfd9bef2839",
+          "entities": [
+            {
+              "tag": "P-101",
+              "kind": "equipment",
+              "symbol_key": "centrifugal_pump",
+              "equipment_class": "泵",
+              "instrument_type": ""
             },
             {
-              "requirement_id": "req_5aa9c21bdb16995476ec",
-              "source_requirement": "把 E-101 的工艺出口接到 V-102",
-              "kind": "port",
-              "status": "needs_confirmation",
-              "reason_code": "port_ambiguity",
-              "object_ids": [],
-              "evidence": {
-                "element_tag": "V-102",
-                "connection_id": "",
-                "element_id": "",
-                "role": "target",
-                "reason": "missing_selector",
-                "candidates": [
-                  "in",
-                  "top"
-                ]
-              }
-            }
-          ],
-          "outcome": "422:port_ambiguity",
-          "completeness": "partial",
-          "skipped": [],
-          "undelivered": [],
-          "catalog_gaps": [],
-          "port_ambiguities": [
+              "tag": "T-101",
+              "kind": "equipment",
+              "symbol_key": "fractionation_column",
+              "equipment_class": "容器",
+              "instrument_type": ""
+            },
             {
-              "code": "port_ambiguity",
-              "reason": "missing_selector",
-              "source_requirement": "把 E-101 的工艺出口接到 V-102",
-              "role": "target",
-              "element_tag": "V-102",
+              "tag": "E-101",
+              "kind": "equipment",
+              "symbol_key": "condenser",
+              "equipment_class": "换热设备",
+              "instrument_type": ""
+            },
+            {
+              "tag": "V-102",
+              "kind": "equipment",
               "symbol_key": "horizontal_vessel",
-              "selector": null,
-              "candidates": [
-                {
-                  "port_id": "in",
-                  "name": "入口",
-                  "direction": "in",
-                  "medium": "process",
-                  "side": "left",
-                  "selectors": [
-                    "in",
-                    "入",
-                    "入口",
-                    "吸入",
-                    "吸入口",
-                    "大端",
-                    "左侧",
-                    "左端",
-                    "左边",
-                    "来料",
-                    "进口",
-                    "进料",
-                    "进料口"
-                  ]
-                },
-                {
-                  "port_id": "top",
-                  "name": "顶部接口",
-                  "direction": "bidirectional",
-                  "medium": "process",
-                  "side": "top",
-                  "selectors": [
-                    "top",
-                    "上端",
-                    "上面",
-                    "塔顶",
-                    "顶上",
-                    "顶部",
-                    "顶部接",
-                    "顶部管口"
-                  ]
-                }
-              ],
-              "port_selector_contract_version": "m7-port-selector/1"
+              "equipment_class": "容器",
+              "instrument_type": ""
+            },
+            {
+              "tag": "P-102",
+              "kind": "equipment",
+              "symbol_key": "centrifugal_pump",
+              "equipment_class": "泵",
+              "instrument_type": ""
             }
           ],
+          "connections": [
+            {
+              "source": "P-101",
+              "target": "T-101",
+              "medium": ""
+            },
+            {
+              "source": "T-101",
+              "target": "E-101",
+              "medium": ""
+            },
+            {
+              "source": "E-101",
+              "target": "V-102",
+              "medium": ""
+            },
+            {
+              "source": "V-102",
+              "target": "P-102",
+              "medium": ""
+            },
+            {
+              "source": "P-102",
+              "target": "T-101",
+              "medium": ""
+            }
+          ],
+          "undelivered": [],
+          "skipped": [],
+          "unknown_tags": [],
+          "catalog_gaps": [],
+          "port_ambiguities": 0,
+          "model": "mock-systemone",
+          "quality": {
+            "score": 99.75,
+            "passed": true,
+            "target_score": 95.0,
+            "blocker_count": 0,
+            "issue_codes": [],
+            "engine_version": 3,
+            "revision": 1
+          },
           "kind": "plan",
           "sentence": "添加一台进料泵 P-101，添加一个精馏塔 T-101，添加一个冷凝器 E-101，添加一个回流罐 V-102，添加一台回流泵 P-102，把 P-101 接到 T-101 的原料进料口，把 T-101 的塔顶气相出口接到 E-101 的工艺入口，把 E-101 的工艺出口接到 V-102，把 V-102 接到 P-102，把 P-102 接到 T-101 的回流入口"
         }
       ],
       "semantic_check": {
-        "tags_ok": false,
-        "connections_ok": false,
-        "reason": "no committed step"
+        "tags_ok": true,
+        "connections_ok": true,
+        "tags_missing": [],
+        "connections_missing": [],
+        "source": "committed_document_readback"
       },
       "readback": {
-        "passed": false,
+        "passed": true,
         "engineering_error_count": 0,
-        "total_questions": 0,
-        "correct_questions": 0,
-        "qa_accuracy": 0.0,
-        "manual_adjustment_ops": 1,
+        "total_questions": 29,
+        "correct_questions": 29,
+        "qa_accuracy": 1.0,
+        "manual_adjustment_ops": 0,
         "issue_codes": [],
         "finding_reasons": [],
         "incorrect_questions": []
       },
       "repair": {
-        "evaluated": false,
-        "success": null
+        "evaluated": true,
+        "success": true,
+        "injected": true,
+        "new_error_codes": [],
+        "topology_unchanged": true,
+        "reason": ""
       },
       "manual_correction_count": 0,
       "completion": {
         "scenario_id": "S2",
         "requirements": {
-          "covered": 3,
+          "covered": 10,
           "total": 10,
-          "coverage_ratio": 0.3
+          "coverage_ratio": 1.0
         },
         "false_complete": false,
-        "silent_omissions": [
-          "tag:P-101",
-          "tag:T-101",
-          "tag:P-102",
-          "connection:P-101->T-101",
-          "connection:T-101->E-101",
-          "connection:V-102->P-102",
-          "connection:P-102->T-101"
-        ],
-        "first_pass_success": false,
-        "repair_success": null,
+        "silent_omissions": [],
+        "first_pass_success": true,
+        "repair_success": true,
         "manual_correction_count": 0,
-        "zero_touch_passed": false,
-        "readback_qa_accuracy": 0.0,
-        "readback_question_count": 0,
-        "readback_correct_questions": 0,
-        "manual_adjustment_ops": 1
+        "zero_touch_passed": true,
+        "readback_qa_accuracy": 1.0,
+        "readback_question_count": 29,
+        "readback_correct_questions": 29,
+        "manual_adjustment_ops": 0
       },
       "replay": {
         "digest_match": true,
@@ -615,7 +631,7 @@
       "steps": [
         {
           "http": 200,
-          "wall_ms": 37.8,
+          "wall_ms": 142.6,
           "requirements": [
             {
               "requirement_id": "req_73856ae09c9c95483ffe",
@@ -774,7 +790,7 @@
           "outcome": "committed",
           "revision": 1,
           "completeness": "complete",
-          "latency_ms": 3.89,
+          "latency_ms": 9.8,
           "judgment_count": 3,
           "spec_digest": "db4c8535d07f9ee4",
           "entities": [
@@ -879,7 +895,7 @@
       "steps": [
         {
           "http": 200,
-          "wall_ms": 35.5,
+          "wall_ms": 89.6,
           "requirements": [
             {
               "requirement_id": "req_a109c3e6888a65f5cd48",
@@ -1035,7 +1051,7 @@
           "outcome": "committed",
           "revision": 1,
           "completeness": "complete",
-          "latency_ms": 3.76,
+          "latency_ms": 8.3,
           "judgment_count": 3,
           "spec_digest": "c6c331e4ca2260ea",
           "entities": [
@@ -1146,7 +1162,7 @@
       "steps": [
         {
           "http": 200,
-          "wall_ms": 62.0,
+          "wall_ms": 99.1,
           "requirements": [
             {
               "requirement_id": "req_a109c3e6888a65f5cd48",
@@ -1341,7 +1357,7 @@
           "outcome": "committed",
           "revision": 1,
           "completeness": "complete",
-          "latency_ms": 3.94,
+          "latency_ms": 7.77,
           "judgment_count": 4,
           "spec_digest": "c155a5bcec281a91",
           "entities": [
@@ -1411,7 +1427,7 @@
         },
         {
           "http": 200,
-          "wall_ms": 51.2,
+          "wall_ms": 133.2,
           "requirements": [
             {
               "requirement_id": "req_bb6fc620396196913132",
@@ -1432,7 +1448,7 @@
           "outcome": "committed",
           "revision": 2,
           "completeness": "complete",
-          "latency_ms": 3.8,
+          "latency_ms": 8.7,
           "judgment_count": 1,
           "spec_digest": "974a9ea30e7670b2",
           "entities": [
@@ -1560,7 +1576,7 @@
       "steps": [
         {
           "http": 200,
-          "wall_ms": 37.0,
+          "wall_ms": 83.4,
           "requirements": [
             {
               "requirement_id": "req_b7bbead15e03728643d5",
@@ -1636,7 +1652,7 @@
           "outcome": "committed",
           "revision": 1,
           "completeness": "complete",
-          "latency_ms": 3.89,
+          "latency_ms": 7.7,
           "judgment_count": 2,
           "spec_digest": "08e99c0dc7bb1aca",
           "entities": [
@@ -1682,7 +1698,7 @@
         },
         {
           "http": 200,
-          "wall_ms": 49.6,
+          "wall_ms": 111.2,
           "requirements": [
             {
               "requirement_id": "req_7bc1ccc951235ed18bde",
@@ -1822,7 +1838,7 @@
         },
         {
           "http": 200,
-          "wall_ms": 57.3,
+          "wall_ms": 162.8,
           "requirements": [
             {
               "requirement_id": "req_78a85eb9330de3f4392b",
@@ -1880,7 +1896,7 @@
           "outcome": "committed",
           "revision": 3,
           "completeness": "complete",
-          "latency_ms": 3.87,
+          "latency_ms": 7.2,
           "judgment_count": 1,
           "spec_digest": "1758adeffbfd0f62",
           "entities": [
@@ -1962,16 +1978,14 @@
         "source": "committed_document_readback"
       },
       "readback": {
-        "passed": false,
+        "passed": true,
         "engineering_error_count": 0,
         "total_questions": 24,
         "correct_questions": 24,
         "qa_accuracy": 1.0,
-        "manual_adjustment_ops": 1,
+        "manual_adjustment_ops": 0,
         "issue_codes": [],
-        "finding_reasons": [
-          "UNBRIDGED_CROSSING"
-        ],
+        "finding_reasons": [],
         "incorrect_questions": []
       },
       "repair": {
@@ -1995,11 +2009,11 @@
         "first_pass_success": null,
         "repair_success": true,
         "manual_correction_count": 0,
-        "zero_touch_passed": false,
+        "zero_touch_passed": true,
         "readback_qa_accuracy": 1.0,
         "readback_question_count": 24,
         "readback_correct_questions": 24,
-        "manual_adjustment_ops": 1
+        "manual_adjustment_ops": 0
       },
       "replay": {
         "digest_match": true,
@@ -2011,8 +2025,8 @@
     }
   ],
   "provenance": {
-    "git_rev_parse_HEAD": "1099af92ea9295ad793525364a905f5d07721f04",
-    "git_status_porcelain_before_evidence": "M backend/agentcad/a6_completion.py\n M backend/agentcad/dxf_core.py\n M backend/agentcad/dxf_render.py\n M backend/agentcad/engineering_ir.py\n M backend/agentcad/model_acceptance.py\n M backend/agentcad/repair_orchestrator.py\n M backend/agentcad/svg.py\n M backend/tests/test_a6_completion.py\n M backend/tests/test_model_acceptance.py\n M pyproject.toml\n M reports/a6-completion-baseline.json\n M reports/a6_completion_benchmark.py\n?? backend/agentcad/pidqa_verifier.py\n?? backend/agentcad/readback_verifier.py\n?? backend/agentcad/visual_readback_judge.py\n?? backend/tests/test_pidqa_verifier.py\n?? backend/tests/test_readback_verifier.py\n?? backend/tests/test_visual_readback_judge.py\n?? backend/tests/test_visual_readback_repair.py\n?? docs/superpowers/plans/2026-12-03-phase3-readback-qa.md\n?? reports/readback-qa-baseline.json",
+    "git_rev_parse_HEAD": "8c591e83c555f5e056d9ac086c52f448941b24a9",
+    "git_status_porcelain_before_evidence": "M backend/agentcad/auto_layout_geometry.py\n M backend/agentcad/auto_layout_semantic.py\n M backend/agentcad/data/standard_symbols.json\n M backend/agentcad/diagram_quality.py\n M backend/agentcad/drafting_geometry.py\n M backend/agentcad/layout_bands.py\n M backend/agentcad/m7_endpoint_binding.py\n M backend/agentcad/m7_layout_contract.py\n M backend/agentcad/m7_layout_materialization.py\n M backend/agentcad/m7_requirement_ledger.py\n M backend/agentcad/m7_text_edit.py\n M backend/agentcad/m7_text_planner.py\n M backend/agentcad/svg.py\n M backend/tests/test_m7_port_selectors.py\n M backend/tests/test_m7_step3_geometry.py\n M backend/tests/test_m7_text_planner.py\n M backend/tests/test_visual_readback_repair.py\n M docs/m7-2-deterministic-layout.md\n M reports/a6-completion-baseline.json\n M reports/readback-qa-baseline.json\n?? backend/agentcad/data/engineering_priors/\n?? backend/agentcad/engineering_priors.py\n?? backend/agentcad/prior_distillation.py\n?? backend/tests/test_engineering_priors.py\n?? docs/superpowers/plans/2026-12-10-phase4a-engineering-priors.md\n?? scripts/distill_pid_patterns.py",
     "server_code_root": "/Users/joe/ai/Astra/引擎区/E001-流程图引擎",
     "python_executable": "/Users/joe/ai/Astra/引擎区/E001-流程图引擎/.venv/bin/python"
   }

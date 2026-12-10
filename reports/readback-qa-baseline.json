@@ -17,11 +17,11 @@
     "real_provider_called": false
   },
   "metrics": {
-    "zero_touch_pass_rate": 0.6666666666666666,
+    "zero_touch_pass_rate": 1.0,
     "readback_qa_accuracy": 1.0,
-    "readback_question_count": 78,
-    "readback_correct_questions": 78,
-    "manual_adjustment_ops": 2
+    "readback_question_count": 107,
+    "readback_correct_questions": 107,
+    "manual_adjustment_ops": 0
   },
   "scenarios": [
     {
@@ -41,14 +41,14 @@
     },
     {
       "scenario": "S2",
-      "zero_touch_passed": false,
+      "zero_touch_passed": true,
       "readback": {
-        "passed": false,
+        "passed": true,
         "engineering_error_count": 0,
-        "total_questions": 0,
-        "correct_questions": 0,
-        "qa_accuracy": 0.0,
-        "manual_adjustment_ops": 1,
+        "total_questions": 29,
+        "correct_questions": 29,
+        "qa_accuracy": 1.0,
+        "manual_adjustment_ops": 0,
         "issue_codes": [],
         "finding_reasons": [],
         "incorrect_questions": []
@@ -101,18 +101,16 @@
     },
     {
       "scenario": "S6",
-      "zero_touch_passed": false,
+      "zero_touch_passed": true,
       "readback": {
-        "passed": false,
+        "passed": true,
         "engineering_error_count": 0,
         "total_questions": 24,
         "correct_questions": 24,
         "qa_accuracy": 1.0,
-        "manual_adjustment_ops": 1,
+        "manual_adjustment_ops": 0,
         "issue_codes": [],
-        "finding_reasons": [
-          "UNBRIDGED_CROSSING"
-        ],
+        "finding_reasons": [],
         "incorrect_questions": []
       }
     }

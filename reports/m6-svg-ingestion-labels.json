@@ -1,0 +1,35 @@
+{
+  "schema": "pid-agent.m6-svg-ingestion-labels",
+  "version": 1,
+  "review_scope": "Two hand-checked geometry anchors and their two text bindings in one public SVG; not a corpus-wide gold standard.",
+  "samples": [
+    {
+      "file": "Pump with tank pid en.svg",
+      "sha256": "ee186d73483f530ea38007d903c2dec6460fc88b8227f4b8631dbd0d722417be",
+      "clusters": [
+        {
+          "cluster_id": "vessel",
+          "required_element_refs": ["p_Vessel"],
+          "forbidden_element_refs": ["path1350"]
+        },
+        {
+          "cluster_id": "pump",
+          "required_element_refs": ["path1350"],
+          "forbidden_element_refs": ["p_Vessel"]
+        }
+      ],
+      "text_bindings": [
+        {
+          "text_ref": "text1865",
+          "text": "T001",
+          "cluster_id": "vessel"
+        },
+        {
+          "text_ref": "text1895",
+          "text": "P001",
+          "cluster_id": "pump"
+        }
+      ]
+    }
+  ]
+}

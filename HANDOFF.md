@@ -2,7 +2,16 @@
 
 > 交接文档：每次开新会话先读本文件。更新规则见 `AGENTS.md`「HANDOFF 交接规则」。
 
-## 当前状态（2026-12-10 —— S2/S6 清零与 Phase 4A 可审查工程先验库完成）
+## 当前状态（2026-12-10 —— Phase 4B 矢量 SVG 的 M6 治理化摄取完成）
+
+- **Phase 4B**：新增 `svg_vector.py` 与 `m6_svg_adapter.py`，确定性解析安全 XML、仿射变换、路径、文字和本地 `<use>`；空间聚类、唯一位号绑定和方向+端点双证据连接全部复用 M6 八层链。未确认前只产 `proposed` 候选，原生 confirm→compile→apply-v2→revert 与审计通过；无 schema 迁移、新写面或第二 writer。
+- **真实评测**：`reports/m6-svg-ingestion-eval.json` 覆盖 33 份输入，**22 份入队、10 份 HTML 错误页、1 份 DTD 安全拒绝**；84 簇、4 个位号文本全部唯一绑定。报告双跑字节一致，SHA-256 `431da10f2d9c3279a9ca7b48b1cfa6894089b2947f7fe188408181458ecf501f`；两条容器/泵微标签均 2/2，但不外推为全语料识别精度或 M6 Final Acceptance。
+- **审查**：独立 reviewer 初报 0 Critical + 9 Important，命名空间/词法、id 语义、嵌套冲突、CSS、tspan、viewport、资源上限与读失败隔离均以 RED→GREEN 关闭；4 项 Minor 延期记录，未混入本轮。
+- **已验证**：最终后端全量 **2392 passed / 0 failed**；M6 关联 **238 passed**；前端 185、双 build、secrets、浏览器 **88+1**、shared **9/9**、Ruff、diff-check、质量 **9/9**、M5 dev **24/24**、acceptance **72/72**、scale **5/5**、coverage 与冻结身份通过。
+- **现场与边界**：现场库 **schema v17、integrity ok、148 图**，HTTP 健康；未写现场数据。21 份已恢复原件的错误页备份在 `/tmp/e001-wikimedia-invalid-svg-backup-20261210`，其余 10 份错误页仍在原语料路径，仅本机。
+- **交付状态**：实现位于 `.freebuff/worktrees/phase4b-svg-ingestion`，未 commit、未 push、未部署；停在 Phase 4B，待 Owner 审阅并明确授权后再决定是否提交，不提前进入 Phase 4C。
+
+## 上一状态（2026-12-10 —— S2/S6 清零与 Phase 4A 可审查工程先验库完成）
 
 - **S2/S6**：S2 以唯一联合端口分配 + 简单 SCC 真实边排序解决；S6 同设备不同端口交叉在检测、质量、材料化与 SVG 全链修复。冻结 S1–S6 **35/35 需求、107/107 QA、zero-touch 6/6、首稿 4/4、manual ops 0**。
 - **Phase 4A**：版本化五类工程先验带指纹、显式触发、edit 限定 delta/点名宿主；`kind="prior"` 记录来源。CLI 只读蒸馏仅产 `candidate_draft`，禁止覆盖输入 SQLite；OPC 核验真实对端 Document/revision/反向连接并写入本地属性，原 `materialize_canonical_layout` 冻结签名不变。
@@ -181,6 +190,14 @@ DSH 自动启动使用本目录的 `.venv/bin/pid-agent`。旧入口的解释器
 - **下一步（外部恢复条件）**：B2/B3/B4/B5/C1/C2/C3/C4/C5 与 D1–D5 已关闭，C6 与 C7 无法由本地 mock 或文档操作完成。恢复 C6 需要明确的真实 provider 调用授权及目标 endpoint/model/凭据；恢复 C7 需要真实工程师、真实项目试点、外部意见与人工批准，A6 人工 usability 仍需 Owner 评价。B4 首版仅覆盖单条水平/垂直管段；S2 端口角色默认不得猜测。冻结语料与历史 DI-1 证据不得改写，Linux/远端验收另行验证。
 
 ## 近期轮次
+
+### 2026-12-10 · Phase 4B 矢量 SVG 的 M6 治理化摄取
+
+- 完成安全 SVG 解析、空间/文字候选、方向连接和 M6 confirm→apply→revert；未确认目标保持原 revision。
+- 33 份真实输入 22 份入队，10 HTML + 1 DTD 明示拒绝；报告双跑一致，微标签仅 2 条，不宣称全语料精度。
+- 独立审查 9 项 Important 全部 RED→GREEN，4 项 Minor 延期；M6 关联 238 项通过。
+- 前端 185、浏览器 88+1、shared 9、质量 9/9、M5 24/72/5、coverage/身份通过；最终后端全量 **2392 passed / 0 failed**。
+- 现场 v17、integrity ok、148 图；实现留在隔离 worktree，未提交/推送/部署，待 Owner 审阅。
 
 ### 2026-12-10 · S2/S6 清零与 Phase 4A 工程先验库完成
 

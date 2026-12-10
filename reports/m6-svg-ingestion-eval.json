@@ -1,0 +1,1353 @@
+{
+  "bound_text_count": 4,
+  "cluster_count": 84,
+  "ingestion_error_count": 0,
+  "invalid_source_count": 11,
+  "notes": [
+    "All candidates remain proposed until human confirmation; every evaluation target stays at revision 0.",
+    "Invalid downloads and non-P&ID SVGs remain explicit per-file inputs, never silent exclusions.",
+    "Reviewed precision is limited to the named micro-label denominators and is not corpus-wide calibrated accuracy.",
+    "Research inputs are never promoted to golden corpus material."
+  ],
+  "parse_success_rate": 0.6666666666666666,
+  "results": [
+    {
+      "bound_text_count": 0,
+      "cluster_count": 1,
+      "counts": {
+        "annotation_role": 0,
+        "candidates": 1,
+        "connection_relationship": 0,
+        "equipment_tag": 0,
+        "symbol_class": 0,
+        "unresolved": 1
+      },
+      "engineering_write_performed": false,
+      "error_code": "",
+      "extraction_digest": "f44bdc77fc8f381395faaf4494217c07508dc399512d23392f201c6917dc9e9b",
+      "file": "Batch reactor STR.svg",
+      "parser_issues": [],
+      "sha256": "cf3f73196ae2d0a42b28a4fd50968d25a809d596839f1a1a12cb294caaf9e116",
+      "status": "ingested",
+      "tag_text_count": 0,
+      "target_revision": 0,
+      "unresolved_ids": [
+        "path6677"
+      ],
+      "unresolved_reasons": {
+        "out_of_catalog": 1
+      }
+    },
+    {
+      "bound_text_count": 0,
+      "cluster_count": 1,
+      "counts": {
+        "annotation_role": 0,
+        "candidates": 1,
+        "connection_relationship": 0,
+        "equipment_tag": 0,
+        "symbol_class": 0,
+        "unresolved": 1
+      },
+      "engineering_write_performed": false,
+      "error_code": "",
+      "extraction_digest": "af7511774da74df792eac65d96f18d5803d57acde3aa64ddc67d8df41ca7a28b",
+      "file": "Chem-eng icon.svg",
+      "parser_issues": [],
+      "sha256": "bb114f638148a18ceadbaf7600fadd08e5794a2bd5d418c8b2e43c2d58c5187c",
+      "status": "ingested",
+      "tag_text_count": 0,
+      "target_revision": 0,
+      "unresolved_ids": [
+        "path6603"
+      ],
+      "unresolved_reasons": {
+        "out_of_catalog": 1
+      }
+    },
+    {
+      "bound_text_count": 0,
+      "cluster_count": 19,
+      "counts": {
+        "annotation_role": 0,
+        "candidates": 19,
+        "connection_relationship": 0,
+        "equipment_tag": 0,
+        "symbol_class": 0,
+        "unresolved": 19
+      },
+      "engineering_write_performed": false,
+      "error_code": "",
+      "extraction_digest": "bb8e72d4cee1a596e14202de69c8e5a95a1d6fb0f509061fc14a67f3e3a4849d",
+      "file": "Chemostat shematic.svg",
+      "parser_issues": [],
+      "sha256": "7513b718529174baf748c8e2bbf223935f08bbf8e2bd411e73be1652b1ffe0f3",
+      "status": "ingested",
+      "tag_text_count": 0,
+      "target_revision": 0,
+      "unresolved_ids": [
+        "path6603",
+        "path7892",
+        "path7892-5",
+        "path8788",
+        "path8873",
+        "path8879",
+        "path8885",
+        "path8915",
+        "path9810",
+        "path9812",
+        "path9816",
+        "path9818",
+        "path9820",
+        "path9822",
+        "path9824",
+        "path9827",
+        "path9829",
+        "path9831",
+        "path9833"
+      ],
+      "unresolved_reasons": {
+        "out_of_catalog": 19
+      }
+    },
+    {
+      "bound_text_count": 0,
+      "cluster_count": 0,
+      "counts": {
+        "annotation_role": 0,
+        "candidates": 0,
+        "connection_relationship": 0,
+        "equipment_tag": 0,
+        "symbol_class": 0,
+        "unresolved": 0
+      },
+      "engineering_write_performed": false,
+      "error_code": "xxe_not_allowed",
+      "extraction_digest": "1beac93d33f3e214b7f0e76ee82164e0e4d65046948cefddafeed93b29056ca6",
+      "file": "Climate diagram of Paris 40750 bp 1.svg",
+      "parser_issues": [],
+      "sha256": "47570738734a3d49e0c5dbc1cad4382cb98357ffb6d269c70e910acaa1d5bddc",
+      "status": "invalid_source",
+      "tag_text_count": 0,
+      "target_revision": 0,
+      "unresolved_ids": [],
+      "unresolved_reasons": {}
+    },
+    {
+      "bound_text_count": 0,
+      "cluster_count": 1,
+      "counts": {
+        "annotation_role": 0,
+        "candidates": 1,
+        "connection_relationship": 0,
+        "equipment_tag": 0,
+        "symbol_class": 0,
+        "unresolved": 1
+      },
+      "engineering_write_performed": false,
+      "error_code": "",
+      "extraction_digest": "8a7297fb0b40cfb5958aeb2f6a34a9accc13de57448b4cb6cd0e69384b6d8ff2",
+      "file": "Continuous bach reactor CSTR.svg",
+      "parser_issues": [],
+      "sha256": "6a96a859fdb8f6dd129c161b0c84aaa414c584b8be8cf125896cc919f20cad64",
+      "status": "ingested",
+      "tag_text_count": 0,
+      "target_revision": 0,
+      "unresolved_ids": [
+        "path6603"
+      ],
+      "unresolved_reasons": {
+        "out_of_catalog": 1
+      }
+    },
+    {
+      "bound_text_count": 0,
+      "cluster_count": 1,
+      "counts": {
+        "annotation_role": 0,
+        "candidates": 1,
+        "connection_relationship": 0,
+        "equipment_tag": 0,
+        "symbol_class": 0,
+        "unresolved": 1
+      },
+      "engineering_write_performed": false,
+      "error_code": "",
+      "extraction_digest": "bd2a2f71461f454438ffe32854bdceb19609924dd822b1bbec99dde32712193b",
+      "file": "Fed batch reactor FSTR.svg",
+      "parser_issues": [],
+      "sha256": "b143d5dea7a8e58e6b0b5da3e559f758633d62ffe15ba432dd7800f0cfbf8235",
+      "status": "ingested",
+      "tag_text_count": 0,
+      "target_revision": 0,
+      "unresolved_ids": [
+        "path6603"
+      ],
+      "unresolved_reasons": {
+        "out_of_catalog": 1
+      }
+    },
+    {
+      "bound_text_count": 0,
+      "cluster_count": 0,
+      "counts": {
+        "annotation_role": 0,
+        "candidates": 1,
+        "connection_relationship": 0,
+        "equipment_tag": 0,
+        "symbol_class": 0,
+        "unresolved": 1
+      },
+      "engineering_write_performed": false,
+      "error_code": "",
+      "extraction_digest": "73ee9c97a915e2fb9ba4851e99f6df208159dcd6c5949085cd5b59541c329677",
+      "file": "Int-opérateur aux.svg",
+      "parser_issues": [
+        {
+          "code": "svg_element_unsupported",
+          "message": "visible <image> is not supported",
+          "ref": "image10"
+        }
+      ],
+      "sha256": "91c7899d0015d1dc7711788fc57592083e4d30d059bb83958fad35b78a1a3e58",
+      "status": "ingested",
+      "tag_text_count": 0,
+      "target_revision": 0,
+      "unresolved_ids": [
+        "image10"
+      ],
+      "unresolved_reasons": {
+        "insufficient_evidence": 1
+      }
+    },
+    {
+      "bound_text_count": 0,
+      "cluster_count": 4,
+      "counts": {
+        "annotation_role": 0,
+        "candidates": 40,
+        "connection_relationship": 0,
+        "equipment_tag": 0,
+        "symbol_class": 0,
+        "unresolved": 40
+      },
+      "engineering_write_performed": false,
+      "error_code": "",
+      "extraction_digest": "92835e332d364cc244b37fced13fc693d0c8da5d7702e5c3a7e819a38aa1612a",
+      "file": "Mature flower diagram-id.svg",
+      "parser_issues": [
+        {
+          "code": "svg_element_unsupported",
+          "message": "visible <switch> is not supported",
+          "ref": "switch1"
+        },
+        {
+          "code": "svg_element_unsupported",
+          "message": "visible <switch> is not supported",
+          "ref": "switch10"
+        },
+        {
+          "code": "svg_element_unsupported",
+          "message": "visible <switch> is not supported",
+          "ref": "switch11"
+        },
+        {
+          "code": "svg_element_unsupported",
+          "message": "visible <switch> is not supported",
+          "ref": "switch12"
+        },
+        {
+          "code": "svg_element_unsupported",
+          "message": "visible <switch> is not supported",
+          "ref": "switch13"
+        },
+        {
+          "code": "svg_element_unsupported",
+          "message": "visible <switch> is not supported",
+          "ref": "switch14"
+        },
+        {
+          "code": "svg_element_unsupported",
+          "message": "visible <switch> is not supported",
+          "ref": "switch15"
+        },
+        {
+          "code": "svg_element_unsupported",
+          "message": "visible <switch> is not supported",
+          "ref": "switch16"
+        },
+        {
+          "code": "svg_element_unsupported",
+          "message": "visible <switch> is not supported",
+          "ref": "switch17"
+        },
+        {
+          "code": "svg_element_unsupported",
+          "message": "visible <switch> is not supported",
+          "ref": "switch2"
+        },
+        {
+          "code": "svg_element_unsupported",
+          "message": "visible <switch> is not supported",
+          "ref": "switch3"
+        },
+        {
+          "code": "svg_element_unsupported",
+          "message": "visible <switch> is not supported",
+          "ref": "switch4"
+        },
+        {
+          "code": "svg_element_unsupported",
+          "message": "visible <switch> is not supported",
+          "ref": "switch5"
+        },
+        {
+          "code": "svg_element_unsupported",
+          "message": "visible <switch> is not supported",
+          "ref": "switch6"
+        },
+        {
+          "code": "svg_element_unsupported",
+          "message": "visible <switch> is not supported",
+          "ref": "switch7"
+        },
+        {
+          "code": "svg_element_unsupported",
+          "message": "visible <switch> is not supported",
+          "ref": "switch8"
+        },
+        {
+          "code": "svg_element_unsupported",
+          "message": "visible <switch> is not supported",
+          "ref": "switch9"
+        },
+        {
+          "code": "svg_path_invalid",
+          "message": "SVG geometry has no points",
+          "ref": "path684"
+        }
+      ],
+      "sha256": "53ff79fc9f83392e259360675599f6b4384cf691be0db637df7f2c1db84a60e9",
+      "status": "ingested",
+      "tag_text_count": 0,
+      "target_revision": 0,
+      "unresolved_ids": [
+        "circle1924",
+        "circle1924",
+        "circle1924",
+        "circle1924",
+        "circle1924",
+        "circle1924",
+        "circle1924",
+        "circle1924",
+        "circle1924",
+        "circle1924",
+        "circle1924",
+        "circle1924",
+        "circle1924",
+        "circle1924",
+        "circle1924",
+        "circle1924",
+        "circle1924",
+        "circle1924",
+        "circle1924",
+        "circle42",
+        "path5886",
+        "path5886-7",
+        "path684",
+        "switch1",
+        "switch10",
+        "switch11",
+        "switch12",
+        "switch13",
+        "switch14",
+        "switch15",
+        "switch16",
+        "switch17",
+        "switch2",
+        "switch3",
+        "switch4",
+        "switch5",
+        "switch6",
+        "switch7",
+        "switch8",
+        "switch9"
+      ],
+      "unresolved_reasons": {
+        "insufficient_evidence": 36,
+        "out_of_catalog": 4
+      }
+    },
+    {
+      "bound_text_count": 0,
+      "cluster_count": 0,
+      "counts": {
+        "annotation_role": 0,
+        "candidates": 3,
+        "connection_relationship": 0,
+        "equipment_tag": 0,
+        "symbol_class": 0,
+        "unresolved": 3
+      },
+      "engineering_write_performed": false,
+      "error_code": "",
+      "extraction_digest": "e048fbf5adf83ca1f8c35576b6f896185b5dc109d991f80f4a6af99d1fefea9c",
+      "file": "P&ID 2061.svg",
+      "parser_issues": [],
+      "sha256": "f3a9893ce60a3b9a2d7e51158cff97369784ce0eb33eca595f229220184c7c35",
+      "status": "ingested",
+      "tag_text_count": 0,
+      "target_revision": 0,
+      "unresolved_ids": [
+        "path3469-1-9-7",
+        "path3471-0-1",
+        "path3471-7-4-4"
+      ],
+      "unresolved_reasons": {
+        "insufficient_evidence": 3
+      }
+    },
+    {
+      "bound_text_count": 0,
+      "cluster_count": 1,
+      "counts": {
+        "annotation_role": 0,
+        "candidates": 5,
+        "connection_relationship": 0,
+        "equipment_tag": 0,
+        "symbol_class": 0,
+        "unresolved": 5
+      },
+      "engineering_write_performed": false,
+      "error_code": "",
+      "extraction_digest": "3d211a1c17c46a0728deb0bb876c0a5d6b6d1d0f1c23876d0c3120c6791a0caa",
+      "file": "P&ID 2062.svg",
+      "parser_issues": [],
+      "sha256": "994e17d4c91068d16a35eb1411ae5b179ac1b47b473832345c92faf6787aebfa",
+      "status": "ingested",
+      "tag_text_count": 0,
+      "target_revision": 0,
+      "unresolved_ids": [
+        "path3471-7-45-7",
+        "path3471-8-15",
+        "path3768",
+        "path3768",
+        "path3768"
+      ],
+      "unresolved_reasons": {
+        "insufficient_evidence": 4,
+        "out_of_catalog": 1
+      }
+    },
+    {
+      "bound_text_count": 0,
+      "cluster_count": 1,
+      "counts": {
+        "annotation_role": 0,
+        "candidates": 5,
+        "connection_relationship": 0,
+        "equipment_tag": 0,
+        "symbol_class": 0,
+        "unresolved": 5
+      },
+      "engineering_write_performed": false,
+      "error_code": "",
+      "extraction_digest": "03aab05d3ce9815eb1869e58d4ca3fa884a807283a3eb51fdd60969fa8ebc9c1",
+      "file": "P&ID 301.svg",
+      "parser_issues": [],
+      "sha256": "ea5c08ded914dc5909a9152ada1f62d3cae1119071ae90e1ac6d0170ba39930a",
+      "status": "ingested",
+      "tag_text_count": 0,
+      "target_revision": 0,
+      "unresolved_ids": [
+        "path3000",
+        "path3000",
+        "path3000",
+        "path3000",
+        "path3000"
+      ],
+      "unresolved_reasons": {
+        "insufficient_evidence": 4,
+        "out_of_catalog": 1
+      }
+    },
+    {
+      "bound_text_count": 0,
+      "cluster_count": 1,
+      "counts": {
+        "annotation_role": 0,
+        "candidates": 1,
+        "connection_relationship": 0,
+        "equipment_tag": 0,
+        "symbol_class": 0,
+        "unresolved": 1
+      },
+      "engineering_write_performed": false,
+      "error_code": "",
+      "extraction_digest": "fb56bda8de0681f19425734c289e951e0595f4ebdb8d6bf6c142f4184823cd65",
+      "file": "P&ID Piston Compressor Symbol.svg",
+      "parser_issues": [],
+      "sha256": "9f6e0ddfc0399ae9d4a2997d4670250c17aed6dfc43fd5e390f447738f03f192",
+      "status": "ingested",
+      "tag_text_count": 0,
+      "target_revision": 0,
+      "unresolved_ids": [
+        "ellipse30"
+      ],
+      "unresolved_reasons": {
+        "out_of_catalog": 1
+      }
+    },
+    {
+      "bound_text_count": 0,
+      "cluster_count": 1,
+      "counts": {
+        "annotation_role": 0,
+        "candidates": 1,
+        "connection_relationship": 0,
+        "equipment_tag": 0,
+        "symbol_class": 0,
+        "unresolved": 1
+      },
+      "engineering_write_performed": false,
+      "error_code": "",
+      "extraction_digest": "ef1b196db8780ddade9612157b2afb586a9ffe02d39a7726f0ea0ddbc7a34a9b",
+      "file": "P&ID Turbo Compressor Symbol.svg",
+      "parser_issues": [],
+      "sha256": "1a19d0af6311ad8a04029565fc9cddc38abeffafee6bb6365cae4ec52f0ce6ea",
+      "status": "ingested",
+      "tag_text_count": 0,
+      "target_revision": 0,
+      "unresolved_ids": [
+        "ellipse14"
+      ],
+      "unresolved_reasons": {
+        "out_of_catalog": 1
+      }
+    },
+    {
+      "bound_text_count": 0,
+      "cluster_count": 1,
+      "counts": {
+        "annotation_role": 0,
+        "candidates": 6,
+        "connection_relationship": 0,
+        "equipment_tag": 0,
+        "symbol_class": 0,
+        "unresolved": 6
+      },
+      "engineering_write_performed": false,
+      "error_code": "",
+      "extraction_digest": "b43b0dc124a8ab07ff59c7531fb02ec95b5a4325fb66c88e364e05aad846362e",
+      "file": "P&ID X2063.svg",
+      "parser_issues": [],
+      "sha256": "7dc8d2edebc48e424170096cc8159dba4403e5c04ac0e1c0b148edb556201659",
+      "status": "ingested",
+      "tag_text_count": 0,
+      "target_revision": 0,
+      "unresolved_ids": [
+        "path3003",
+        "path3003",
+        "path3003",
+        "path3003",
+        "path3003",
+        "path3003"
+      ],
+      "unresolved_reasons": {
+        "insufficient_evidence": 5,
+        "out_of_catalog": 1
+      }
+    },
+    {
+      "bound_text_count": 0,
+      "cluster_count": 1,
+      "counts": {
+        "annotation_role": 0,
+        "candidates": 25,
+        "connection_relationship": 0,
+        "equipment_tag": 0,
+        "symbol_class": 0,
+        "unresolved": 25
+      },
+      "engineering_write_performed": false,
+      "error_code": "",
+      "extraction_digest": "2a2636dd2022a651dcb15d61c645e59d51305e6d45af6545cc947deab5720489",
+      "file": "P&ID X8011.svg",
+      "parser_issues": [],
+      "sha256": "136aabc58374c0c882cb31ab6282807cf930f563765e506de72d0ed5365d565a",
+      "status": "ingested",
+      "tag_text_count": 0,
+      "target_revision": 0,
+      "unresolved_ids": [
+        "path3098",
+        "path3098",
+        "path3098",
+        "path3098",
+        "path3098",
+        "path3098",
+        "path3098",
+        "path3098",
+        "path3098",
+        "path3098",
+        "path3098",
+        "path3098",
+        "path3098",
+        "path3098",
+        "path3098",
+        "path3098",
+        "path3098",
+        "path3098",
+        "path3098",
+        "path3098",
+        "path3098",
+        "path3098",
+        "path3098",
+        "path3098",
+        "path3098"
+      ],
+      "unresolved_reasons": {
+        "insufficient_evidence": 24,
+        "out_of_catalog": 1
+      }
+    },
+    {
+      "bound_text_count": 0,
+      "cluster_count": 1,
+      "counts": {
+        "annotation_role": 0,
+        "candidates": 16,
+        "connection_relationship": 0,
+        "equipment_tag": 0,
+        "symbol_class": 0,
+        "unresolved": 16
+      },
+      "engineering_write_performed": false,
+      "error_code": "",
+      "extraction_digest": "230f12ff31d6fa448776996bd9a884a73a83ca34da990ba4ad901e6013441770",
+      "file": "P&ID X8012.svg",
+      "parser_issues": [],
+      "sha256": "b3a37c1e812b19ef6c0242a942a48a8eabbc7bf7751cd80765a1a302253ac4e5",
+      "status": "ingested",
+      "tag_text_count": 0,
+      "target_revision": 0,
+      "unresolved_ids": [
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020"
+      ],
+      "unresolved_reasons": {
+        "insufficient_evidence": 15,
+        "out_of_catalog": 1
+      }
+    },
+    {
+      "bound_text_count": 0,
+      "cluster_count": 1,
+      "counts": {
+        "annotation_role": 0,
+        "candidates": 13,
+        "connection_relationship": 0,
+        "equipment_tag": 0,
+        "symbol_class": 0,
+        "unresolved": 13
+      },
+      "engineering_write_performed": false,
+      "error_code": "",
+      "extraction_digest": "de980e933a9d74464e86a1bf10d4f170f84f43d28b5dbb51c54b3732663ad863",
+      "file": "P&ID X8013.svg",
+      "parser_issues": [],
+      "sha256": "4b7c82332f1cacd36473b0436e177d4d4a88ae78f45f99babebce7dfc4665b60",
+      "status": "ingested",
+      "tag_text_count": 0,
+      "target_revision": 0,
+      "unresolved_ids": [
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020"
+      ],
+      "unresolved_reasons": {
+        "insufficient_evidence": 12,
+        "out_of_catalog": 1
+      }
+    },
+    {
+      "bound_text_count": 0,
+      "cluster_count": 1,
+      "counts": {
+        "annotation_role": 0,
+        "candidates": 7,
+        "connection_relationship": 0,
+        "equipment_tag": 0,
+        "symbol_class": 0,
+        "unresolved": 7
+      },
+      "engineering_write_performed": false,
+      "error_code": "",
+      "extraction_digest": "b8b17bf339d6de59f5c0f81aa3dfaa637ce89e4edeb1a383639f6cb16da0387d",
+      "file": "P&ID X8014.svg",
+      "parser_issues": [],
+      "sha256": "0738af9becc0313ae5e0a254c517ec05c11a5bf3b2d476292229e5c791043a6e",
+      "status": "ingested",
+      "tag_text_count": 0,
+      "target_revision": 0,
+      "unresolved_ids": [
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020"
+      ],
+      "unresolved_reasons": {
+        "insufficient_evidence": 6,
+        "out_of_catalog": 1
+      }
+    },
+    {
+      "bound_text_count": 0,
+      "cluster_count": 1,
+      "counts": {
+        "annotation_role": 0,
+        "candidates": 9,
+        "connection_relationship": 0,
+        "equipment_tag": 0,
+        "symbol_class": 0,
+        "unresolved": 9
+      },
+      "engineering_write_performed": false,
+      "error_code": "",
+      "extraction_digest": "7927d0c126d4eab8c769700212bf14f7dc54704e5d1bf8e201349469ce8bf508",
+      "file": "P&ID X8015.svg",
+      "parser_issues": [],
+      "sha256": "325b20b06c79b0e5ae52739ab246beb4073f864fea03e4a0a9fc29360bb0b093",
+      "status": "ingested",
+      "tag_text_count": 0,
+      "target_revision": 0,
+      "unresolved_ids": [
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020"
+      ],
+      "unresolved_reasons": {
+        "insufficient_evidence": 8,
+        "out_of_catalog": 1
+      }
+    },
+    {
+      "bound_text_count": 0,
+      "cluster_count": 1,
+      "counts": {
+        "annotation_role": 0,
+        "candidates": 17,
+        "connection_relationship": 0,
+        "equipment_tag": 0,
+        "symbol_class": 0,
+        "unresolved": 17
+      },
+      "engineering_write_performed": false,
+      "error_code": "",
+      "extraction_digest": "b0b19edf4268d0d42aeeea5cb5c2620017a4c58c1a61ec09692f0cf7a56907cf",
+      "file": "P&ID X8016.svg",
+      "parser_issues": [],
+      "sha256": "9365eb3d1a82fb7b811abd7408dc334f9f7ec89f603498422d6545f93ff714ca",
+      "status": "ingested",
+      "tag_text_count": 0,
+      "target_revision": 0,
+      "unresolved_ids": [
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020",
+        "path3020"
+      ],
+      "unresolved_reasons": {
+        "insufficient_evidence": 16,
+        "out_of_catalog": 1
+      }
+    },
+    {
+      "bound_text_count": 0,
+      "cluster_count": 2,
+      "counts": {
+        "annotation_role": 0,
+        "candidates": 5,
+        "connection_relationship": 0,
+        "equipment_tag": 0,
+        "symbol_class": 0,
+        "unresolved": 5
+      },
+      "engineering_write_performed": false,
+      "error_code": "",
+      "extraction_digest": "877008f58b4195bfc8b20242bece99d9e304cdbac84349a95834095ae199c5f0",
+      "file": "P&ID X8081.svg",
+      "parser_issues": [],
+      "sha256": "da21d2f62f904164f50cb5a31443f4dd2584ccfdf930aefd4032f6b7302fdaa2",
+      "status": "ingested",
+      "tag_text_count": 0,
+      "target_revision": 0,
+      "unresolved_ids": [
+        "path3469-1-2-7-4-5-4",
+        "path3469-1-2-7-4-5-4-8",
+        "path3469-1-2-7-4-5-4-8-3",
+        "path4517-6",
+        "path6195"
+      ],
+      "unresolved_reasons": {
+        "ambiguous": 2,
+        "insufficient_evidence": 1,
+        "out_of_catalog": 2
+      }
+    },
+    {
+      "bound_text_count": 0,
+      "cluster_count": 0,
+      "counts": {
+        "annotation_role": 0,
+        "candidates": 0,
+        "connection_relationship": 0,
+        "equipment_tag": 0,
+        "symbol_class": 0,
+        "unresolved": 0
+      },
+      "engineering_write_performed": false,
+      "error_code": "svg_schema_invalid",
+      "extraction_digest": "0d68d790315e91eef9ab0e046f30b809b63ca0ea4de1a3d75a7b17cfb6bb1102",
+      "file": "P&ID X8084.svg",
+      "parser_issues": [],
+      "sha256": "74ea564c5eabb65b5e9e5f3d44ff97d594940d4d0ee0329a7b3edce8f9ea1151",
+      "status": "invalid_source",
+      "tag_text_count": 0,
+      "target_revision": 0,
+      "unresolved_ids": [],
+      "unresolved_reasons": {}
+    },
+    {
+      "bound_text_count": 0,
+      "cluster_count": 0,
+      "counts": {
+        "annotation_role": 0,
+        "candidates": 0,
+        "connection_relationship": 0,
+        "equipment_tag": 0,
+        "symbol_class": 0,
+        "unresolved": 0
+      },
+      "engineering_write_performed": false,
+      "error_code": "svg_schema_invalid",
+      "extraction_digest": "bd6e75c997b9ba5e5c38b1329f77411610b9c9b8eb882cf5fdccda6e13e43ca2",
+      "file": "P&ID X8086.svg",
+      "parser_issues": [],
+      "sha256": "c7d70410a9cfa3015866a4176e3cebbaa7f2606db27897f3ae87cce6f91d9a32",
+      "status": "invalid_source",
+      "tag_text_count": 0,
+      "target_revision": 0,
+      "unresolved_ids": [],
+      "unresolved_reasons": {}
+    },
+    {
+      "bound_text_count": 0,
+      "cluster_count": 0,
+      "counts": {
+        "annotation_role": 0,
+        "candidates": 0,
+        "connection_relationship": 0,
+        "equipment_tag": 0,
+        "symbol_class": 0,
+        "unresolved": 0
+      },
+      "engineering_write_performed": false,
+      "error_code": "svg_schema_invalid",
+      "extraction_digest": "2200e74d7a0bae004373cd8a3dd113e4521c1fcad3f56f378952afae31f6df54",
+      "file": "P&ID X8100.svg",
+      "parser_issues": [],
+      "sha256": "eae9b898dc53ef22cde832f585fadae3a7bde5572bcb51ce16357092f5d9ca30",
+      "status": "invalid_source",
+      "tag_text_count": 0,
+      "target_revision": 0,
+      "unresolved_ids": [],
+      "unresolved_reasons": {}
+    },
+    {
+      "bound_text_count": 0,
+      "cluster_count": 0,
+      "counts": {
+        "annotation_role": 0,
+        "candidates": 0,
+        "connection_relationship": 0,
+        "equipment_tag": 0,
+        "symbol_class": 0,
+        "unresolved": 0
+      },
+      "engineering_write_performed": false,
+      "error_code": "svg_schema_invalid",
+      "extraction_digest": "44a1a6aface8f8a40727144c9645767f8f2190de16eeb371832a3c0d7c292560",
+      "file": "P&ID X8101.svg",
+      "parser_issues": [],
+      "sha256": "f93591250a3bf31f492b89b103074786f8c5f38e33162b5ddafb0604ca3e0728",
+      "status": "invalid_source",
+      "tag_text_count": 0,
+      "target_revision": 0,
+      "unresolved_ids": [],
+      "unresolved_reasons": {}
+    },
+    {
+      "bound_text_count": 0,
+      "cluster_count": 0,
+      "counts": {
+        "annotation_role": 0,
+        "candidates": 0,
+        "connection_relationship": 0,
+        "equipment_tag": 0,
+        "symbol_class": 0,
+        "unresolved": 0
+      },
+      "engineering_write_performed": false,
+      "error_code": "svg_schema_invalid",
+      "extraction_digest": "5d8082426624900a1bd9b0d0f472a2939a6c26219c482fa27e3a29da0184872d",
+      "file": "P&ID X8200.svg",
+      "parser_issues": [],
+      "sha256": "2f333d89f4b4a88db93469e136fb92ed259e47bf9aedc5faa0a2b6fbe62d8046",
+      "status": "invalid_source",
+      "tag_text_count": 0,
+      "target_revision": 0,
+      "unresolved_ids": [],
+      "unresolved_reasons": {}
+    },
+    {
+      "bound_text_count": 0,
+      "cluster_count": 26,
+      "counts": {
+        "annotation_role": 0,
+        "candidates": 45,
+        "connection_relationship": 0,
+        "equipment_tag": 0,
+        "symbol_class": 0,
+        "unresolved": 45
+      },
+      "engineering_write_performed": false,
+      "error_code": "",
+      "extraction_digest": "f9123eb6101095a6a5e8d2c33d5449c56ffe754bae7cc470be1656704d6cea0a",
+      "file": "Prokaryote cell.svg",
+      "parser_issues": [
+        {
+          "code": "svg_element_unsupported",
+          "message": "visible <switch> is not supported",
+          "ref": "/svg/g[15]/switch[0]"
+        },
+        {
+          "code": "svg_element_unsupported",
+          "message": "visible <switch> is not supported",
+          "ref": "/svg/g[15]/switch[1]"
+        },
+        {
+          "code": "svg_element_unsupported",
+          "message": "visible <switch> is not supported",
+          "ref": "/svg/g[15]/switch[2]"
+        },
+        {
+          "code": "svg_element_unsupported",
+          "message": "visible <switch> is not supported",
+          "ref": "/svg/g[15]/switch[3]"
+        },
+        {
+          "code": "svg_element_unsupported",
+          "message": "visible <switch> is not supported",
+          "ref": "/svg/g[15]/switch[4]"
+        },
+        {
+          "code": "svg_element_unsupported",
+          "message": "visible <switch> is not supported",
+          "ref": "/svg/g[15]/switch[5]"
+        },
+        {
+          "code": "svg_element_unsupported",
+          "message": "visible <switch> is not supported",
+          "ref": "/svg/g[15]/switch[6]"
+        },
+        {
+          "code": "svg_element_unsupported",
+          "message": "visible <switch> is not supported",
+          "ref": "/svg/g[15]/switch[7]"
+        }
+      ],
+      "sha256": "38af7859099fa0a241bfabb9cad710545e2a8b899e392067b17a074e999a915d",
+      "status": "ingested",
+      "tag_text_count": 0,
+      "target_revision": 0,
+      "unresolved_ids": [
+        "/svg/g[10]/ellipse[45]",
+        "/svg/g[10]/ellipse[6]",
+        "/svg/g[10]/path[10]",
+        "/svg/g[10]/path[12]",
+        "/svg/g[10]/path[60]",
+        "/svg/g[10]/path[62]",
+        "/svg/g[10]/path[63]",
+        "/svg/g[10]/path[65]",
+        "/svg/g[10]/path[67]",
+        "/svg/g[10]/path[68]",
+        "/svg/g[10]/path[74]",
+        "/svg/g[10]/path[7]",
+        "/svg/g[10]/path[88]",
+        "/svg/g[10]/path[89]",
+        "/svg/g[10]/path[8]",
+        "/svg/g[10]/path[90]",
+        "/svg/g[10]/path[98]",
+        "/svg/g[10]/path[9]",
+        "/svg/g[11]/path[0]",
+        "/svg/g[14]/path[0]",
+        "/svg/g[14]/path[1]",
+        "/svg/g[14]/path[2]",
+        "/svg/g[14]/path[3]",
+        "/svg/g[14]/path[4]",
+        "/svg/g[14]/path[5]",
+        "/svg/g[14]/path[6]",
+        "/svg/g[14]/path[7]",
+        "/svg/g[14]/path[8]",
+        "/svg/g[15]/switch[0]",
+        "/svg/g[15]/switch[1]",
+        "/svg/g[15]/switch[2]",
+        "/svg/g[15]/switch[3]",
+        "/svg/g[15]/switch[4]",
+        "/svg/g[15]/switch[5]",
+        "/svg/g[15]/switch[6]",
+        "/svg/g[15]/switch[7]",
+        "/svg/g[2]/path[0]",
+        "/svg/g[2]/path[10]",
+        "/svg/g[2]/path[12]",
+        "/svg/g[2]/path[41]",
+        "/svg/g[2]/path[44]",
+        "/svg/g[2]/path[54]",
+        "/svg/path[12]",
+        "/svg/path[13]",
+        "/svg/path[1]"
+      ],
+      "unresolved_reasons": {
+        "ambiguous": 8,
+        "insufficient_evidence": 37
+      }
+    },
+    {
+      "bound_text_count": 0,
+      "cluster_count": 0,
+      "counts": {
+        "annotation_role": 0,
+        "candidates": 0,
+        "connection_relationship": 0,
+        "equipment_tag": 0,
+        "symbol_class": 0,
+        "unresolved": 0
+      },
+      "engineering_write_performed": false,
+      "error_code": "svg_schema_invalid",
+      "extraction_digest": "7d48b750419194f138c74697010df608eb667795e720759a2a464fb4898fbc21",
+      "file": "Pump with tank pid de.svg",
+      "parser_issues": [],
+      "sha256": "1d57a45eb85365583963e7f82556bfc0a258fd3f54c2a6cdec469b4eb6601ce1",
+      "status": "invalid_source",
+      "tag_text_count": 0,
+      "target_revision": 0,
+      "unresolved_ids": [],
+      "unresolved_reasons": {}
+    },
+    {
+      "bound_text_count": 4,
+      "cluster_count": 18,
+      "counts": {
+        "annotation_role": 0,
+        "candidates": 95,
+        "connection_relationship": 0,
+        "equipment_tag": 0,
+        "symbol_class": 0,
+        "unresolved": 95
+      },
+      "engineering_write_performed": false,
+      "error_code": "",
+      "extraction_digest": "4c6a7f5ac690778feb0b862f94babc2bb15d39b578e3eb086aeb5401c08012a1",
+      "file": "Pump with tank pid en.svg",
+      "parser_issues": [
+        {
+          "code": "svg_use_missing",
+          "message": "missing <use> target 'ButterflyValve'",
+          "ref": "use1349"
+        },
+        {
+          "code": "svg_use_missing",
+          "message": "missing <use> target 'gButterflyValve'",
+          "ref": "use1356"
+        }
+      ],
+      "sha256": "ee186d73483f530ea38007d903c2dec6460fc88b8227f4b8631dbd0d722417be",
+      "status": "ingested",
+      "tag_text_count": 4,
+      "target_revision": 0,
+      "unresolved_ids": [
+        "p_ArrowInOut",
+        "p_ArrowInOut",
+        "p_ArrowInOut",
+        "p_Flange",
+        "p_OutletAtmosphere",
+        "p_OutletAtmosphere",
+        "p_OutletAtmosphere",
+        "p_Reducer",
+        "p_Vessel",
+        "p_Vessel",
+        "p_Vessel",
+        "p_Vessel",
+        "p_Vessel",
+        "p_Vessel",
+        "p_Vessel",
+        "p_Vessel",
+        "p_Vessel",
+        "p_Vessel",
+        "p_con-struct",
+        "path1350",
+        "path1350",
+        "path1350",
+        "path1350",
+        "path1350",
+        "path1350",
+        "path1350",
+        "path1419",
+        "path1419",
+        "path1439",
+        "path1893",
+        "path2086",
+        "path2086",
+        "path2086",
+        "path2171",
+        "path2209",
+        "path2213",
+        "path2808",
+        "path2828",
+        "path2901",
+        "path2903",
+        "path2905",
+        "path2907",
+        "path2909",
+        "path2913",
+        "path2917",
+        "path2921",
+        "path2929",
+        "path3001",
+        "path3001",
+        "path3037",
+        "path3039",
+        "path3039",
+        "path3039",
+        "path3046",
+        "path3048",
+        "path3106",
+        "path3106",
+        "path3170",
+        "path3172",
+        "path3174",
+        "path3176",
+        "path3204",
+        "path3205",
+        "path3206",
+        "path3207",
+        "path3208",
+        "path3211",
+        "path3212",
+        "path3213",
+        "path3217",
+        "path3219",
+        "path3223",
+        "path3225",
+        "path3229",
+        "path3241",
+        "path3243",
+        "path3247",
+        "path3249",
+        "path4893",
+        "path4895",
+        "path5002",
+        "path5002",
+        "path7184",
+        "path7192",
+        "path7192",
+        "path7192",
+        "path7194",
+        "path7194",
+        "path7930",
+        "path7930",
+        "rect3616",
+        "use1349",
+        "use1356",
+        "use2822/p_ArrowInOut",
+        "use4998/p_Reducer"
+      ],
+      "unresolved_reasons": {
+        "ambiguous": 1,
+        "insufficient_evidence": 94
+      }
+    },
+    {
+      "bound_text_count": 0,
+      "cluster_count": 0,
+      "counts": {
+        "annotation_role": 0,
+        "candidates": 0,
+        "connection_relationship": 0,
+        "equipment_tag": 0,
+        "symbol_class": 0,
+        "unresolved": 0
+      },
+      "engineering_write_performed": false,
+      "error_code": "svg_schema_invalid",
+      "extraction_digest": "5769e0f8e8ac8d6958df907f6359097ccb7b8c6b34ff2fe018df7bc7a3a67a98",
+      "file": "Puyuk Lake pollen diagram 1.svg",
+      "parser_issues": [],
+      "sha256": "c5c6ff0965031d8b56dbf7682c718e87a8fcfac6965b9c66bc8523a82292efdd",
+      "status": "invalid_source",
+      "tag_text_count": 0,
+      "target_revision": 0,
+      "unresolved_ids": [],
+      "unresolved_reasons": {}
+    },
+    {
+      "bound_text_count": 0,
+      "cluster_count": 0,
+      "counts": {
+        "annotation_role": 0,
+        "candidates": 0,
+        "connection_relationship": 0,
+        "equipment_tag": 0,
+        "symbol_class": 0,
+        "unresolved": 0
+      },
+      "engineering_write_performed": false,
+      "error_code": "svg_schema_invalid",
+      "extraction_digest": "6eb3a53320dc3974ddeae97db4aafeb50e92a46a6360cad776113c0b1af9a549",
+      "file": "ReactorBatch.svg",
+      "parser_issues": [],
+      "sha256": "b13147390917c93ac38ab74f83f7386a99435670e1061163f27fe7a5adc4d31e",
+      "status": "invalid_source",
+      "tag_text_count": 0,
+      "target_revision": 0,
+      "unresolved_ids": [],
+      "unresolved_reasons": {}
+    },
+    {
+      "bound_text_count": 0,
+      "cluster_count": 0,
+      "counts": {
+        "annotation_role": 0,
+        "candidates": 0,
+        "connection_relationship": 0,
+        "equipment_tag": 0,
+        "symbol_class": 0,
+        "unresolved": 0
+      },
+      "engineering_write_performed": false,
+      "error_code": "svg_schema_invalid",
+      "extraction_digest": "79757ecdc441547d62883ede4a955e9be19098b45b57c90aac89c7bb1ecbe2d8",
+      "file": "ReactorCSTR.svg",
+      "parser_issues": [],
+      "sha256": "9b30dc4157a9b390feee8f6e94214f91adb03f74a99fbf7707aead31c2923f37",
+      "status": "invalid_source",
+      "tag_text_count": 0,
+      "target_revision": 0,
+      "unresolved_ids": [],
+      "unresolved_reasons": {}
+    },
+    {
+      "bound_text_count": 0,
+      "cluster_count": 0,
+      "counts": {
+        "annotation_role": 0,
+        "candidates": 0,
+        "connection_relationship": 0,
+        "equipment_tag": 0,
+        "symbol_class": 0,
+        "unresolved": 0
+      },
+      "engineering_write_performed": false,
+      "error_code": "svg_schema_invalid",
+      "extraction_digest": "16880d1216b1b4d5b3cbc0002561875a1a11e8f70d02ce69f7002fbdd946f3b3",
+      "file": "ReactorPlugFlow.svg",
+      "parser_issues": [],
+      "sha256": "1c5316a0621ffc37c36789a379232b75fbbd30e007bc1125101e7b59c63a0dd7",
+      "status": "invalid_source",
+      "tag_text_count": 0,
+      "target_revision": 0,
+      "unresolved_ids": [],
+      "unresolved_reasons": {}
+    }
+  ],
+  "reviewed": {
+    "cluster_precision": {
+      "correct": 2,
+      "coverage": 1.0,
+      "expected": 2,
+      "predicted": 2,
+      "status": "reviewed_micro_labels",
+      "value": 1.0
+    },
+    "label_errors": [],
+    "label_file_count": 1,
+    "text_binding_precision": {
+      "correct": 2,
+      "coverage": 1.0,
+      "expected": 2,
+      "predicted": 2,
+      "status": "reviewed_micro_labels",
+      "value": 1.0
+    }
+  },
+  "sample_count": 33,
+  "sample_directory": "/Users/joe/ai/Astra/引擎区/E001-流程图引擎/research_examples/external-pid-corpus/wikimedia-commons",
+  "schema": "pid-agent.m6-svg-ingestion-eval",
+  "status": "completed",
+  "tag_text_count": 4,
+  "text_binding_coverage": 1.0,
+  "unresolved_distribution": {
+    "ambiguous": 11,
+    "insufficient_evidence": 266,
+    "out_of_catalog": 40
+  },
+  "valid_svg_count": 22,
+  "version": 1
+}

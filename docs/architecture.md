@@ -10,6 +10,8 @@
 > 而全平台所有写入均受各自已批准的 domain transaction / governance executor 约束
 > （如 M13 多域原子变更集执行器），不存在任意直写路径。
 
+> **Phase 4B 对账（2026-12-10）**：`svg_vector.py` 将安全 XML、仿射变换、路径、文字和本地引用归一化为只读矢量观察；`m6_svg_adapter.py` 复用既有 M6 pin → 区域 → proposed candidate → 人工确认 → patch → apply-v2 → revert 链。未确认前只写独立审查队列，目标工程文档保持原 revision；没有新增 HTTP/MCP 写面、数据库 schema 或第二工程写路径。无法证明的类别、方向、CSS/引用语义与超限输入均 fail-closed 为 `unresolved` 或稳定错误。
+
 ## 设计原则
 
 ### 单一文档真相源

@@ -1,0 +1,1537 @@
+{
+  "boundaries": {
+    "candidate_auto_approval": false,
+    "deployment_or_push": false,
+    "labels_or_ground_truth_repairs": false,
+    "limitations": [
+      "External and synthetic packets are research evidence, not calibrated or approved engineering truth.",
+      "MPS packet replay is observational and is reported separately from deterministic geometry replay.",
+      "No mAP, F1, PIDQA, training-quality, or other Phase 5C metric is calculated in this report.",
+      "Prediction overlays are observations and require human engineering review before any M6 use.",
+      "Visual review covered two external rasters and one source raster per synthetic family across eight variants, not all 900 images.",
+      "Full external views were downsampled by the media tool; only the first external overlay received an additional native-resolution crop review, so fine external text/class details remain incompletely inspected.",
+      "Overlays display predictions without ground-truth comparison; no detection accuracy, OCR correctness, topology correctness, calibration or approval conclusion follows from their appearance.",
+      "Green routes and magenta connections are deterministic pixel observations, not verified engineering connections, and include visible non-process geometry.",
+      "No noisy, missing, low-confidence or ambiguous output was repaired using labels or truth data."
+    ],
+    "live_target_write": false,
+    "phase5c_metrics_calculated": false,
+    "training_quality_claim": false
+  },
+  "deterministic_replay": {
+    "kind": "geometry over frozen detector/OCR observations",
+    "pass_count": 18,
+    "phase5c_scoring_replay_performed": false,
+    "sample_count": 18
+  },
+  "environment": {
+    "ml_freeze_path": ".superpowers/sdd/2026-12-11-phase5b-dual-path-raster-reading/task-5-evidence/ml-environment-freeze.txt",
+    "ml_freeze_sha256": "465a9a8f2ddc68032f93fe0cfd711c99b5031e38be4fc948524e2298e5d17521",
+    "prediction_script_sha256": "852f12a312d796b06bb8de1355325186c37ee6d488406a868e9500844f3ad0f9",
+    "prediction_source_sha256": "640901ad169a1fcd035b61a070b191ee2291a5f62438c85543cf657d3e24ed10",
+    "training_source_sha256": "297140adc3adefb6f02a831b140110ca413334771ca8c301f26e444328829dda"
+  },
+  "fresh_process_verification": {
+    "bundle_reloaded": true,
+    "checkpoint_reloaded": true,
+    "coverage_hash_schema_validated": true,
+    "log": ".superpowers/sdd/2026-12-11-phase5b-dual-path-raster-reading/task-5-evidence/fresh-verify.log",
+    "log_sha256": "e85f6506022e49e04e919a3183f089903c3e68de78bc10359f178506516284fa",
+    "result": {
+      "bundle": "research_examples/phase5-raster-predictions/predictions.json",
+      "bundle_sha256": "2a82708570cd6e8bc9f4c9df29abcbbda9e9abc24ce7af7607438f934d2a57dc",
+      "fresh_checkpoint_sha256": "ff53ecb324e97ce26b638b520e718a2c171b3a5f1a17d839c1ab4c2d96d4dbd7",
+      "group_counts": {
+        "external_val": 100,
+        "synthetic_test": 800
+      },
+      "identity": {
+        "checkpoint_model": "ultralytics-yolo/8.4.234",
+        "checkpoint_sha256": "ff53ecb324e97ce26b638b520e718a2c171b3a5f1a17d839c1ab4c2d96d4dbd7",
+        "class_map_sha256": "ec9ffcfcf4e57edb01ab434fa6fbdd12fa3828532d2477a913c4331abe4653b2",
+        "detector_plugin": "mps-ultralytics-raster-detector/1",
+        "device_evidence": {
+          "input_device": "mps:0",
+          "output_devices": [
+            "mps:0"
+          ],
+          "parameter_devices": [
+            "mps:0"
+          ],
+          "torch_version": "2.12.1",
+          "ultralytics_version": "8.4.234"
+        },
+        "extractor_version": "raster-dual-path/1",
+        "ocr_engine": "tesseract",
+        "ocr_plugin": "tesseract-raster-ocr/1",
+        "ocr_version": "5.5.2",
+        "procedure_version": "raster-orthogonal-runs/1",
+        "registry_fingerprint": "98c9d82e640ac88f5d8df531c6727177d55de77b726f5f5b8eda4e44640e4018",
+        "thresholds": {
+          "detector_confidence": 0.25,
+          "detector_iou": 0.7,
+          "low_confidence": 0.5
+        }
+      },
+      "prediction_count": 900,
+      "source_index_sha256": "25b6c9584939384bf504d565daeacbb8ede580a489cee97bcb0d6816e1de325a",
+      "verified": true
+    }
+  },
+  "mps_nondeterminism_observation": {
+    "bundle_sha256": "2a82708570cd6e8bc9f4c9df29abcbbda9e9abc24ce7af7607438f934d2a57dc",
+    "checkpoint_sha256": "ff53ecb324e97ce26b638b520e718a2c171b3a5f1a17d839c1ab4c2d96d4dbd7",
+    "detections_identical_count": 18,
+    "deterministic_geometry_replay_pass_count": 18,
+    "identity": {
+      "checkpoint_model": "ultralytics-yolo/8.4.234",
+      "checkpoint_sha256": "ff53ecb324e97ce26b638b520e718a2c171b3a5f1a17d839c1ab4c2d96d4dbd7",
+      "class_map_sha256": "ec9ffcfcf4e57edb01ab434fa6fbdd12fa3828532d2477a913c4331abe4653b2",
+      "detector_plugin": "mps-ultralytics-raster-detector/1",
+      "device_evidence": {
+        "input_device": "mps:0",
+        "output_devices": [
+          "mps:0"
+        ],
+        "parameter_devices": [
+          "mps:0"
+        ],
+        "torch_version": "2.12.1",
+        "ultralytics_version": "8.4.234"
+      },
+      "extractor_version": "raster-dual-path/1",
+      "ocr_engine": "tesseract",
+      "ocr_plugin": "tesseract-raster-ocr/1",
+      "ocr_version": "5.5.2",
+      "procedure_version": "raster-orthogonal-runs/1",
+      "registry_fingerprint": "98c9d82e640ac88f5d8df531c6727177d55de77b726f5f5b8eda4e44640e4018",
+      "thresholds": {
+        "detector_confidence": 0.25,
+        "detector_iou": 0.7,
+        "low_confidence": 0.5
+      }
+    },
+    "note": "MPS packet comparison is observational; deterministic geometry replay reuses frozen observations and is not Phase 5C scoring.",
+    "records": [
+      {
+        "connections_identical": true,
+        "detections_identical": true,
+        "deterministic_geometry_replay": {
+          "comparison": "canonical observation IDs, independent of container order",
+          "connections_identical": true,
+          "issues_identical": true,
+          "routes_identical": true
+        },
+        "family": null,
+        "issues_identical": true,
+        "original_detection_count": 42,
+        "original_text_count": 457,
+        "output_name": "digitize-val-000002",
+        "replay_detection_count": 42,
+        "replay_text_count": 457,
+        "routes_identical": true,
+        "source_group": "external_val",
+        "source_image_binding": true,
+        "texts_identical": true,
+        "variant": null,
+        "whole_packet_identical": true
+      },
+      {
+        "connections_identical": true,
+        "detections_identical": true,
+        "deterministic_geometry_replay": {
+          "comparison": "canonical observation IDs, independent of container order",
+          "connections_identical": true,
+          "issues_identical": true,
+          "routes_identical": true
+        },
+        "family": null,
+        "issues_identical": true,
+        "original_detection_count": 40,
+        "original_text_count": 347,
+        "output_name": "digitize-val-000005",
+        "replay_detection_count": 40,
+        "replay_text_count": 347,
+        "routes_identical": true,
+        "source_group": "external_val",
+        "source_image_binding": true,
+        "texts_identical": true,
+        "variant": null,
+        "whole_packet_identical": true
+      },
+      {
+        "connections_identical": true,
+        "detections_identical": true,
+        "deterministic_geometry_replay": {
+          "comparison": "canonical observation IDs, independent of container order",
+          "connections_identical": true,
+          "issues_identical": true,
+          "routes_identical": true
+        },
+        "family": "coverage_test",
+        "issues_identical": true,
+        "original_detection_count": 12,
+        "original_text_count": 22,
+        "output_name": "mm_0010-clean150",
+        "replay_detection_count": 12,
+        "replay_text_count": 22,
+        "routes_identical": true,
+        "source_group": "synthetic_test",
+        "source_image_binding": true,
+        "texts_identical": true,
+        "variant": "clean150",
+        "whole_packet_identical": true
+      },
+      {
+        "connections_identical": true,
+        "detections_identical": true,
+        "deterministic_geometry_replay": {
+          "comparison": "canonical observation IDs, independent of container order",
+          "connections_identical": true,
+          "issues_identical": true,
+          "routes_identical": true
+        },
+        "family": "coverage_test",
+        "issues_identical": true,
+        "original_detection_count": 12,
+        "original_text_count": 22,
+        "output_name": "mm_0010-clean200",
+        "replay_detection_count": 12,
+        "replay_text_count": 22,
+        "routes_identical": true,
+        "source_group": "synthetic_test",
+        "source_image_binding": true,
+        "texts_identical": true,
+        "variant": "clean200",
+        "whole_packet_identical": true
+      },
+      {
+        "connections_identical": true,
+        "detections_identical": true,
+        "deterministic_geometry_replay": {
+          "comparison": "canonical observation IDs, independent of container order",
+          "connections_identical": true,
+          "issues_identical": true,
+          "routes_identical": true
+        },
+        "family": "coverage_test",
+        "issues_identical": true,
+        "original_detection_count": 12,
+        "original_text_count": 22,
+        "output_name": "mm_0010-gaussian",
+        "replay_detection_count": 12,
+        "replay_text_count": 22,
+        "routes_identical": true,
+        "source_group": "synthetic_test",
+        "source_image_binding": true,
+        "texts_identical": true,
+        "variant": "gaussian",
+        "whole_packet_identical": true
+      },
+      {
+        "connections_identical": true,
+        "detections_identical": true,
+        "deterministic_geometry_replay": {
+          "comparison": "canonical observation IDs, independent of container order",
+          "connections_identical": true,
+          "issues_identical": true,
+          "routes_identical": true
+        },
+        "family": "coverage_test",
+        "issues_identical": true,
+        "original_detection_count": 12,
+        "original_text_count": 26,
+        "output_name": "mm_0010-jpeg",
+        "replay_detection_count": 12,
+        "replay_text_count": 26,
+        "routes_identical": true,
+        "source_group": "synthetic_test",
+        "source_image_binding": true,
+        "texts_identical": true,
+        "variant": "jpeg",
+        "whole_packet_identical": true
+      },
+      {
+        "connections_identical": true,
+        "detections_identical": true,
+        "deterministic_geometry_replay": {
+          "comparison": "canonical observation IDs, independent of container order",
+          "connections_identical": true,
+          "issues_identical": true,
+          "routes_identical": true
+        },
+        "family": "coverage_test",
+        "issues_identical": true,
+        "original_detection_count": 10,
+        "original_text_count": 4,
+        "output_name": "mm_0010-linewidth_paper",
+        "replay_detection_count": 10,
+        "replay_text_count": 4,
+        "routes_identical": true,
+        "source_group": "synthetic_test",
+        "source_image_binding": true,
+        "texts_identical": true,
+        "variant": "linewidth_paper",
+        "whole_packet_identical": true
+      },
+      {
+        "connections_identical": true,
+        "detections_identical": true,
+        "deterministic_geometry_replay": {
+          "comparison": "canonical observation IDs, independent of container order",
+          "connections_identical": true,
+          "issues_identical": true,
+          "routes_identical": true
+        },
+        "family": "coverage_test",
+        "issues_identical": true,
+        "original_detection_count": 10,
+        "original_text_count": 24,
+        "output_name": "mm_0010-monochrome",
+        "replay_detection_count": 10,
+        "replay_text_count": 24,
+        "routes_identical": true,
+        "source_group": "synthetic_test",
+        "source_image_binding": true,
+        "texts_identical": true,
+        "variant": "monochrome",
+        "whole_packet_identical": true
+      },
+      {
+        "connections_identical": true,
+        "detections_identical": true,
+        "deterministic_geometry_replay": {
+          "comparison": "canonical observation IDs, independent of container order",
+          "connections_identical": true,
+          "issues_identical": true,
+          "routes_identical": true
+        },
+        "family": "coverage_test",
+        "issues_identical": true,
+        "original_detection_count": 10,
+        "original_text_count": 0,
+        "output_name": "mm_0010-rotate",
+        "replay_detection_count": 10,
+        "replay_text_count": 0,
+        "routes_identical": true,
+        "source_group": "synthetic_test",
+        "source_image_binding": true,
+        "texts_identical": true,
+        "variant": "rotate",
+        "whole_packet_identical": true
+      },
+      {
+        "connections_identical": true,
+        "detections_identical": true,
+        "deterministic_geometry_replay": {
+          "comparison": "canonical observation IDs, independent of container order",
+          "connections_identical": true,
+          "issues_identical": true,
+          "routes_identical": true
+        },
+        "family": "coverage_test",
+        "issues_identical": true,
+        "original_detection_count": 12,
+        "original_text_count": 24,
+        "output_name": "mm_0010-salt_pepper",
+        "replay_detection_count": 12,
+        "replay_text_count": 24,
+        "routes_identical": true,
+        "source_group": "synthetic_test",
+        "source_image_binding": true,
+        "texts_identical": true,
+        "variant": "salt_pepper",
+        "whole_packet_identical": true
+      },
+      {
+        "connections_identical": true,
+        "detections_identical": true,
+        "deterministic_geometry_replay": {
+          "comparison": "canonical observation IDs, independent of container order",
+          "connections_identical": true,
+          "issues_identical": true,
+          "routes_identical": true
+        },
+        "family": "multi_sheet_opc",
+        "issues_identical": true,
+        "original_detection_count": 8,
+        "original_text_count": 23,
+        "output_name": "mm_0009-clean150",
+        "replay_detection_count": 8,
+        "replay_text_count": 23,
+        "routes_identical": true,
+        "source_group": "synthetic_test",
+        "source_image_binding": true,
+        "texts_identical": true,
+        "variant": "clean150",
+        "whole_packet_identical": true
+      },
+      {
+        "connections_identical": true,
+        "detections_identical": true,
+        "deterministic_geometry_replay": {
+          "comparison": "canonical observation IDs, independent of container order",
+          "connections_identical": true,
+          "issues_identical": true,
+          "routes_identical": true
+        },
+        "family": "multi_sheet_opc",
+        "issues_identical": true,
+        "original_detection_count": 8,
+        "original_text_count": 24,
+        "output_name": "mm_0009-clean200",
+        "replay_detection_count": 8,
+        "replay_text_count": 24,
+        "routes_identical": true,
+        "source_group": "synthetic_test",
+        "source_image_binding": true,
+        "texts_identical": true,
+        "variant": "clean200",
+        "whole_packet_identical": true
+      },
+      {
+        "connections_identical": true,
+        "detections_identical": true,
+        "deterministic_geometry_replay": {
+          "comparison": "canonical observation IDs, independent of container order",
+          "connections_identical": true,
+          "issues_identical": true,
+          "routes_identical": true
+        },
+        "family": "multi_sheet_opc",
+        "issues_identical": true,
+        "original_detection_count": 8,
+        "original_text_count": 22,
+        "output_name": "mm_0009-gaussian",
+        "replay_detection_count": 8,
+        "replay_text_count": 22,
+        "routes_identical": true,
+        "source_group": "synthetic_test",
+        "source_image_binding": true,
+        "texts_identical": true,
+        "variant": "gaussian",
+        "whole_packet_identical": true
+      },
+      {
+        "connections_identical": true,
+        "detections_identical": true,
+        "deterministic_geometry_replay": {
+          "comparison": "canonical observation IDs, independent of container order",
+          "connections_identical": true,
+          "issues_identical": true,
+          "routes_identical": true
+        },
+        "family": "multi_sheet_opc",
+        "issues_identical": true,
+        "original_detection_count": 8,
+        "original_text_count": 25,
+        "output_name": "mm_0009-jpeg",
+        "replay_detection_count": 8,
+        "replay_text_count": 25,
+        "routes_identical": true,
+        "source_group": "synthetic_test",
+        "source_image_binding": true,
+        "texts_identical": true,
+        "variant": "jpeg",
+        "whole_packet_identical": true
+      },
+      {
+        "connections_identical": true,
+        "detections_identical": true,
+        "deterministic_geometry_replay": {
+          "comparison": "canonical observation IDs, independent of container order",
+          "connections_identical": true,
+          "issues_identical": true,
+          "routes_identical": true
+        },
+        "family": "multi_sheet_opc",
+        "issues_identical": true,
+        "original_detection_count": 8,
+        "original_text_count": 6,
+        "output_name": "mm_0009-linewidth_paper",
+        "replay_detection_count": 8,
+        "replay_text_count": 6,
+        "routes_identical": true,
+        "source_group": "synthetic_test",
+        "source_image_binding": true,
+        "texts_identical": true,
+        "variant": "linewidth_paper",
+        "whole_packet_identical": true
+      },
+      {
+        "connections_identical": true,
+        "detections_identical": true,
+        "deterministic_geometry_replay": {
+          "comparison": "canonical observation IDs, independent of container order",
+          "connections_identical": true,
+          "issues_identical": true,
+          "routes_identical": true
+        },
+        "family": "multi_sheet_opc",
+        "issues_identical": true,
+        "original_detection_count": 8,
+        "original_text_count": 22,
+        "output_name": "mm_0009-monochrome",
+        "replay_detection_count": 8,
+        "replay_text_count": 22,
+        "routes_identical": true,
+        "source_group": "synthetic_test",
+        "source_image_binding": true,
+        "texts_identical": true,
+        "variant": "monochrome",
+        "whole_packet_identical": true
+      },
+      {
+        "connections_identical": true,
+        "detections_identical": true,
+        "deterministic_geometry_replay": {
+          "comparison": "canonical observation IDs, independent of container order",
+          "connections_identical": true,
+          "issues_identical": true,
+          "routes_identical": true
+        },
+        "family": "multi_sheet_opc",
+        "issues_identical": true,
+        "original_detection_count": 8,
+        "original_text_count": 34,
+        "output_name": "mm_0009-rotate",
+        "replay_detection_count": 8,
+        "replay_text_count": 34,
+        "routes_identical": true,
+        "source_group": "synthetic_test",
+        "source_image_binding": true,
+        "texts_identical": true,
+        "variant": "rotate",
+        "whole_packet_identical": true
+      },
+      {
+        "connections_identical": true,
+        "detections_identical": true,
+        "deterministic_geometry_replay": {
+          "comparison": "canonical observation IDs, independent of container order",
+          "connections_identical": true,
+          "issues_identical": true,
+          "routes_identical": true
+        },
+        "family": "multi_sheet_opc",
+        "issues_identical": true,
+        "original_detection_count": 8,
+        "original_text_count": 23,
+        "output_name": "mm_0009-salt_pepper",
+        "replay_detection_count": 8,
+        "replay_text_count": 23,
+        "routes_identical": true,
+        "source_group": "synthetic_test",
+        "source_image_binding": true,
+        "texts_identical": true,
+        "variant": "salt_pepper",
+        "whole_packet_identical": true
+      }
+    ],
+    "sample_count": 18,
+    "schema": "pid-agent.raster-mps-replay/1",
+    "selected_output_names": [
+      "digitize-val-000002",
+      "digitize-val-000005",
+      "mm_0010-clean150",
+      "mm_0010-clean200",
+      "mm_0010-gaussian",
+      "mm_0010-jpeg",
+      "mm_0010-linewidth_paper",
+      "mm_0010-monochrome",
+      "mm_0010-rotate",
+      "mm_0010-salt_pepper",
+      "mm_0009-clean150",
+      "mm_0009-clean200",
+      "mm_0009-gaussian",
+      "mm_0009-jpeg",
+      "mm_0009-linewidth_paper",
+      "mm_0009-monochrome",
+      "mm_0009-rotate",
+      "mm_0009-salt_pepper"
+    ],
+    "whole_packet_identical_count": 18
+  },
+  "phase": "5B Task 5",
+  "prediction_bundle": {
+    "dataset_manifest_sha256": "9bada19faadd49a7c22e5c03fd3d935642deed11cb831d75ef602a4903d0429e",
+    "group_counts": {
+      "external_val": 100,
+      "synthetic_test": 800
+    },
+    "identity": {
+      "checkpoint_model": "ultralytics-yolo/8.4.234",
+      "checkpoint_sha256": "ff53ecb324e97ce26b638b520e718a2c171b3a5f1a17d839c1ab4c2d96d4dbd7",
+      "class_map_sha256": "ec9ffcfcf4e57edb01ab434fa6fbdd12fa3828532d2477a913c4331abe4653b2",
+      "detector_plugin": "mps-ultralytics-raster-detector/1",
+      "device_evidence": {
+        "input_device": "mps:0",
+        "output_devices": [
+          "mps:0"
+        ],
+        "parameter_devices": [
+          "mps:0"
+        ],
+        "torch_version": "2.12.1",
+        "ultralytics_version": "8.4.234"
+      },
+      "extractor_version": "raster-dual-path/1",
+      "ocr_engine": "tesseract",
+      "ocr_plugin": "tesseract-raster-ocr/1",
+      "ocr_version": "5.5.2",
+      "procedure_version": "raster-orthogonal-runs/1",
+      "registry_fingerprint": "98c9d82e640ac88f5d8df531c6727177d55de77b726f5f5b8eda4e44640e4018",
+      "thresholds": {
+        "detector_confidence": 0.25,
+        "detector_iou": 0.7,
+        "low_confidence": 0.5
+      }
+    },
+    "inference_read_audit": {
+      "allowed_prefixes": [
+        "images/external_val/",
+        "images/synthetic_test/"
+      ],
+      "exit_status": 0,
+      "opened_dataset_file_count": 900,
+      "path": ".superpowers/sdd/2026-12-11-phase5b-dual-path-raster-reading/task-5-evidence/inference-read-audit.json",
+      "sha256": "facd42ae5cfd30d8ab51cf63911049b9d9370dff0176d5eeccebc23bab4a2d77",
+      "violations": []
+    },
+    "path": "research_examples/phase5-raster-predictions/predictions.json",
+    "prediction_count": 900,
+    "sha256": "2a82708570cd6e8bc9f4c9df29abcbbda9e9abc24ce7af7607438f934d2a57dc",
+    "source_index_sha256": "25b6c9584939384bf504d565daeacbb8ede580a489cee97bcb0d6816e1de325a",
+    "summary": {
+      "failure_example_scope": "up to 25 packet-derived examples with group/family/variant stratification, then reason count and output_name",
+      "failure_examples": [
+        {
+          "detection_count": 42,
+          "family": null,
+          "issue_codes": [
+            "collinear_route_gap",
+            "non_orthogonal_stroke",
+            "short_run"
+          ],
+          "minimum_detection_score": 0.2546810805797577,
+          "minimum_text_score": 0.0,
+          "output_name": "digitize-val-000002",
+          "reasons": [
+            "low_confidence_detection",
+            "low_confidence_text",
+            "geometry_issues"
+          ],
+          "route_count": 1521,
+          "source_group": "external_val",
+          "text_count": 457,
+          "variant": null
+        },
+        {
+          "detection_count": 40,
+          "family": null,
+          "issue_codes": [
+            "collinear_route_gap",
+            "non_orthogonal_stroke",
+            "short_run"
+          ],
+          "minimum_detection_score": 0.25004836916923523,
+          "minimum_text_score": 0.0,
+          "output_name": "digitize-val-000005",
+          "reasons": [
+            "low_confidence_detection",
+            "low_confidence_text",
+            "geometry_issues"
+          ],
+          "route_count": 1757,
+          "source_group": "external_val",
+          "text_count": 347,
+          "variant": null
+        },
+        {
+          "detection_count": 30,
+          "family": null,
+          "issue_codes": [
+            "collinear_route_gap",
+            "non_orthogonal_stroke",
+            "short_run"
+          ],
+          "minimum_detection_score": 0.2569088041782379,
+          "minimum_text_score": 0.0,
+          "output_name": "digitize-val-000006",
+          "reasons": [
+            "low_confidence_detection",
+            "low_confidence_text",
+            "geometry_issues"
+          ],
+          "route_count": 866,
+          "source_group": "external_val",
+          "text_count": 424,
+          "variant": null
+        },
+        {
+          "detection_count": 37,
+          "family": null,
+          "issue_codes": [
+            "collinear_route_gap",
+            "non_orthogonal_stroke",
+            "short_run"
+          ],
+          "minimum_detection_score": 0.2524436116218567,
+          "minimum_text_score": 0.0,
+          "output_name": "digitize-val-000008",
+          "reasons": [
+            "low_confidence_detection",
+            "low_confidence_text",
+            "geometry_issues"
+          ],
+          "route_count": 1174,
+          "source_group": "external_val",
+          "text_count": 495,
+          "variant": null
+        },
+        {
+          "detection_count": 22,
+          "family": null,
+          "issue_codes": [
+            "collinear_route_gap",
+            "non_orthogonal_stroke",
+            "short_run"
+          ],
+          "minimum_detection_score": 0.25165092945098877,
+          "minimum_text_score": 0.0,
+          "output_name": "digitize-val-000011",
+          "reasons": [
+            "low_confidence_detection",
+            "low_confidence_text",
+            "geometry_issues"
+          ],
+          "route_count": 912,
+          "source_group": "external_val",
+          "text_count": 479,
+          "variant": null
+        },
+        {
+          "detection_count": 46,
+          "family": null,
+          "issue_codes": [
+            "collinear_route_gap",
+            "non_orthogonal_stroke",
+            "short_run"
+          ],
+          "minimum_detection_score": 0.2515679597854614,
+          "minimum_text_score": 0.0,
+          "output_name": "digitize-val-000013",
+          "reasons": [
+            "low_confidence_detection",
+            "low_confidence_text",
+            "geometry_issues"
+          ],
+          "route_count": 777,
+          "source_group": "external_val",
+          "text_count": 681,
+          "variant": null
+        },
+        {
+          "detection_count": 44,
+          "family": null,
+          "issue_codes": [
+            "collinear_route_gap",
+            "non_orthogonal_stroke",
+            "short_run"
+          ],
+          "minimum_detection_score": 0.2504729926586151,
+          "minimum_text_score": 0.0,
+          "output_name": "digitize-val-000015",
+          "reasons": [
+            "low_confidence_detection",
+            "low_confidence_text",
+            "geometry_issues"
+          ],
+          "route_count": 1127,
+          "source_group": "external_val",
+          "text_count": 403,
+          "variant": null
+        },
+        {
+          "detection_count": 28,
+          "family": null,
+          "issue_codes": [
+            "collinear_route_gap",
+            "non_orthogonal_stroke",
+            "short_run"
+          ],
+          "minimum_detection_score": 0.250046044588089,
+          "minimum_text_score": 0.0,
+          "output_name": "digitize-val-000017",
+          "reasons": [
+            "low_confidence_detection",
+            "low_confidence_text",
+            "geometry_issues"
+          ],
+          "route_count": 811,
+          "source_group": "external_val",
+          "text_count": 355,
+          "variant": null
+        },
+        {
+          "detection_count": 37,
+          "family": null,
+          "issue_codes": [
+            "collinear_route_gap",
+            "non_orthogonal_stroke",
+            "short_run"
+          ],
+          "minimum_detection_score": 0.25363579392433167,
+          "minimum_text_score": 0.0,
+          "output_name": "digitize-val-000019",
+          "reasons": [
+            "low_confidence_detection",
+            "low_confidence_text",
+            "geometry_issues"
+          ],
+          "route_count": 1357,
+          "source_group": "external_val",
+          "text_count": 563,
+          "variant": null
+        },
+        {
+          "detection_count": 8,
+          "family": "multi_sheet_opc",
+          "issue_codes": [
+            "collinear_route_gap",
+            "non_orthogonal_stroke",
+            "short_run"
+          ],
+          "minimum_detection_score": 0.4835521876811981,
+          "minimum_text_score": 0.02099323,
+          "output_name": "mm_0009-gaussian",
+          "reasons": [
+            "low_confidence_detection",
+            "low_confidence_text",
+            "geometry_issues"
+          ],
+          "route_count": 79,
+          "source_group": "synthetic_test",
+          "text_count": 22,
+          "variant": "gaussian"
+        },
+        {
+          "detection_count": 8,
+          "family": "multi_sheet_opc",
+          "issue_codes": [
+            "collinear_route_gap",
+            "non_orthogonal_stroke",
+            "short_run"
+          ],
+          "minimum_detection_score": 0.26413047313690186,
+          "minimum_text_score": 0.048176,
+          "output_name": "mm_0009-salt_pepper",
+          "reasons": [
+            "low_confidence_detection",
+            "low_confidence_text",
+            "geometry_issues"
+          ],
+          "route_count": 80,
+          "source_group": "synthetic_test",
+          "text_count": 23,
+          "variant": "salt_pepper"
+        },
+        {
+          "detection_count": 12,
+          "family": "coverage_test",
+          "issue_codes": [
+            "collinear_route_gap",
+            "non_orthogonal_stroke",
+            "short_run"
+          ],
+          "minimum_detection_score": 0.37052005529403687,
+          "minimum_text_score": 0.0,
+          "output_name": "mm_0010-clean150",
+          "reasons": [
+            "low_confidence_detection",
+            "low_confidence_text",
+            "geometry_issues"
+          ],
+          "route_count": 63,
+          "source_group": "synthetic_test",
+          "text_count": 22,
+          "variant": "clean150"
+        },
+        {
+          "detection_count": 12,
+          "family": "coverage_test",
+          "issue_codes": [
+            "collinear_route_gap",
+            "non_orthogonal_stroke",
+            "short_run"
+          ],
+          "minimum_detection_score": 0.3820434808731079,
+          "minimum_text_score": 0.0,
+          "output_name": "mm_0010-clean200",
+          "reasons": [
+            "low_confidence_detection",
+            "low_confidence_text",
+            "geometry_issues"
+          ],
+          "route_count": 69,
+          "source_group": "synthetic_test",
+          "text_count": 22,
+          "variant": "clean200"
+        },
+        {
+          "detection_count": 12,
+          "family": "coverage_test",
+          "issue_codes": [
+            "collinear_route_gap",
+            "non_orthogonal_stroke",
+            "short_run"
+          ],
+          "minimum_detection_score": 0.2975747883319855,
+          "minimum_text_score": 0.0,
+          "output_name": "mm_0010-gaussian",
+          "reasons": [
+            "low_confidence_detection",
+            "low_confidence_text",
+            "geometry_issues"
+          ],
+          "route_count": 57,
+          "source_group": "synthetic_test",
+          "text_count": 22,
+          "variant": "gaussian"
+        },
+        {
+          "detection_count": 12,
+          "family": "coverage_test",
+          "issue_codes": [
+            "collinear_route_gap",
+            "non_orthogonal_stroke",
+            "short_run"
+          ],
+          "minimum_detection_score": 0.2873600423336029,
+          "minimum_text_score": 0.0,
+          "output_name": "mm_0010-jpeg",
+          "reasons": [
+            "low_confidence_detection",
+            "low_confidence_text",
+            "geometry_issues"
+          ],
+          "route_count": 70,
+          "source_group": "synthetic_test",
+          "text_count": 26,
+          "variant": "jpeg"
+        },
+        {
+          "detection_count": 12,
+          "family": "coverage_test",
+          "issue_codes": [
+            "collinear_route_gap",
+            "non_orthogonal_stroke",
+            "short_run"
+          ],
+          "minimum_detection_score": 0.4710284173488617,
+          "minimum_text_score": 0.0,
+          "output_name": "mm_0010-salt_pepper",
+          "reasons": [
+            "low_confidence_detection",
+            "low_confidence_text",
+            "geometry_issues"
+          ],
+          "route_count": 57,
+          "source_group": "synthetic_test",
+          "text_count": 24,
+          "variant": "salt_pepper"
+        },
+        {
+          "detection_count": 11,
+          "family": "coverage_test",
+          "issue_codes": [
+            "collinear_route_gap",
+            "non_orthogonal_stroke",
+            "short_run"
+          ],
+          "minimum_detection_score": 0.3540070056915283,
+          "minimum_text_score": 0.0,
+          "output_name": "mm_0030-rotate",
+          "reasons": [
+            "low_confidence_detection",
+            "low_confidence_text",
+            "geometry_issues"
+          ],
+          "route_count": 67,
+          "source_group": "synthetic_test",
+          "text_count": 21,
+          "variant": "rotate"
+        },
+        {
+          "detection_count": 11,
+          "family": "coverage_test",
+          "issue_codes": [
+            "collinear_route_gap",
+            "non_orthogonal_stroke",
+            "short_run"
+          ],
+          "minimum_detection_score": 0.37986892461776733,
+          "minimum_text_score": 0.0,
+          "output_name": "mm_0050-monochrome",
+          "reasons": [
+            "low_confidence_detection",
+            "low_confidence_text",
+            "geometry_issues"
+          ],
+          "route_count": 82,
+          "source_group": "synthetic_test",
+          "text_count": 21,
+          "variant": "monochrome"
+        },
+        {
+          "detection_count": 12,
+          "family": "coverage_test",
+          "issue_codes": [
+            "collinear_route_gap",
+            "non_orthogonal_stroke",
+            "short_run"
+          ],
+          "minimum_detection_score": 0.2889459431171417,
+          "minimum_text_score": null,
+          "output_name": "mm_0080-linewidth_paper",
+          "reasons": [
+            "low_confidence_detection",
+            "no_text",
+            "geometry_issues"
+          ],
+          "route_count": 51,
+          "source_group": "synthetic_test",
+          "text_count": 0,
+          "variant": "linewidth_paper"
+        },
+        {
+          "detection_count": 8,
+          "family": "multi_sheet_opc",
+          "issue_codes": [
+            "collinear_route_gap",
+            "non_orthogonal_stroke",
+            "short_run"
+          ],
+          "minimum_detection_score": 0.7342765927314758,
+          "minimum_text_score": 0.07041473,
+          "output_name": "mm_0009-clean150",
+          "reasons": [
+            "low_confidence_text",
+            "geometry_issues"
+          ],
+          "route_count": 76,
+          "source_group": "synthetic_test",
+          "text_count": 23,
+          "variant": "clean150"
+        },
+        {
+          "detection_count": 8,
+          "family": "multi_sheet_opc",
+          "issue_codes": [
+            "collinear_route_gap",
+            "non_orthogonal_stroke",
+            "short_run"
+          ],
+          "minimum_detection_score": 0.7771725654602051,
+          "minimum_text_score": 0.13797131,
+          "output_name": "mm_0009-clean200",
+          "reasons": [
+            "low_confidence_text",
+            "geometry_issues"
+          ],
+          "route_count": 85,
+          "source_group": "synthetic_test",
+          "text_count": 24,
+          "variant": "clean200"
+        },
+        {
+          "detection_count": 8,
+          "family": "multi_sheet_opc",
+          "issue_codes": [
+            "collinear_route_gap",
+            "non_orthogonal_stroke",
+            "short_run"
+          ],
+          "minimum_detection_score": 0.6936626434326172,
+          "minimum_text_score": 0.0,
+          "output_name": "mm_0009-jpeg",
+          "reasons": [
+            "low_confidence_text",
+            "geometry_issues"
+          ],
+          "route_count": 76,
+          "source_group": "synthetic_test",
+          "text_count": 25,
+          "variant": "jpeg"
+        },
+        {
+          "detection_count": 8,
+          "family": "multi_sheet_opc",
+          "issue_codes": [
+            "collinear_route_gap",
+            "non_orthogonal_stroke",
+            "short_run"
+          ],
+          "minimum_detection_score": 0.7928091883659363,
+          "minimum_text_score": 0.13548231,
+          "output_name": "mm_0009-linewidth_paper",
+          "reasons": [
+            "low_confidence_text",
+            "geometry_issues"
+          ],
+          "route_count": 60,
+          "source_group": "synthetic_test",
+          "text_count": 6,
+          "variant": "linewidth_paper"
+        },
+        {
+          "detection_count": 8,
+          "family": "multi_sheet_opc",
+          "issue_codes": [
+            "collinear_route_gap",
+            "non_orthogonal_stroke",
+            "short_run"
+          ],
+          "minimum_detection_score": 0.7202037572860718,
+          "minimum_text_score": 0.0,
+          "output_name": "mm_0009-monochrome",
+          "reasons": [
+            "low_confidence_text",
+            "geometry_issues"
+          ],
+          "route_count": 101,
+          "source_group": "synthetic_test",
+          "text_count": 22,
+          "variant": "monochrome"
+        },
+        {
+          "detection_count": 8,
+          "family": "multi_sheet_opc",
+          "issue_codes": [
+            "non_orthogonal_stroke",
+            "short_run"
+          ],
+          "minimum_detection_score": 0.8708661794662476,
+          "minimum_text_score": 0.0,
+          "output_name": "mm_0009-rotate",
+          "reasons": [
+            "low_confidence_text",
+            "geometry_issues"
+          ],
+          "route_count": 20,
+          "source_group": "synthetic_test",
+          "text_count": 34,
+          "variant": "rotate"
+        }
+      ],
+      "family_counts": {
+        "coverage_test": 400,
+        "multi_sheet_opc": 400
+      },
+      "group_counts": {
+        "external_val": 100,
+        "synthetic_test": 800
+      },
+      "low_confidence": {
+        "comparison": "score < threshold",
+        "detections": {
+          "affected_samples": 361,
+          "by_family": {
+            "coverage_test": 264,
+            "multi_sheet_opc": 49
+          },
+          "by_group": {
+            "external_val": 2557,
+            "synthetic_test": 313
+          },
+          "by_variant": {
+            "clean150": 52,
+            "clean200": 53,
+            "gaussian": 59,
+            "jpeg": 29,
+            "linewidth_paper": 11,
+            "monochrome": 10,
+            "rotate": 30,
+            "salt_pepper": 69
+          },
+          "total": 2870
+        },
+        "texts": {
+          "affected_samples": 865,
+          "by_family": {
+            "coverage_test": 4479,
+            "multi_sheet_opc": 4535
+          },
+          "by_group": {
+            "external_val": 12900,
+            "synthetic_test": 9014
+          },
+          "by_variant": {
+            "clean150": 1195,
+            "clean200": 1127,
+            "gaussian": 1215,
+            "jpeg": 1293,
+            "linewidth_paper": 201,
+            "monochrome": 1017,
+            "rotate": 1580,
+            "salt_pepper": 1386
+          },
+          "total": 21914
+        },
+        "threshold": 0.5
+      },
+      "observation_counts": {
+        "connections": 19938,
+        "detections": 11220,
+        "issues": 1230236,
+        "routes": 161281,
+        "texts": 67722
+      },
+      "prediction_count": 900,
+      "unresolved": {
+        "by_code": {
+          "collinear_route_gap": 46783,
+          "non_orthogonal_stroke": 245162,
+          "short_run": 938291
+        },
+        "by_group": {
+          "external_val": {
+            "samples_with_issues": 100,
+            "samples_without_detections": 0,
+            "samples_without_routes": 0,
+            "samples_without_text": 0
+          },
+          "synthetic_test": {
+            "samples_with_issues": 800,
+            "samples_without_detections": 0,
+            "samples_without_routes": 1,
+            "samples_without_text": 29
+          }
+        },
+        "issue_total": 1230236,
+        "samples_with_issues": 900,
+        "samples_without_detections": 0,
+        "samples_without_routes": 1,
+        "samples_without_text": 29
+      },
+      "variant_counts": {
+        "clean150": 100,
+        "clean200": 100,
+        "gaussian": 100,
+        "jpeg": 100,
+        "linewidth_paper": 100,
+        "monochrome": 100,
+        "rotate": 100,
+        "salt_pepper": 100
+      }
+    }
+  },
+  "schema": "pid-agent.m6-raster-qualification/1",
+  "status": "real_training_prediction_and_reload_completed",
+  "training": {
+    "configuration": {
+      "batch": 4,
+      "data": "data.yaml",
+      "deterministic": true,
+      "device": "mps",
+      "epochs": 12,
+      "exist_ok": false,
+      "imgsz": 960,
+      "name": "train",
+      "project": "runs",
+      "save": true,
+      "seed": 20261211,
+      "val": true,
+      "verbose": true,
+      "workers": 0
+    },
+    "environment": {
+      "inference_devices": {
+        "input": "mps:0",
+        "outputs": [
+          "mps:0"
+        ],
+        "parameters": [
+          "mps:0"
+        ]
+      },
+      "machine": "arm64",
+      "mps_available": true,
+      "mps_built": true,
+      "mps_tensor_operation": {
+        "device": "mps:0",
+        "expression": "sum([1, 2] * [1, 2])",
+        "result": 5.0
+      },
+      "platform": "macOS-27.2.1-arm64-arm-64bit",
+      "python_version": "3.12.13 | packaged by conda-forge | (main, Mar  5 2026, 17:06:14) [Clang 19.1.7 ]",
+      "torch_version": "2.12.1",
+      "torchvision_version": "0.27.1",
+      "ultralytics_version": "8.4.234"
+    },
+    "epoch_numbers": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12
+    ],
+    "epoch_rows": 12,
+    "epoch_values_preserved_in": "research_examples/phase5-raster-checkpoints/full-12epoch-mps/runs/train/results.csv",
+    "explicit_non_daemon_completion": true,
+    "finished_utc": "2026-12-11T22:36:16+00:00",
+    "hashes": {
+      "best_checkpoint": "ff53ecb324e97ce26b638b520e718a2c171b3a5f1a17d839c1ab4c2d96d4dbd7",
+      "data_config": "651ca38941d33d871bdbf345f2347d9b3a843519630f8b794ae1ea7c85e2a9b4",
+      "initial_weights": "0ebbc80d4a7680d14987a577cd21342b65ecfd94632bd9a8da63ae6417644ee1",
+      "last_checkpoint": "b5409a05ee15983c40f0aa6fd43940ed096cd6228c0a53385f35df555b331496",
+      "results_csv": "107c5ceae1ab565be1d4ce1f8d9c1b80207c1dd303898a8fb6c55e3be5ba7db4",
+      "training_log": "23ab9085c27b2bac76b54643b32c0b02eb8a1d35b50a366f4c61994493e87c89",
+      "training_result_json": "1d6c59f6e27110d5bb3b24c60e6d40052d8a6e9dc85fc4e606dbea4787f534b9",
+      "training_view_manifest": "e7ca9a02c06ec8e988252fcad992d8f16be5a51b472f3270a11d5ca3905ca69c"
+    },
+    "schema": "pid-agent.raster-full-training-audit/1",
+    "selection": {
+      "basis": "Ultralytics best.pt from the run whose sole validation split is synthetic_val",
+      "best_checkpoint": "runs/train/weights/best.pt",
+      "external_val_used_for_selection": false,
+      "synthetic_test_used_for_selection": false,
+      "train_group": "mixed_train",
+      "validation_group": "synthetic_val"
+    },
+    "source_detection_count": 78026,
+    "source_group_counts": {
+      "mixed_train": 2400,
+      "synthetic_val": 1200
+    },
+    "source_sample_count": 3600,
+    "started_utc": "2026-12-11T21:43:24+00:00",
+    "view_exact_file_set_revalidated": true,
+    "wall_seconds": 3172.0
+  },
+  "usage_scope": "research_only",
+  "visual_review": {
+    "limitations": [
+      "Visual review covered two external rasters and one source raster per synthetic family across eight variants, not all 900 images.",
+      "Full external views were downsampled by the media tool; only the first external overlay received an additional native-resolution crop review, so fine external text/class details remain incompletely inspected.",
+      "Overlays display predictions without ground-truth comparison; no detection accuracy, OCR correctness, topology correctness, calibration or approval conclusion follows from their appearance.",
+      "Green routes and magenta connections are deterministic pixel observations, not verified engineering connections, and include visible non-process geometry.",
+      "No noisy, missing, low-confidence or ambiguous output was repaired using labels or truth data."
+    ],
+    "notes": [
+      "Both external overlays were opened; the first was also inspected at native resolution in a 2200x1500 crop. Red detections coexist with unboxed symbol-like shapes, blue OCR boxes include some non-text symbol geometry, and green routes/magenta connection observations include title-block, border, text and other non-process geometry.",
+      "Both synthetic families were opened for all eight variants. Red boxes visibly locate multiple valves and pumps, but visible coverage is incomplete in places, including off-page shapes in the reviewed multi-sheet samples; visual inspection alone does not establish class or topology correctness.",
+      "Clean150, clean200, Gaussian and JPEG variants retain readable source structure with detector/OCR/route overlays visible. Blue boxes demonstrate OCR output locations only; they do not validate the recognized strings.",
+      "Linewidth-paper variants have visibly reduced OCR/geometry output relative to clean samples. Monochrome samples include text-like route/connection observations.",
+      "Rotate variants differ by family: the reviewed coverage-test packet has zero OCR text and extensive geometry issues, while the multi-sheet packet has OCR output and fewer issues. These are real failure examples for later independent evaluation, not candidates for label-based repair here.",
+      "Salt-and-pepper variants visibly contain severe noise and their headers record thousands of geometry issues. Detector boxes remain visible but do not make the noisy geometry engineering-ready."
+    ],
+    "records": [
+      {
+        "family": null,
+        "output_name": "digitize-val-000002",
+        "path": "research_examples/phase5-raster-predictions/overlays/digitize-val-000002.png",
+        "sha256": "abfd12f2d0fc28dd4efb0a3b86af14eb22aef324e1d7055f67d17d105eb3e0c0",
+        "source_group": "external_val",
+        "source_image_sha256": "13709c4948092f9f9691b46e0f79dc0c1982117c46c7b65a7f45c0111c115b0e",
+        "variant": null,
+        "view_sha256_verified": true,
+        "viewed": true
+      },
+      {
+        "family": null,
+        "output_name": "digitize-val-000005",
+        "path": "research_examples/phase5-raster-predictions/overlays/digitize-val-000005.png",
+        "sha256": "dd82af915eba2e09de596f0e38db97b9cfa227e0052c6e8f03e641c03493f69a",
+        "source_group": "external_val",
+        "source_image_sha256": "f134a61c89661fd334075c1dfe7ee66d3610a914198ac834c1a4b922fc4eb10c",
+        "variant": null,
+        "view_sha256_verified": true,
+        "viewed": true
+      },
+      {
+        "family": "coverage_test",
+        "output_name": "mm_0010-clean150",
+        "path": "research_examples/phase5-raster-predictions/overlays/mm_0010-clean150.png",
+        "sha256": "37b2248f65c1702fd7f89ae4d27f97979d59caf7dd4d9187186c6e8ef3369fdc",
+        "source_group": "synthetic_test",
+        "source_image_sha256": "37bb56b7c1da3505904c37388839273ef54a6874520eb48565434eec568dfff5",
+        "variant": "clean150",
+        "view_sha256_verified": true,
+        "viewed": true
+      },
+      {
+        "family": "coverage_test",
+        "output_name": "mm_0010-clean200",
+        "path": "research_examples/phase5-raster-predictions/overlays/mm_0010-clean200.png",
+        "sha256": "ec335a0e1a801adcfe602a71d09832752305fc0079915acccf864198efb0c400",
+        "source_group": "synthetic_test",
+        "source_image_sha256": "2056b20556d537241434d16909175a11b33f01c79c724827f47c8f74b6ad2d25",
+        "variant": "clean200",
+        "view_sha256_verified": true,
+        "viewed": true
+      },
+      {
+        "family": "coverage_test",
+        "output_name": "mm_0010-gaussian",
+        "path": "research_examples/phase5-raster-predictions/overlays/mm_0010-gaussian.png",
+        "sha256": "a8c7c179e2355a7296d7e2cffbabbc7345299c5026345d1d9713d5392ed514e2",
+        "source_group": "synthetic_test",
+        "source_image_sha256": "078da4fc324111c4a4ade43ca5f679586b16dd09406eea9fe008e88218a9bb34",
+        "variant": "gaussian",
+        "view_sha256_verified": true,
+        "viewed": true
+      },
+      {
+        "family": "coverage_test",
+        "output_name": "mm_0010-jpeg",
+        "path": "research_examples/phase5-raster-predictions/overlays/mm_0010-jpeg.png",
+        "sha256": "57e0f00a6c2aed0f5e6333a3ff833a7e60ef9f8d1c1e100b39348a281938ed8b",
+        "source_group": "synthetic_test",
+        "source_image_sha256": "d0b17041649eda2931233510977c5049437a178993a8cacf509082b3c3d002c7",
+        "variant": "jpeg",
+        "view_sha256_verified": true,
+        "viewed": true
+      },
+      {
+        "family": "coverage_test",
+        "output_name": "mm_0010-linewidth_paper",
+        "path": "research_examples/phase5-raster-predictions/overlays/mm_0010-linewidth_paper.png",
+        "sha256": "c5d8d18d793c4cbfc15660093e02c3f49e7c3e160fd3b2ac2d136ef74b9b3141",
+        "source_group": "synthetic_test",
+        "source_image_sha256": "7d9233788de2d7db5222039ea7e0ae483ed6f3f9a9daca9a7794f5723590ff25",
+        "variant": "linewidth_paper",
+        "view_sha256_verified": true,
+        "viewed": true
+      },
+      {
+        "family": "coverage_test",
+        "output_name": "mm_0010-monochrome",
+        "path": "research_examples/phase5-raster-predictions/overlays/mm_0010-monochrome.png",
+        "sha256": "252402835c06f8cd44c47c8132c8fb392bc88b59aa96c6d7066b7ca99e1a294c",
+        "source_group": "synthetic_test",
+        "source_image_sha256": "848b11498b4a2911f23bf3b8d6d1fe0c1230be51d32cdeb0854313980508568f",
+        "variant": "monochrome",
+        "view_sha256_verified": true,
+        "viewed": true
+      },
+      {
+        "family": "coverage_test",
+        "output_name": "mm_0010-rotate",
+        "path": "research_examples/phase5-raster-predictions/overlays/mm_0010-rotate.png",
+        "sha256": "a723a997bf469c43171d6f6461066871efe5f8066869eaaa4fc165ab69edc1dc",
+        "source_group": "synthetic_test",
+        "source_image_sha256": "666636cb7cf7593c71850eb2d57a640d3194dc42174fe0ea64aac1a328b9a2cf",
+        "variant": "rotate",
+        "view_sha256_verified": true,
+        "viewed": true
+      },
+      {
+        "family": "coverage_test",
+        "output_name": "mm_0010-salt_pepper",
+        "path": "research_examples/phase5-raster-predictions/overlays/mm_0010-salt_pepper.png",
+        "sha256": "d56e078fb4f0955b4c0917c56bbf482fe8459353697bafd168c6d2a399af26ca",
+        "source_group": "synthetic_test",
+        "source_image_sha256": "5af667e5d391493d2e07f9468f11841f49d33558021c3e5fccd1ec3ae433e165",
+        "variant": "salt_pepper",
+        "view_sha256_verified": true,
+        "viewed": true
+      },
+      {
+        "family": "multi_sheet_opc",
+        "output_name": "mm_0009-clean150",
+        "path": "research_examples/phase5-raster-predictions/overlays/mm_0009-clean150.png",
+        "sha256": "942d6aaa287cc92621b1d69fb73a93427cf852af9f438d8f092c652547fd7c32",
+        "source_group": "synthetic_test",
+        "source_image_sha256": "0eb5a24c5cacd503dfa5ea550a872fc414fb2875e588a51dff6ac9d58ffb0cdc",
+        "variant": "clean150",
+        "view_sha256_verified": true,
+        "viewed": true
+      },
+      {
+        "family": "multi_sheet_opc",
+        "output_name": "mm_0009-clean200",
+        "path": "research_examples/phase5-raster-predictions/overlays/mm_0009-clean200.png",
+        "sha256": "5feb9ddc630b592c04163afd94946201dde9d132e12e2fba0045deeae93ae130",
+        "source_group": "synthetic_test",
+        "source_image_sha256": "c31a16269a2439173649b6ec11e17b870d51f598593e101167ae8d81f2ca581e",
+        "variant": "clean200",
+        "view_sha256_verified": true,
+        "viewed": true
+      },
+      {
+        "family": "multi_sheet_opc",
+        "output_name": "mm_0009-gaussian",
+        "path": "research_examples/phase5-raster-predictions/overlays/mm_0009-gaussian.png",
+        "sha256": "f7826ddf5dc02c27219f8a9ee33403677a7cf3c83bedbc80f77004ce74cf1886",
+        "source_group": "synthetic_test",
+        "source_image_sha256": "a98f030f6b6e4980b85f6375a1a4104b7ba15d4128c2683205aa1eee430e5039",
+        "variant": "gaussian",
+        "view_sha256_verified": true,
+        "viewed": true
+      },
+      {
+        "family": "multi_sheet_opc",
+        "output_name": "mm_0009-jpeg",
+        "path": "research_examples/phase5-raster-predictions/overlays/mm_0009-jpeg.png",
+        "sha256": "4dc81720d2f3b23bac4eac004911fbfa72e1d54e6ba502e7fd01328672c6ea9e",
+        "source_group": "synthetic_test",
+        "source_image_sha256": "c547eaf9c59bd0935e841ddce4552a9dbed778a59e76b6b1bc32a296bd2d7d7f",
+        "variant": "jpeg",
+        "view_sha256_verified": true,
+        "viewed": true
+      },
+      {
+        "family": "multi_sheet_opc",
+        "output_name": "mm_0009-linewidth_paper",
+        "path": "research_examples/phase5-raster-predictions/overlays/mm_0009-linewidth_paper.png",
+        "sha256": "15f28b0223eeb2be2db6ff8ff3f232e4533c8010c725d243f487c35ec15fdc1e",
+        "source_group": "synthetic_test",
+        "source_image_sha256": "86b8ff15a83ba42a07a60ac58798ba88ca1078f6ec54475bee163b1df4d864aa",
+        "variant": "linewidth_paper",
+        "view_sha256_verified": true,
+        "viewed": true
+      },
+      {
+        "family": "multi_sheet_opc",
+        "output_name": "mm_0009-monochrome",
+        "path": "research_examples/phase5-raster-predictions/overlays/mm_0009-monochrome.png",
+        "sha256": "18206582ebce295b4d3512d3783ff24f1a62b5d7427e77695ef5163d01c1c43b",
+        "source_group": "synthetic_test",
+        "source_image_sha256": "752887597837d0187212bd04fa89c591d6caaf626a1542c23a90d7690346b99f",
+        "variant": "monochrome",
+        "view_sha256_verified": true,
+        "viewed": true
+      },
+      {
+        "family": "multi_sheet_opc",
+        "output_name": "mm_0009-rotate",
+        "path": "research_examples/phase5-raster-predictions/overlays/mm_0009-rotate.png",
+        "sha256": "9d008957316c395f32b61e2aed1b6ecc0258b6b4e5f43410e1682a6b8a5e2221",
+        "source_group": "synthetic_test",
+        "source_image_sha256": "430de875841a7fae913321fdf7ac951c9624497d0492b0ca263b9615dbd80ba7",
+        "variant": "rotate",
+        "view_sha256_verified": true,
+        "viewed": true
+      },
+      {
+        "family": "multi_sheet_opc",
+        "output_name": "mm_0009-salt_pepper",
+        "path": "research_examples/phase5-raster-predictions/overlays/mm_0009-salt_pepper.png",
+        "sha256": "521b48562a441384b3fbac6b32225dcd29caa615c1bb73c5dca7a182660eb8ff",
+        "source_group": "synthetic_test",
+        "source_image_sha256": "b96fd5c4a94f7c6a5f71a183392b4eb82ea7bdd5e55f7615fa0f8c73ef9455be",
+        "variant": "salt_pepper",
+        "view_sha256_verified": true,
+        "viewed": true
+      }
+    ]
+  }
+}

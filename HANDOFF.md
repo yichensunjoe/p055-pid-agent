@@ -2,14 +2,15 @@
 
 > 交接文档：每次开新会话先读本文件。更新规则见 `AGENTS.md`「HANDOFF 交接规则」。
 
-## 当前状态（2026-12-11 —— Phase 5A 实施计划待 Owner 复核）
+## 当前状态（2026-12-11 —— Phase 5A 完成并通过整体终审，待 Owner 选择集成方式）
 
-- **范围**：Phase 5 拆为 5A 数据对齐与混合检测语料、5B 双路光栅读图接入 M6、5C 独立读图基准；本轮只完成 5A 实施计划，不提前混合三个子系统。
-- **计划**：`docs/superpowers/plans/2026-12-11-phase5a-pid-detector-dataset.md` 固定 32 外部类/144 精确图例映射、稳定类别 ID、四个隔离输出组、原子构建、真实 4500 图验收与独立复现；外部粗类不得冒充精确图例。
-- **前置核对**：`main`、`origin/main` 与 `phase4c-multimodal-corpus` 均为 `f63405f9f2657514ee03b1fe3e81bd60dc10cfe8`，工作树干净；Phase 4C 实际已提交并推送，旧的“未提交”表述已更正。本轮未检查远端 CI、未重启或部署。
-- **真实语料预检**：Digitize 镜像实际为 400 train/100 val、47658/11840 框，README 各少 400/100；500 张 JPG 平铺且内容哈希全唯一，split 无交集。Phase 4C 根清单 SHA 与既有报告一致；外部数据按本地 README 从严标记 `research_only`。
-- **当前边界**：仅新增计划与更新交接，未实施 5A、未训练/调用模型、未写现场库、未新增依赖或写面。纯文档改动只做内容/引用/diff 检查，不冒充产品测试或 Phase 5 验收。
-- **下一步**：Owner 复核 5A 计划并选择 Native 或 Subagent-driven 执行；未获单独授权不 commit/push/deploy。
+- **实现**：完成 32 外部类/144 精确图例的显式稳定映射、两类严格源适配、四路隔离、原子混合构建器/CLI/验证器；外部粗类不获 exact key，自研样本保留真实 key。报告写入有 output/source/class-map 保护与原子替换，YOLO 量化前后均验正数/边界。
+- **真实交付**：`research_examples/pid-detector-mixed/` 共 **4,500 图 / 98,250 框 / 9,005 文件**，根 manifest `9bada19f…d0429e`、tree aggregate `8026ddeb…f48bf7`；独立审计重算 38,503 源哈希，复玩 9,005 文件逐字节一致，21 overlay + 3 联系表实际目检。最终修复后全部文件字节不变。
+- **最终门禁**：专项 **124 passed**；完整后端 **2549 passed / 0 failed**；Ruff、前端 **185**、双 build、浏览器 **88+1**、重建后 shared **9/9**、secrets、质量 **9/9** 全通过。临时前端链接/构建/浏览器产物已清理。
+- **审查**：五个任务均独立批准；最终 whole-branch review 的两项 Important 以 RED→GREEN 修复并通过唯一 scoped re-review，无遗留 Critical/Important。COCO `file_name` 直接变异测试和历史 visual-status 文案两个 Minor 经 reviewer 裁定可延期，仍公开保留。
+- **现场**：只读前后为 **168 图 / v17 / integrity ok / FK 0**；相对 148 的全部外部 Agent 新增均有 history/audit，Phase 5 零现场写入，未删除或修改任何文档。
+- **交付位置**：分支 `phase5a-pid-detector-dataset`，工作树 `.freebuff/worktrees/phase5a-pid-detector-dataset`，基线 `dd00dcb`；实现和报告均未提交，未推送/部署。计划、报告、SDD 账本和审查包全部保留。
+- **下一步**：Owner 选择本地合并 main、推送并创建 PR，或保留现状；未获明确选择不执行集成。Phase 5B/5C、训练/mAP/F1/PIDQA 和 M6 Final Acceptance 不在本次完成范围。
 
 ## 上一状态（2026-12-11 —— Phase 4C 自研五模态 P&ID 语料工厂完成）
 
@@ -199,6 +200,44 @@ DSH 自动启动使用本目录的 `.venv/bin/pid-agent`。旧入口的解释器
 - **下一步（外部恢复条件）**：B2/B3/B4/B5/C1/C2/C3/C4/C5 与 D1–D5 已关闭，C6 与 C7 无法由本地 mock 或文档操作完成。恢复 C6 需要明确的真实 provider 调用授权及目标 endpoint/model/凭据；恢复 C7 需要真实工程师、真实项目试点、外部意见与人工批准，A6 人工 usability 仍需 Owner 评价。B4 首版仅覆盖单条水平/垂直管段；S2 端口角色默认不得猜测。冻结语料与历史 DI-1 证据不得改写，Linux/远端验收另行验证。
 
 ## 近期轮次
+
+### 2026-12-11 · Phase 5A 实现、真实数据与整体终审完成
+
+- 完成 149 个稳定检测类、32 外部映射与 144 精确图例映射；两类严格适配、四路隔离、原子构建/CLI/验证器和文档全部落地。
+- 实交付 4500 图/98250 框/9005 文件；独立审计重算 38503 源哈希、完整复玩逐字节一致，21 overlay + 3 联系表实际目检。
+- 五任务均独立复核；最终审查的报告路径与量化标签两项 Important 经 RED→GREEN 和一次 scoped re-review 关闭，无 Critical/Important 遗留。
+- 最终专项 124、后端 2549、前端 185、双 build、浏览器 88+1、shared 9/9、secrets、Ruff、质量 9/9；交付字节未因修复改变。
+- 现场 168 图/v17/integrity ok/FK 0，所有外部新增有 history/audit，Phase 5 零写入；两个 Minor 经批准延期。
+- 分支 `phase5a-pid-detector-dataset` 和工作树保留，未提交/推送/部署；下一步由 Owner 选择合并、PR 或现状。
+
+
+### 2026-12-11 · Phase 5A 最终审查两项 Important 修复与全门禁重跑
+
+- 修复 `--report` 保护/原子替换和 YOLO 量化/install 前拒绝；新增 output/source/class-map/symlink、已有报告、写失败、tiny/boundary 与 emitted-row 回归，专项 RED 14 失败后最终 **124 passed**。
+- 实际 9,005 输出文件/root manifest/tree aggregate 前后一致，未重建数据集或重跑独立 audit/replay；完整后端 **2549 passed**，前端 185、双 builds、浏览器 88+1、shared 9/9、secrets、Ruff、质量 9/9 通过。
+- 现场只读前后均 168/v17/integrity ok/FK 0，size/mtime 稳定；3 张新增均先于本轮且有 external-agent provenance，未做任何现场写/删。
+- 两个 approved deferred minors 不变，HEAD/权限不变；最终 scoped re-review 待 controller，报告为 `final-fix-report.md`。
+
+### 2026-12-11 · Phase 5A Task 5 非回归与文档收口（现场 165 图按裁定接受）
+
+- 完整后端 **2534 passed**，Ruff、前端 185、双 build、浏览器 88+1、shared 9/9、secrets、质量 9/9 均通过；未删改既有测试或冻结断言。
+- 更新 Phase 5A 架构说明与外部 SOURCES：真实平铺 JPEG、59,498 框、research-only、四组隔离、原子构建与可复现证据均按实记录。
+- 现场只读检查为 v17/integrity ok/FK 0/165 图；17 张 Task 5 前新增均有 external-agent 的 create history 与 revision.created/applied audit，Phase 5 零写入。controller 接受显式 variance，Step 4 已勾选，不删除外部工作恢复旧 148 数。
+- 报告见 `.superpowers/sdd/2026-12-11-phase5a-pid-detector-dataset/task-5-report.md`；三个既有 Minor 保留，最终全分支独立审查由 controller 继续且尚未发生，未提交/推送/部署。
+
+### 2026-12-11 · Phase 5A Task 1 审查两项 Important 修复
+
+- 移除 Pydantic `populate_by_name=True`，JSON 缺少 `schema` 而改用 `schema_` 时硬拒；`model_dump(by_alias=True)` 仍输出 `schema`。
+- 新增模块级 autouse fixture 清除两个 symbol-path 环境变量；新 fresh-process 测试先证明 ambient override 改指纹导致 RED，再由统一隔离转 GREEN。
+- 最终专项 warnings-as-errors **26 passed**，changed-file Ruff 通过；未提交、未改映射数据/源语料/现场，修复证据追加到 Task 1 报告。
+
+### 2026-12-11 · Phase 5A Task 1 版本化检测类别契约
+
+- 新增显式 JSON 映射、严格 Pydantic 加载器和专项测试，固定 149 类、32 个外部来源、144 个可见图例及 registry 指纹。
+- 外部类始终无 exact symbol；合成专用图例保留真实 exact key。ID 14 留空，Butterfly alternate 共享类 4 且保留来源名。
+- 未知/重复/缺失/隐藏/额外键均 fail closed；修正两个负例夹具，确保它们实际命中 registry 可见性检查而非提前命中 relation 检查。
+- RED 为缺少 `agentcad.pid_detector_dataset`；最终专项 warnings-as-errors 24 通过、关联共 147 通过、backend Ruff 通过。
+- 报告见 `.superpowers/sdd/2026-12-11-phase5a-pid-detector-dataset/task-1-report.md`；未提交、未改语料/现场、未训练或部署，下一步 Task 2。
 
 ### 2026-12-11 · Phase 5A 数据对齐与混合检测语料实施计划
 

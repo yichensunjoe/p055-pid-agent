@@ -12,9 +12,10 @@
 ## digitize-pid-yolo/ — Dataset-P&ID 的 YOLO 镜像（yunwoong7/digitize-pid-yolo）
 
 - 来源：https://github.com/yunwoong7/digitize-pid-yolo
-- 内容：同一批 500 张图的 PNG 图像 + YOLO 格式检测标注（32 类符号），`data.yaml` 类别清单。
-- 许可证：仓库未附独立 LICENSE，权利跟随上游 Dataset-P&ID 的公开使用声明。
-- 状态：已克隆。
+- 内容：同一批 **500 张 JPEG 图像** + YOLO 格式检测标注（32 类符号），`data.yaml` 类别清单。2026-12-11 逐文件解码确认图像实际平铺为 `images/{0..499}.jpg`，没有 `images/train` 或 `images/val` 子目录；split 由 `labels/{train,val}/{id}.txt` 确定。
+- 实际数量：400 train / 100 val，逐标签实算 **47,658 / 11,840 = 59,498 框**，500 张图像内容哈希全唯一。镜像 README 写为 47,258 / 11,740 = 58,998 框，且 README 与 `data.yaml` 声明嵌套图像目录；构建与审计保留全部实际标签，不按文档删改源数据。
+- 许可证：仓库没有独立 LICENSE；本地 README 明确写明 **“This dataset is provided for research purposes only.”**，因此本镜像及 Phase 5A 派生物一律按 `usage_scope="research_only"` 管理，不视为 commercial-ready、golden、校准证据或正式工程批准。
+- 状态：已克隆，源文件保持未改。README SHA-256 为 `fc3058fc0132db57a7f282c2c88b15cc036a485e4785e6ff328e518bd3c3e529`，`data.yaml` SHA-256 为 `bd8156f5315ac5badb623774301c084845a89c640533100f0d62ff1abfc24ec0`。Phase 5A 实际混合输出、独立审计与复放证据见 `reports/pid-detector-dataset-summary.{json,md}`。
 
 ## PIDQA/ — P&ID 问答数据集（mgupta70/PIDQA）
 

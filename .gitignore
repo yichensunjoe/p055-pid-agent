@@ -62,6 +62,11 @@ research_examples/synthetic-multimodal-pid/
 research_examples/.synthetic-multimodal-pid.staging-*/
 research_examples/.synthetic-multimodal-pid.backup-*/
 research_examples/.synthetic-multimodal-pid.commit-*.json
+research_examples/pid-detector-mixed/
+research_examples/.pid-detector-mixed.staging-*/
+research_examples/.pid-detector-mixed.backup-*/
+research_examples/.pid-detector-mixed.commit-*.json
+research_examples/.pid-detector-mixed.lock
 
 # Local agent scratch / learning state
 .learnings/

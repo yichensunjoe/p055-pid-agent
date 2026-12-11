@@ -69,4 +69,4 @@
 
 生成目录、staging、恢复记录和 backup 均 git-ignored。这里是**合成研发语料**，不是人工 gold、校准证据或 M6 Final Acceptance；未复制 ArchCAD/openpidl 代码，未使用外部受限图纸或客户数据。
 
-**未提交、未推送、未部署。** 现场库保持 **148 图、schema v17、integrity ok、外键问题 0**。等待 Owner 单独授权提交/推送/部署；不提前进入 Phase 5。
+实现 `f63405f9f2657514ee03b1fe3e81bd60dc10cfe8` 已合入并推送 `origin/main`，CI run `48698278866` **4/4 全绿**。备份 `data/backups/pid-agent-pre-phase4c-20261211-100952.pidbak` 后部署，PID `90831`；健康检查通过，现场库保持 **148 图、schema v17、integrity ok、外键问题 0**，历史 SVG 哈希一致。停在 Phase 4C，不提前进入 Phase 5。

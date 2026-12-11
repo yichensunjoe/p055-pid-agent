@@ -71,7 +71,11 @@
     "val": 150
   },
   "usage_boundary": {
-    "commit_push_deploy": "not performed; separate Owner authorization required",
+    "backup_path": "data/backups/pid-agent-pre-phase4c-20261211-100952.pidbak",
+    "ci_run": 48698278866,
+    "commit": "f63405f9f2657514ee03b1fe3e81bd60dc10cfe8",
+    "commit_push_deploy": "completed on origin/main; CI 4/4 green; deployed and verified",
+    "deployed_pid": 90831,
     "generated_corpus_tracked_in_git": false,
     "human_gold_corpus": false,
     "live_library": {

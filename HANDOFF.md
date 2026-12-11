@@ -2,14 +2,23 @@
 
 > 交接文档：每次开新会话先读本文件。更新规则见 `AGENTS.md`「HANDOFF 交接规则」。
 
-## 当前状态（2026-12-11 —— Phase 4C 自研五模态 P&ID 语料工厂完成）
+## 当前状态（2026-12-11 —— Phase 5A 实施计划待 Owner 复核）
+
+- **范围**：Phase 5 拆为 5A 数据对齐与混合检测语料、5B 双路光栅读图接入 M6、5C 独立读图基准；本轮只完成 5A 实施计划，不提前混合三个子系统。
+- **计划**：`docs/superpowers/plans/2026-12-11-phase5a-pid-detector-dataset.md` 固定 32 外部类/144 精确图例映射、稳定类别 ID、四个隔离输出组、原子构建、真实 4500 图验收与独立复现；外部粗类不得冒充精确图例。
+- **前置核对**：`main`、`origin/main` 与 `phase4c-multimodal-corpus` 均为 `f63405f9f2657514ee03b1fe3e81bd60dc10cfe8`，工作树干净；Phase 4C 实际已提交并推送，旧的“未提交”表述已更正。本轮未检查远端 CI、未重启或部署。
+- **真实语料预检**：Digitize 镜像实际为 400 train/100 val、47658/11840 框，README 各少 400/100；500 张 JPG 平铺且内容哈希全唯一，split 无交集。Phase 4C 根清单 SHA 与既有报告一致；外部数据按本地 README 从严标记 `research_only`。
+- **当前边界**：仅新增计划与更新交接，未实施 5A、未训练/调用模型、未写现场库、未新增依赖或写面。纯文档改动只做内容/引用/diff 检查，不冒充产品测试或 Phase 5 验收。
+- **下一步**：Owner 复核 5A 计划并选择 Native 或 Subagent-driven 执行；未获单独授权不 commit/push/deploy。
+
+## 上一状态（2026-12-11 —— Phase 4C 自研五模态 P&ID 语料工厂完成）
 
 - **交付**：`backend/agentcad/multimodal_pid_corpus.py` 与 `scripts/generate_multimodal_pid_corpus.py` 生成 500 张五模态语料；最终 Document 实际覆盖 **144/144** 图例，10 族各 50、train/val/test **250/150/100**，每图 6–14 实体、34–50 QA。`semantic/spec.json` 同时保存 `intent_spec` 与最终 Document；OPC 有真实对端，覆盖对象为合法短链，不陈列孤立设备。
 - **审查**：独立 reviewer 初报 **4 Critical + 6 Important + 2 Minor**，val/test 重复、最终语义/覆盖、伪工艺附件、QA schema/digest、YOLO/COCO、源 PNG、真实 DPI、seed、原子恢复与 hermetic CI 全部 RED→GREEN 关闭；两项 Minor 延期记录。
 - **全量证据**：两套语料各 **3.5 GiB、37,000 文件、9,000 PNG、4,000 变体投影**，独立审计一致；根清单及全目录逐字节一致，SHA-256 `a688d64b3e42d7301de32a84fed86d0133cbb83c5e99e8aba9f62c1624e3944a`；10 个抽样共 750 文件一致，10 族 × 8 变体 overlay 已目检。报告 `reports/multimodal-pid-corpus-summary.{md,json}`。
 - **已验证**：后端全量 **2425 passed / 0 failed**；前端 185、双 build、浏览器 **88+1**、shared **9/9**、secrets、Ruff、质量 **9/9**、M5 dev **24/24**、acceptance **72/72**、scale **5/5**、coverage/readiness 通过；CPython 3.11.15 独立复算冻结身份。
 - **现场与边界**：现场库 **schema v17、integrity ok、148 图、外键问题 0**，未写现场数据。生成目录、staging、恢复记录和 backup 均 git-ignored；合成研发语料不冒充人工 gold、校准证据或 M6 Final Acceptance。
-- **交付状态**：仅在独立 worktree `phase4c-multimodal-corpus` 中，**未提交、未推送、未部署**。等待 Owner 单独授权提交/推送/部署；不提前进入 Phase 5。
+- **交付状态**：实现 `f63405f` 已快进合入并推送 `origin/main`，CI run `48698278866` **4/4 全绿**。备份 `data/backups/pid-agent-pre-phase4c-20261211-100952.pidbak`（原生格式与 SQLite payload 均验证）后部署，PID `90831`；健康、148 图、v17、integrity ok、历史 SVG 哈希一致。Phase 4C 已收口，不提前进入 Phase 5 实施。
 
 ## 上一状态（2026-12-10 —— S2/S6 清零与 Phase 4A 可审查工程先验库完成）
 
@@ -190,6 +199,14 @@ DSH 自动启动使用本目录的 `.venv/bin/pid-agent`。旧入口的解释器
 - **下一步（外部恢复条件）**：B2/B3/B4/B5/C1/C2/C3/C4/C5 与 D1–D5 已关闭，C6 与 C7 无法由本地 mock 或文档操作完成。恢复 C6 需要明确的真实 provider 调用授权及目标 endpoint/model/凭据；恢复 C7 需要真实工程师、真实项目试点、外部意见与人工批准，A6 人工 usability 仍需 Owner 评价。B4 首版仅覆盖单条水平/垂直管段；S2 端口角色默认不得猜测。冻结语料与历史 DI-1 证据不得改写，Linux/远端验收另行验证。
 
 ## 近期轮次
+
+### 2026-12-11 · Phase 5A 数据对齐与混合检测语料实施计划
+
+- 完成 `docs/superpowers/plans/2026-12-11-phase5a-pid-detector-dataset.md`，只覆盖 5A；5B 双路读图与 5C 独立基准另行计划。
+- 明确 32 外部类与 144 精确图例的显式稳定映射，外部 val 不参与训练/模型选择，自研 test 留出；输出 4500 张并原子化、可复现。
+- 核实 Phase 4C 已提交推送至 `f63405f`，更正过期交接；未重新核验远端 CI 或部署。
+- 实测外部镜像 400/100、47658/11840 框、500 唯一图像哈希；记录 README 数量与目录声明漂移，外部数据按 `research_only` 从严使用。
+- 本轮无生产代码、训练、模型调用或现场写入；纯文档仅做内容/引用/diff 检查。下一步等待 Owner 复核计划并选择执行方式。
 
 ### 2026-12-10 · Phase 4B 矢量 SVG 的 M6 治理化摄取
 

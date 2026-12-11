@@ -1,0 +1,68 @@
+{
+  "alignment_failures": 0,
+  "backup_path": "/tmp/.test-mm-corpus.backup-38073",
+  "independent_audit": {
+    "aligned_variant_annotation_sets": 160,
+    "actual_symbols_covered": 25,
+    "coco_category_ids": "1..144 with existing sample-relative raster paths",
+    "dexpi_xml_parsed": 20,
+    "document_identity_and_final_semantic_projection": "passed",
+    "dxf_modelspace_parsed": 20,
+    "effective_dpi": "150/200 within 0.25 integer-rounding tolerance",
+    "file_set_and_stale_reference_check": "passed",
+    "json_documents_parsed": 1040,
+    "listed_files_hashed": 1480,
+    "png_files_decoded_dimension_and_source_hash_checked": 360,
+    "qa_schema_roundtrip_and_digest_recompute": "passed",
+    "sha256_and_byte_counts": "passed",
+    "svg_documents_parsed": 20,
+    "unique_semantic_content_qa_and_raster_digests": 20,
+    "yolo_category_ids": "0..143",
+    "yolo_text_files_hashed": 20
+  },
+  "manifest_sha256": "5fb9e44232706a7e625ef51a0909c40829242a619531142c3a4deb2b4c0a176e",
+  "out": "/tmp/test-mm-corpus",
+  "passed": 20,
+  "qa_max": 50,
+  "qa_min": 34,
+  "replay": {
+    "all_files_byte_identical": true,
+    "manifest_byte_identical": true,
+    "second_out": "/tmp/test-mm-corpus-2"
+  },
+  "sample_count": 20,
+  "seed": 20261210,
+  "split_counts": {
+    "test": 4,
+    "train": 10,
+    "val": 6
+  },
+  "visual_review": {
+    "clean_montage": ".superpowers/sdd/2026-12-10-phase4c-multimodal-corpus/smoke-clean-montage.png",
+    "result": "passed_for_symbol_boxes_ports_routes_and_text_legibility",
+    "rotate_montage": ".superpowers/sdd/2026-12-10-phase4c-multimodal-corpus/smoke-rotate-montage.png",
+    "sample_ids": [
+      "mm_0001",
+      "mm_0002",
+      "mm_0003",
+      "mm_0004",
+      "mm_0005",
+      "mm_0006",
+      "mm_0007",
+      "mm_0008",
+      "mm_0009",
+      "mm_0010",
+      "mm_0011",
+      "mm_0012",
+      "mm_0013",
+      "mm_0014",
+      "mm_0015",
+      "mm_0016",
+      "mm_0017",
+      "mm_0018",
+      "mm_0019",
+      "mm_0020"
+    ],
+    "scope": "Visual annotation alignment and legibility only; not engineering approval or M6 Final Acceptance."
+  }
+}

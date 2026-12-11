@@ -58,6 +58,10 @@ credentials*
 # External research corpora (large binaries & nested git clones; keep SOURCES.md tracked)
 research_examples/external-pid-corpus/*
 !research_examples/external-pid-corpus/SOURCES.md
+research_examples/synthetic-multimodal-pid/
+research_examples/.synthetic-multimodal-pid.staging-*/
+research_examples/.synthetic-multimodal-pid.backup-*/
+research_examples/.synthetic-multimodal-pid.commit-*.json
 
 # Local agent scratch / learning state
 .learnings/

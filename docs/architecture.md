@@ -11,6 +11,8 @@
 > （如 M13 多域原子变更集执行器），不存在任意直写路径。
 
 > **Phase 4B 对账（2026-12-10）**：`svg_vector.py` 将安全 XML、仿射变换、路径、文字和本地引用归一化为只读矢量观察；`m6_svg_adapter.py` 复用既有 M6 pin → 区域 → proposed candidate → 人工确认 → patch → apply-v2 → revert 链。未确认前只写独立审查队列，目标工程文档保持原 revision；没有新增 HTTP/MCP 写面、数据库 schema 或第二工程写路径。无法证明的类别、方向、CSS/引用语义与超限输入均 fail-closed 为 `unresolved` 或稳定错误。
+>
+> **Phase 4C 对账（2026-12-11）**：`multimodal_pid_corpus.py` 从同一 governed Document / EngineeringGraph 派生 SVG、DXF、DEXPI、栅格、检测/端口/管线/OCR/邻接标注与 PIDQA。`semantic/spec.json` 同时保存原始 `intent_spec` 与去除时间戳的最终 Document，图例覆盖只按最终 Document 统计。场景只使用自研图例、已审查工程先验和既有材料化/导出事务；多页模板是真实 OPC 入口/出口与并联泵链，覆盖样本由泵主管链加一个合法短链覆盖对象组成，不陈列孤立设备。PIDQA 按最终交付题集计算 digest；标注绑定源 PNG 哈希，clean150/200 使用真实 DPI，退化共享文档到像素的仿射证据。输出目录、staging、恢复记录和 backup 均不入 git；生成器只写独立语料目录和临时 SQLite，不增加生产写面、schema migration、人工 gold、校准结论或 M6 Final Acceptance。
 
 ## 设计原则
 

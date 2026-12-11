@@ -1,0 +1,127 @@
+{
+  "schema": "pid-agent.multimodal-corpus-summary/1",
+  "alignment_failures": 0,
+  "audit": {
+    "actual_symbol_coverage": {
+      "covered": 144,
+      "total": 144
+    },
+    "aligned_variant_annotation_sets": 4000,
+    "dexpi_xml_documents": 500,
+    "dxf_documents": 500,
+    "entity_count_max": 14,
+    "entity_count_min": 6,
+    "file_count": 37000,
+    "json_documents": 26000,
+    "main_report": ".superpowers/sdd/2026-12-10-phase4c-multimodal-corpus/full-audit.json",
+    "payload_bytes": 3718785377,
+    "png_files": 9000,
+    "qa_schema_roundtrip_and_digest_recompute": "passed",
+    "replay_report": ".superpowers/sdd/2026-12-10-phase4c-multimodal-corpus/replay-audit.json",
+    "svg_documents": 500,
+    "unique_semantic_content_qa_and_raster_digests": 500,
+    "yolo_text_files": 500
+  },
+  "family_counts": {
+    "control_valve_bypass": 50,
+    "coverage_test": 50,
+    "coverage_train": 50,
+    "coverage_val": 50,
+    "heat_exchanger_utility": 50,
+    "instrumented_vessel": 50,
+    "multi_sheet_opc": 50,
+    "parallel_pumps": 50,
+    "recycle_branch": 50,
+    "simple_process": 50
+  },
+  "manifest_sha256": "a688d64b3e42d7301de32a84fed86d0133cbb83c5e99e8aba9f62c1624e3944a",
+  "out": "research_examples/synthetic-multimodal-pid",
+  "passed": 500,
+  "qa_max": 50,
+  "qa_min": 34,
+  "replay": {
+    "all_files_byte_identical": true,
+    "audit_reports_identical": true,
+    "manifest_byte_identical": true,
+    "second_out": "/tmp/phase4c-multimodal-replay",
+    "subset_files_byte_identical": 750,
+    "subset_sample_ids": [1, 4, 7, 9, 25, 50, 125, 250, 375, 500]
+  },
+  "review": {
+    "critical_findings_closed": 4,
+    "deferred_minors": [
+      "Replace the vacuous el_aux_ augmentation assertion with a legal five-entity fixture in a later cleanup.",
+      "Add direct ±1.5° and embedded instrument/OPC hand-computed OCR/affine tests plus corrupt-mask fixtures."
+    ],
+    "important_findings_closed": 6,
+    "independent_reviewer": "agent-2",
+    "status": "all Critical/Important findings closed with RED→GREEN evidence"
+  },
+  "sample_count": 500,
+  "seed": 20261210,
+  "semantic": {
+    "final_document_included": true,
+    "intent_spec_included": true,
+    "schema": "pid-agent.multimodal-semantic/2",
+    "symbol_coverage_source": "final Document, not intent-only allocation"
+  },
+  "split_counts": {
+    "test": 100,
+    "train": 250,
+    "val": 150
+  },
+  "usage_boundary": {
+    "commit_push_deploy": "not performed; separate Owner authorization required",
+    "generated_corpus_tracked_in_git": false,
+    "human_gold_corpus": false,
+    "live_library": {
+      "documents": 148,
+      "foreign_key_issues": 0,
+      "integrity": "ok",
+      "schema_version": 17
+    },
+    "m6_final_acceptance_or_calibration_evidence": false
+  },
+  "verification": {
+    "backend_pytest": "2425 passed, 0 failed",
+    "browser_local": "88 passed, 1 skipped",
+    "browser_secrets": "passed",
+    "browser_shared": "9 passed",
+    "frozen_identity": "recomputed on CPython 3.11.15",
+    "frontend_builds": "production and E2E passed",
+    "frontend_unit": "185 passed",
+    "m5_acceptance": "72/72 with evidence_verified=true",
+    "m5_coverage": "4 promoted, 3 unreachable, all negative controls red",
+    "m5_dev": "24/24",
+    "m5_release_readiness": "PASS with external model qualification still pending",
+    "m5_scale": "5/5",
+    "quality_harness": "9/9",
+    "ruff": "passed"
+  },
+  "visual_review": {
+    "families": [
+      "simple_process",
+      "parallel_pumps",
+      "control_valve_bypass",
+      "recycle_branch",
+      "coverage_train",
+      "instrumented_vessel",
+      "heat_exchanger_utility",
+      "coverage_val",
+      "multi_sheet_opc",
+      "coverage_test"
+    ],
+    "montages": [
+      ".superpowers/sdd/2026-12-10-phase4c-multimodal-corpus/full-clean150-montage.png",
+      ".superpowers/sdd/2026-12-10-phase4c-multimodal-corpus/full-clean200-montage.png",
+      ".superpowers/sdd/2026-12-10-phase4c-multimodal-corpus/full-rotate-montage.png",
+      ".superpowers/sdd/2026-12-10-phase4c-multimodal-corpus/full-gaussian-montage.png",
+      ".superpowers/sdd/2026-12-10-phase4c-multimodal-corpus/full-salt_pepper-montage.png",
+      ".superpowers/sdd/2026-12-10-phase4c-multimodal-corpus/full-jpeg-montage.png",
+      ".superpowers/sdd/2026-12-10-phase4c-multimodal-corpus/full-monochrome-montage.png",
+      ".superpowers/sdd/2026-12-10-phase4c-multimodal-corpus/full-linewidth_paper-montage.png"
+    ],
+    "result": "all 10 families x 8 raster variants visually reviewed; no visible symbol-box, port or route offset",
+    "scope": "visual alignment and legibility only, not engineering approval"
+  }
+}

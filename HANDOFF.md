@@ -2,14 +2,14 @@
 
 > 交接文档：每次开新会话先读本文件。更新规则见 `AGENTS.md`「HANDOFF 交接规则」。
 
-## 当前状态（2026-12-10 —— Phase 4B 矢量 SVG 的 M6 治理化摄取完成）
+## 当前状态（2026-12-11 —— Phase 4C 自研五模态 P&ID 语料工厂完成）
 
-- **Phase 4B**：新增 `svg_vector.py` 与 `m6_svg_adapter.py`，确定性解析安全 XML、仿射变换、路径、文字和本地 `<use>`；空间聚类、唯一位号绑定和方向+端点双证据连接全部复用 M6 八层链。未确认前只产 `proposed` 候选，原生 confirm→compile→apply-v2→revert 与审计通过；无 schema 迁移、新写面或第二 writer。
-- **真实评测**：`reports/m6-svg-ingestion-eval.json` 覆盖 33 份输入，**22 份入队、10 份 HTML 错误页、1 份 DTD 安全拒绝**；84 簇、4 个位号文本全部唯一绑定。报告双跑字节一致，SHA-256 `431da10f2d9c3279a9ca7b48b1cfa6894089b2947f7fe188408181458ecf501f`；两条容器/泵微标签均 2/2，但不外推为全语料识别精度或 M6 Final Acceptance。
-- **审查**：独立 reviewer 初报 0 Critical + 9 Important，命名空间/词法、id 语义、嵌套冲突、CSS、tspan、viewport、资源上限与读失败隔离均以 RED→GREEN 关闭；4 项 Minor 延期记录，未混入本轮。
-- **已验证**：最终后端全量 **2392 passed / 0 failed**；M6 关联 **238 passed**；前端 185、双 build、secrets、浏览器 **88+1**、shared **9/9**、Ruff、diff-check、质量 **9/9**、M5 dev **24/24**、acceptance **72/72**、scale **5/5**、coverage 与冻结身份通过。
-- **现场与边界**：现场库 **schema v17、integrity ok、148 图**，HTTP 健康；未写现场数据。21 份已恢复原件的错误页备份在 `/tmp/e001-wikimedia-invalid-svg-backup-20261210`，其余 10 份错误页仍在原语料路径，仅本机。
-- **交付状态**：实现 `c924f55` 已快进合入并推送 `origin/main`，CI run `48513264098` **4/4 全绿**。备份 `data/backups/pid-agent-pre-phase4b-20261210-214116.pidbak`（原生格式与 SQLite payload 均验证）后部署，PID `83316`；健康、148 图、v17、integrity ok、历史 SVG 与部署前逐字节一致。停在 Phase 4B，不提前进入 Phase 4C。
+- **交付**：`backend/agentcad/multimodal_pid_corpus.py` 与 `scripts/generate_multimodal_pid_corpus.py` 生成 500 张五模态语料；最终 Document 实际覆盖 **144/144** 图例，10 族各 50、train/val/test **250/150/100**，每图 6–14 实体、34–50 QA。`semantic/spec.json` 同时保存 `intent_spec` 与最终 Document；OPC 有真实对端，覆盖对象为合法短链，不陈列孤立设备。
+- **审查**：独立 reviewer 初报 **4 Critical + 6 Important + 2 Minor**，val/test 重复、最终语义/覆盖、伪工艺附件、QA schema/digest、YOLO/COCO、源 PNG、真实 DPI、seed、原子恢复与 hermetic CI 全部 RED→GREEN 关闭；两项 Minor 延期记录。
+- **全量证据**：两套语料各 **3.5 GiB、37,000 文件、9,000 PNG、4,000 变体投影**，独立审计一致；根清单及全目录逐字节一致，SHA-256 `a688d64b3e42d7301de32a84fed86d0133cbb83c5e99e8aba9f62c1624e3944a`；10 个抽样共 750 文件一致，10 族 × 8 变体 overlay 已目检。报告 `reports/multimodal-pid-corpus-summary.{md,json}`。
+- **已验证**：后端全量 **2425 passed / 0 failed**；前端 185、双 build、浏览器 **88+1**、shared **9/9**、secrets、Ruff、质量 **9/9**、M5 dev **24/24**、acceptance **72/72**、scale **5/5**、coverage/readiness 通过；CPython 3.11.15 独立复算冻结身份。
+- **现场与边界**：现场库 **schema v17、integrity ok、148 图、外键问题 0**，未写现场数据。生成目录、staging、恢复记录和 backup 均 git-ignored；合成研发语料不冒充人工 gold、校准证据或 M6 Final Acceptance。
+- **交付状态**：仅在独立 worktree `phase4c-multimodal-corpus` 中，**未提交、未推送、未部署**。等待 Owner 单独授权提交/推送/部署；不提前进入 Phase 5。
 
 ## 上一状态（2026-12-10 —— S2/S6 清零与 Phase 4A 可审查工程先验库完成）
 

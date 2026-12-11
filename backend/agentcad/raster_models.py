@@ -71,6 +71,9 @@ class _RasterObservation(_StrictModel):
 
     def _derived_observation_id(self) -> str:
         payload = self.model_dump(mode="json", exclude={"observation_id"})
+        for field_name in ("route_ids", "observation_ids"):
+            if field_name in payload:
+                payload[field_name] = sorted(payload[field_name])
         return _content_observation_id(self._identity_prefix, payload)
 
 
@@ -319,7 +322,12 @@ def _validate_score(score: Any) -> None:
         raise ValueError("observation score must be finite and between zero and one")
 
 
-def validate_raster_packet(packet: RasterExtractionPackage, *, image_bytes: bytes) -> None:
+def validate_raster_packet(
+    packet: RasterExtractionPackage,
+    *,
+    image_bytes: bytes,
+    source_bytes: bytes | None = None,
+) -> None:
     if not isinstance(packet, RasterExtractionPackage):
         raise ValueError("packet must be a RasterExtractionPackage")
     if packet.schema_ != RASTER_PACKET_SCHEMA or packet.coordinate_frame != "pixels":
@@ -383,6 +391,8 @@ def validate_raster_packet(packet: RasterExtractionPackage, *, image_bytes: byte
         _validate_point(connection.point, packet.width, packet.height)
         if len(set(connection.route_ids)) != len(connection.route_ids):
             raise ValueError("route references must be unique")
+        if connection.route_ids != tuple(sorted(connection.route_ids)):
+            raise ValueError("noncanonical route_ids: route references must be sorted")
     for issue in packet.issues:
         if not isinstance(issue, RasterIssue):
             raise ValueError("invalid raster issue")
@@ -390,6 +400,8 @@ def validate_raster_packet(packet: RasterExtractionPackage, *, image_bytes: byte
             _validate_box(issue.region, packet.width, packet.height)
         if len(set(issue.observation_ids)) != len(issue.observation_ids):
             raise ValueError("issue references must be unique")
+        if issue.observation_ids != tuple(sorted(issue.observation_ids)):
+            raise ValueError("noncanonical observation_ids: issue references must be sorted")
 
     observation_ids = [observation.observation_id for observation in observations]
     if len(set(observation_ids)) != len(observation_ids):
@@ -413,6 +425,15 @@ def validate_raster_packet(packet: RasterExtractionPackage, *, image_bytes: byte
     actual_image_sha256 = hashlib.sha256(image_bytes).hexdigest() if image_bytes else ""
     if packet.image_sha256 != actual_image_sha256:
         raise ValueError("image_sha256 does not match the supplied raster bytes")
+    actual_source_bytes = source_bytes
+    if actual_source_bytes is None:
+        if packet.source_sha256 != packet.image_sha256:
+            raise ValueError("source_bytes is required when source and raster hashes differ")
+        actual_source_bytes = image_bytes
+    if not isinstance(actual_source_bytes, bytes):
+        raise ValueError("source_bytes must be bytes")
+    if packet.source_sha256 != hashlib.sha256(actual_source_bytes).hexdigest():
+        raise ValueError("source_sha256 does not match the supplied original-source bytes")
     width, height, _, _ = _load_raster_pixels(image_bytes)
     if (packet.width, packet.height) != (width, height):
         raise ValueError(

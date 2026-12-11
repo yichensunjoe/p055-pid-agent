@@ -42,11 +42,13 @@ def _packet(
     routes: tuple[RasterRoute, ...] = (),
     connections: tuple[RasterConnectionObservation, ...] = (),
     issues: tuple[RasterIssue, ...] = (),
+    source_bytes: bytes | None = None,
 ) -> RasterExtractionPackage:
     image_sha256 = _sha256(image_bytes)
+    source_sha256 = image_sha256 if source_bytes is None else _sha256(source_bytes)
     return RasterExtractionPackage(
         schema="pid-agent.raster-extraction/1",
-        source_sha256=image_sha256,
+        source_sha256=source_sha256,
         image_sha256=image_sha256,
         page=1,
         width=width,
@@ -252,6 +254,34 @@ def test_packet_source_and_identity_validation() -> None:
         validate_raster_packet(packet, image_bytes=_image_bytes() + b"changed")
 
 
+def test_distinct_original_source_requires_matching_source_bytes() -> None:
+    image_bytes = _image_bytes()
+    source_bytes = b"original single-page PDF source"
+    packet = _packet(image_bytes, source_bytes=source_bytes)
+
+    with pytest.raises(ValueError, match="source_bytes is required"):
+        validate_raster_packet(packet, image_bytes=image_bytes)
+
+    validate_raster_packet(packet, image_bytes=image_bytes, source_bytes=source_bytes)
+
+
+def test_same_file_source_rejects_explicit_source_drift() -> None:
+    image_bytes = _image_bytes()
+    packet = _packet(image_bytes)
+
+    validate_raster_packet(packet, image_bytes=image_bytes, source_bytes=image_bytes)
+    with pytest.raises(ValueError, match="source_sha256"):
+        validate_raster_packet(packet, image_bytes=image_bytes, source_bytes=b"drifted source")
+
+
+def test_distinct_original_source_rejects_content_drift() -> None:
+    image_bytes = _image_bytes()
+    packet = _packet(image_bytes, source_bytes=b"expected original source")
+
+    with pytest.raises(ValueError, match="source_sha256"):
+        validate_raster_packet(packet, image_bytes=image_bytes, source_bytes=b"drifted source")
+
+
 def test_invalid_page_and_dimensions_are_rejected() -> None:
     image_bytes = _image_bytes()
     payload = _packet(image_bytes).model_dump(by_alias=True)
@@ -313,6 +343,64 @@ def test_dangling_route_and_issue_references_are_rejected() -> None:
     )
     with pytest.raises(ValueError, match="dangling issue reference"):
         validate_raster_packet(_packet(image_bytes, issues=(issue,)), image_bytes=image_bytes)
+
+
+def test_model_copy_reversed_route_references_cannot_bypass_canonical_identity() -> None:
+    _, _, _, horizontal, vertical, crossing = _crossing_observations()
+    reversed_constructor = RasterConnectionObservation(
+        kind=crossing.kind,
+        point=crossing.point,
+        route_ids=tuple(reversed(crossing.route_ids)),
+    )
+    assert reversed_constructor.observation_id == crossing.observation_id
+    assert reversed_constructor.model_dump_json() == crossing.model_dump_json()
+
+    reversed_copy = crossing.model_copy(update={"route_ids": tuple(reversed(crossing.route_ids))})
+    recomputed_id = reversed_copy._derived_observation_id()
+    bypass = reversed_copy.model_copy(update={"observation_id": recomputed_id})
+    image_bytes = _image_bytes()
+    packet = _packet(
+        image_bytes,
+        routes=(horizontal, vertical),
+        connections=(bypass,),
+    )
+
+    with pytest.raises(ValueError, match="noncanonical route_ids"):
+        validate_raster_packet(packet, image_bytes=image_bytes)
+    assert recomputed_id == crossing.observation_id
+
+
+def test_model_copy_reversed_issue_references_cannot_bypass_canonical_identity() -> None:
+    first, _, text, _, _, _ = _crossing_observations()
+    issue = RasterIssue(
+        code="manual_review",
+        message="Review the observations.",
+        observation_ids=(first.observation_id, text.observation_id),
+    )
+    reversed_constructor = RasterIssue(
+        code=issue.code,
+        message=issue.message,
+        observation_ids=tuple(reversed(issue.observation_ids)),
+    )
+    assert reversed_constructor.observation_id == issue.observation_id
+    assert reversed_constructor.model_dump_json() == issue.model_dump_json()
+
+    reversed_copy = issue.model_copy(
+        update={"observation_ids": tuple(reversed(issue.observation_ids))}
+    )
+    recomputed_id = reversed_copy._derived_observation_id()
+    bypass = reversed_copy.model_copy(update={"observation_id": recomputed_id})
+    image_bytes = _image_bytes()
+    packet = _packet(
+        image_bytes,
+        detections=(first,),
+        texts=(text,),
+        issues=(bypass,),
+    )
+
+    with pytest.raises(ValueError, match="noncanonical observation_ids"):
+        validate_raster_packet(packet, image_bytes=image_bytes)
+    assert recomputed_id == issue.observation_id
 
 
 def _png_chunk(kind: bytes, payload: bytes) -> bytes:

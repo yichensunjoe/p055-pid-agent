@@ -32,7 +32,7 @@ from .m6_source_adapter import (
     TargetDocumentError,
 )
 from .models import CreateDocumentRequest, Document, StrictModel
-from .pid_detector_dataset import DetectionClassMap, load_detection_class_map
+from .pid_detector_dataset import DetectionClassMap, load_detection_class_map_bytes
 from .raster_geometry import quantized_point_rect_distance
 from .raster_models import (
     PixelBox,
@@ -100,6 +100,26 @@ class _Direction:
     issue_ids: tuple[str, ...] = ()
 
 
+def _canonical_packet(packet: RasterExtractionPackage) -> RasterExtractionPackage:
+    updates = {}
+    for field_name in ("detections", "texts", "routes", "connections", "issues"):
+        observations = []
+        for observation in sorted(
+            getattr(packet, field_name), key=lambda item: item.observation_id
+        ):
+            references = {}
+            for reference_name in ("route_ids", "observation_ids"):
+                if hasattr(observation, reference_name):
+                    references[reference_name] = tuple(
+                        sorted(getattr(observation, reference_name))
+                    )
+            observations.append(
+                observation.model_copy(update=references) if references else observation
+            )
+        updates[field_name] = tuple(observations)
+    return packet.model_copy(update=updates)
+
+
 def _packet_sha256(packet: RasterExtractionPackage) -> str:
     payload = packet.model_dump(mode="json", by_alias=True)
     for field_name in ("detections", "texts", "routes", "connections", "issues"):
@@ -138,13 +158,14 @@ def _region(
     element_refs: list[str] | tuple[str, ...],
     texts: tuple[RasterTextObservation, ...] = (),
 ) -> SourceRegion:
+    ordered_texts = tuple(sorted(texts, key=lambda item: item.observation_id))
     region = build_source_region(
         artifact=artifact,
         geometry_selector=bbox_geometry(geometry) if geometry is not None else None,
         element_refs=sorted(set(element_refs)),
         text_spans=[
             TextSpan(text=text.text, bounds=bbox_geometry(_pixel_bounds(text.box)))
-            for text in texts
+            for text in ordered_texts
         ],
     )
     return region.model_copy(update={"page": packet.page, "coordinate_frame": "pixels"})
@@ -267,7 +288,7 @@ def _text_span_evidence(
 def _direction_evidence(packet: RasterExtractionPackage) -> dict[str, _Direction]:
     route_ids = {route.observation_id for route in packet.routes}
     directions: dict[str, _Direction] = {}
-    for issue in packet.issues:
+    for issue in sorted(packet.issues, key=lambda item: item.observation_id):
         if issue.code != RASTER_FLOW_DIRECTION_ISSUE:
             continue
         for route_id in issue.observation_ids:
@@ -301,7 +322,7 @@ def _load_packet_class_map(
             "packet class-map identity does not match the pinned class map",
             code="class_map_mismatch",
         )
-    class_map = load_detection_class_map(_CLASS_MAP_PATH, registry=registry)
+    class_map = load_detection_class_map_bytes(class_map_bytes, registry=registry)
     if packet.registry_fingerprint != registry.fingerprint():
         raise RasterImportError(
             "packet registry identity does not match the service symbol registry",
@@ -316,6 +337,7 @@ def _validate_derivation_identity(
     registry: SymbolRegistry,
     class_map: DetectionClassMap,
 ) -> None:
+    class_map.verify_source_sha256(packet.class_map_sha256)
     fingerprint = registry.fingerprint()
     if class_map.registry_fingerprint != fingerprint or packet.registry_fingerprint != fingerprint:
         raise ValueError("packet, class map and service registry fingerprints must match")
@@ -329,6 +351,7 @@ def derive_raster_candidates(
     registry: SymbolRegistry,
     class_map: DetectionClassMap,
 ) -> list[SemanticCandidate]:
+    packet = _canonical_packet(packet)
     _validate_derivation_identity(packet, registry=registry, class_map=class_map)
     detections = tuple(sorted(packet.detections, key=lambda item: item.observation_id))
     detection_by_id = {item.observation_id: item for item in detections}
@@ -356,6 +379,15 @@ def derive_raster_candidates(
         if binding is not None and binding.status == "unique":
             host_tags[binding.detection_ids[0]].append(text)
 
+    tag_hosts: dict[str, set[str]] = {}
+    tag_texts: dict[str, set[str]] = {}
+    for detection_id, texts in host_tags.items():
+        for text in texts:
+            tag = tag_readings[text.observation_id]
+            tag_hosts.setdefault(tag, set()).add(detection_id)
+            tag_texts.setdefault(tag, set()).add(text.observation_id)
+    duplicate_tags = {tag for tag, hosts in tag_hosts.items() if len(hosts) > 1}
+
     candidates: list[SemanticCandidate] = []
     host_states: dict[str, _HostState] = {}
     for detection in detections:
@@ -372,12 +404,24 @@ def derive_raster_candidates(
             unresolved_reason = "out_of_catalog"
         if len(tags) > 1:
             unresolved_reason = "ambiguous"
+        region_detection_ids = {detection.observation_id}
+        region_text_ids = {text.observation_id for text in texts}
+        for tag in tags:
+            if tag in duplicate_tags:
+                unresolved_reason = "ambiguous"
+                region_detection_ids.update(tag_hosts[tag])
+                region_text_ids.update(tag_texts[tag])
+        region_texts = tuple(
+            text
+            for text in sorted(packet.texts, key=lambda item: item.observation_id)
+            if text.observation_id in region_text_ids
+        )
         region = _region(
             packet,
             artifact,
             geometry=_pixel_bounds(detection.box),
-            element_refs=[detection.observation_id, *(text.observation_id for text in texts)],
-            texts=texts,
+            element_refs=[*region_detection_ids, *region_text_ids],
+            texts=region_texts,
         )
         evidence = [
             CandidateEvidence(
@@ -410,6 +454,19 @@ def derive_raster_candidates(
                 observed_value=detection.class_key if not matches else "",
             ),
         ]
+        evidence.extend(
+            CandidateEvidence(
+                kind="neighbour",
+                detail=(
+                    f"tag {tag!r} is bound to multiple hosts "
+                    f"{sorted(tag_hosts[tag])} with texts {sorted(tag_texts[tag])}"
+                ),
+                region_id=region.region_id,
+                observed_value=tag,
+            )
+            for tag in tags
+            if tag in duplicate_tags
+        )
         for text in texts:
             evidence.extend(
                 _text_span_evidence(
@@ -540,14 +597,24 @@ def derive_raster_candidates(
             elif tag_counts.get(state.tag) != 1:
                 reason = _merge_reason(reason, "ambiguous")
         involved_texts = tuple(
-            text
-            for detection_id in involved_ids
-            for text in host_tags.get(detection_id, [])
+            sorted(
+                (
+                    text
+                    for detection_id in involved_ids
+                    for text in host_tags.get(detection_id, [])
+                ),
+                key=lambda item: item.observation_id,
+            )
         )
         direction_issues = tuple(
-            issue
-            for issue in packet.issues
-            if issue.observation_id in direction.issue_ids
+            sorted(
+                (
+                    issue
+                    for issue in packet.issues
+                    if issue.observation_id in direction.issue_ids
+                ),
+                key=lambda item: item.observation_id,
+            )
         )
         region = _region(
             packet,
@@ -664,7 +731,7 @@ def derive_raster_candidates(
                         kind="geometry",
                         detail=(
                             f"traced {connection.kind} at {connection.point}; "
-                            f"routes={list(connection.route_ids)}"
+                            f"routes={sorted(connection.route_ids)}"
                         ),
                         region_id=region.region_id,
                         observed_value=connection.kind,
@@ -676,7 +743,7 @@ def derive_raster_candidates(
                             region_id=region.region_id,
                             observed_value=route_id,
                         )
-                        for route_id in connection.route_ids
+                        for route_id in sorted(connection.route_ids)
                     ),
                 ],
                 model_producer=False,
@@ -729,6 +796,7 @@ def import_raster_source(
     source_bytes: bytes | None = None,
     name: str = "Raster P&ID source",
 ) -> Document:
+    packet = _canonical_packet(packet)
     try:
         validate_raster_packet(packet, image_bytes=image_bytes, source_bytes=source_bytes)
     except ValueError as exc:
@@ -834,7 +902,8 @@ def ingest_raster(
     *,
     target_document_id: str,
 ) -> RasterIngestionSummary:
-    _target(service, source, packet, target_document_id)
+    packet = _canonical_packet(packet)
+    target = _target(service, source, packet, target_document_id)
     _verify_packet_against_source(source, packet, image_bytes)
     class_map = _load_packet_class_map(packet, service.symbols)
     adapter = M6SourceAdapter(service.store, service.symbols)
@@ -862,12 +931,19 @@ def ingest_raster(
             source_document_id=source.id,
             expected_source_revision=artifact.source_revision,
             expected_source_content_hash=artifact.content_hash,
+            expected_target_document_id=target.id,
+            expected_target_revision=target.revision,
+            expected_target_content_hash=document_content_hash(target),
+            expected_target_canvas=(target.canvas.width, target.canvas.height),
+            expected_target_origin=(0.0, 0.0),
         )
     except M6FilingError as exc:
         if exc.code == "candidate_identity_conflict":
             raise CandidateIdentityConflict(str(exc)) from exc
         if exc.code.startswith("source_"):
             raise SourceVerificationError(str(exc), code=exc.code) from exc
+        if exc.code.startswith("target_"):
+            raise TargetDocumentError(str(exc), code=exc.code) from exc
         raise
     counts = {
         "candidates": len(candidates),

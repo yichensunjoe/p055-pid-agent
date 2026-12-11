@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import sqlite3
 from io import BytesIO
@@ -11,6 +12,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from agentcad.config import Settings
+from agentcad.engineering_ir import document_content_hash
 from agentcad.m6_candidate_core import filing_decision
 from agentcad.m6_candidate_models import (
     CandidateEvidence,
@@ -32,7 +34,7 @@ from agentcad.m6_source_adapter import (
     TargetDocumentError,
 )
 from agentcad.main import create_app
-from agentcad.models import CreateDocumentRequest, Point, TextElement
+from agentcad.models import CreateDocumentRequest, Document, Point, TextElement
 from agentcad.pid_detector_dataset import load_detection_class_map
 from agentcad.raster_models import (
     RASTER_PACKET_SCHEMA,
@@ -146,6 +148,65 @@ def _two_host_packet(*, direction: str | None = "forward", source_bytes: bytes |
         routes=(route,),
         issues=issues,
         source_bytes=source_bytes,
+    )
+
+
+def _replay_packet():
+    pump, tank, pump_tag, tank_tag, route = _two_host_observations()
+    branch = RasterRoute(points=((240.0, 90.0), (240.0, 200.0)))
+    first_junction = RasterConnectionObservation(
+        kind="t_junction",
+        point=(240.0, 90.0),
+        route_ids=(route.observation_id, branch.observation_id),
+    )
+    second_junction = RasterConnectionObservation(
+        kind="crossing",
+        point=(240.0, 110.0),
+        route_ids=(route.observation_id, branch.observation_id),
+    )
+    forward = RasterIssue(
+        code="flow_direction",
+        message="forward",
+        observation_ids=(route.observation_id,),
+    )
+    reverse = RasterIssue(
+        code="flow_direction",
+        message="reverse",
+        observation_ids=(route.observation_id, branch.observation_id),
+    )
+    gap = RasterIssue(
+        code="collinear_route_gap",
+        message="two route observations require review",
+        observation_ids=(pump.observation_id, route.observation_id, branch.observation_id),
+    )
+    return _packet(
+        detections=(pump, tank),
+        texts=(pump_tag, tank_tag),
+        routes=(route, branch),
+        connections=(first_junction, second_junction),
+        issues=(forward, reverse, gap),
+    )
+
+
+def _shuffle_all_packet_references(packet: RasterExtractionPackage) -> RasterExtractionPackage:
+    return packet.model_copy(
+        update={
+            "detections": tuple(reversed(packet.detections)),
+            "texts": tuple(reversed(packet.texts)),
+            "routes": tuple(reversed(packet.routes)),
+            "connections": tuple(
+                connection.model_copy(
+                    update={"route_ids": tuple(reversed(connection.route_ids))}
+                )
+                for connection in reversed(packet.connections)
+            ),
+            "issues": tuple(
+                issue.model_copy(
+                    update={"observation_ids": tuple(reversed(issue.observation_ids))}
+                )
+                for issue in reversed(packet.issues)
+            ),
+        }
     )
 
 
@@ -364,31 +425,103 @@ def test_missing_direction_and_equidistant_endpoints_never_infer_from_position()
     )
 
 
-def test_duplicate_tags_on_distinct_hosts_suppress_relationships() -> None:
+def _duplicate_tag_packet():
     pump, tank, pump_tag, _tank_tag, route = _two_host_observations()
     duplicate_tag = _text("P-101", _box(400, 160, 50, 20))
+    tagless = RasterDetection(box=_box(520, 20, 30, 30), class_key="gate_valve", score=0.8)
     direction = RasterIssue(
         code="flow_direction",
         message="forward",
         observation_ids=(route.observation_id,),
     )
-    packet, _ = _packet(
-        detections=(pump, tank),
+    return _packet(
+        detections=(pump, tank, tagless),
         texts=(pump_tag, duplicate_tag),
         routes=(route,),
         issues=(direction,),
     )
 
+
+def test_duplicate_tags_on_distinct_hosts_suppress_relationships() -> None:
+    pump, tank, pump_tag, _tank_tag, _route = _two_host_observations()
+    duplicate_tag = _text("P-101", _box(400, 160, 50, 20))
+    packet, _ = _duplicate_tag_packet()
+
     candidates = _derive(packet)
 
     assert not any(candidate.candidate_type == "connection_relationship" for candidate in candidates)
+    assert not any(candidate.proposed_semantics.equipment_tag for candidate in candidates)
+    tagless_symbols = [
+        candidate for candidate in candidates if candidate.candidate_type == "symbol_class"
+    ]
+    assert len(tagless_symbols) == 1
+    assert tagless_symbols[0].proposed_semantics.symbol_class == "gate_valve"
+    competing_refs = {
+        pump.observation_id,
+        tank.observation_id,
+        pump_tag.observation_id,
+        duplicate_tag.observation_id,
+    }
+    duplicate_candidates = [
+        candidate
+        for candidate in candidates
+        if candidate.candidate_type == "unresolved"
+        and _route.observation_id not in candidate.region.element_refs
+        and any(span.text == "P-101" for span in candidate.region.text_spans)
+    ]
+    assert len(duplicate_candidates) == 2
+    for candidate in duplicate_candidates:
+        assert candidate.proposed_semantics.unresolved_reason == "ambiguous"
+        assert competing_refs <= set(candidate.region.element_refs)
+        assert {span.text for span in candidate.region.text_spans} == {"P-101"}
     route_candidate = next(
         candidate
         for candidate in candidates
         if candidate.candidate_type == "unresolved"
-        and route.observation_id in candidate.region.element_refs
+        and _route.observation_id in candidate.region.element_refs
     )
     assert route_candidate.proposed_semantics.unresolved_reason == "ambiguous"
+
+
+def test_duplicate_tag_candidates_cannot_be_confirmed_or_applied(tmp_path: Path) -> None:
+    settings = Settings(
+        database_path=tmp_path / "raster-duplicate-tags.db",
+        frontend_dist=tmp_path,
+        cors_origins=[],
+    )
+    with TestClient(create_app(settings)) as client:
+        service = client.app.state.service
+        packet, image_bytes = _duplicate_tag_packet()
+        source = import_raster_source(service, packet, image_bytes)
+        target = _target(service)
+        summary = ingest_raster(
+            service, source, image_bytes, packet, target_document_id=target.id
+        )
+        candidates = [service.store.get_semantic_candidate(item) for item in summary.candidate_ids]
+        duplicates = [
+            candidate
+            for candidate in candidates
+            if candidate.candidate_type == "unresolved"
+            and packet.routes[0].observation_id not in candidate.region.element_refs
+            and any(span.text == "P-101" for span in candidate.region.text_spans)
+        ]
+        assert len(duplicates) == 2
+        assert all(candidate.candidate_type == "unresolved" for candidate in duplicates)
+
+        for candidate in duplicates:
+            response = client.post(
+                f"/api/v2/documents/{source.id}/m6/candidates/{candidate.candidate_id}/decisions",
+                json={
+                    "action": "confirm",
+                    "reviewer_identity": "human-reviewer",
+                    "reviewer_action": "试图确认全局重复位号",
+                },
+            )
+            assert response.status_code == 409
+            assert response.json()["detail"]["code"] == "unresolved_has_no_finding"
+        assert service.store.list_structured_patches() == []
+        assert service.store.list_apply_records() == []
+        assert service.get_document(target.id).revision == 0
 
 
 def test_route_only_observation_uses_deterministic_producer() -> None:
@@ -479,16 +612,71 @@ def test_traced_junctions_and_waypoints_remain_observations() -> None:
     assert any("240.0" in evidence.detail for evidence in route_candidate.evidence)
 
 
-def test_derivation_replay_is_stable_across_observation_order_and_time() -> None:
+def test_derivation_rejects_class_map_b_with_packet_a_identity(tmp_path: Path) -> None:
     packet, _ = _two_host_packet()
+    payload = json.loads(CLASS_MAP_PATH.read_text(encoding="utf-8"))
+    for mapping in payload["symbol_mappings"]:
+        if mapping["symbol_key"] == "centrifugal_pump":
+            mapping["class_key"] = "booster_pump"
+            mapping["relation"] = "specialization"
+            break
+    map_b_path = tmp_path / "class-map-b.json"
+    map_b_path.write_text(json.dumps(payload), encoding="utf-8")
+    registry = SymbolRegistry()
+    map_b = load_detection_class_map(map_b_path, registry=registry)
+    assert map_b.registry_fingerprint == _class_map().registry_fingerprint
+
+    with pytest.raises(ValueError, match="class.map.*SHA-256"):
+        derive_raster_candidates(
+            packet,
+            artifact=_artifact(),
+            target_document_id="doc_target",
+            registry=registry,
+            class_map=map_b,
+        )
+    assert "source_sha256" not in map_b.model_dump(mode="json", by_alias=True)
+
+
+def test_ingest_hashes_and_loads_the_same_class_map_bytes_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = _service(tmp_path)
+    packet, image_bytes = _two_host_packet()
+    source = import_raster_source(service, packet, image_bytes)
+    target = _target(service)
+    original_bytes = Path.read_bytes
+    original_text = Path.read_text
+    reads = []
+
+    def counted_bytes(path, *args, **kwargs):
+        if path == CLASS_MAP_PATH:
+            reads.append("bytes")
+        return original_bytes(path, *args, **kwargs)
+
+    def counted_text(path, *args, **kwargs):
+        if path == CLASS_MAP_PATH:
+            reads.append("text")
+        return original_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_bytes", counted_bytes)
+    monkeypatch.setattr(Path, "read_text", counted_text)
+    summary = ingest_raster(
+        service, source, image_bytes, packet, target_document_id=target.id
+    )
+
+    assert summary.filed_count == 3
+    assert reads == ["bytes"]
+
+
+def test_derivation_replay_is_stable_across_observation_order_and_time() -> None:
+    packet, _ = _replay_packet()
+    shuffled = _shuffle_all_packet_references(packet)
+    assert len(shuffled.connections) == 2
+    assert len(shuffled.issues) == 3
+
     first = _derive(packet)
     second = derive_raster_candidates(
-        packet.model_copy(
-            update={
-                "detections": tuple(reversed(packet.detections)),
-                "texts": tuple(reversed(packet.texts)),
-            }
-        ),
+        shuffled,
         artifact=_artifact(),
         target_document_id="doc_target",
         registry=SymbolRegistry(),
@@ -501,6 +689,34 @@ def test_derivation_replay_is_stable_across_observation_order_and_time() -> None
     assert [candidate_comparison_payload(candidate) for candidate in first] == [
         candidate_comparison_payload(candidate) for candidate in second
     ]
+
+
+def test_real_reingestion_with_all_nested_references_shuffled_is_idempotent(
+    tmp_path: Path,
+) -> None:
+    service = _service(tmp_path)
+    packet, image_bytes = _replay_packet()
+    source = import_raster_source(service, packet, image_bytes)
+    target = _target(service)
+    first = ingest_raster(
+        service, source, image_bytes, packet, target_document_id=target.id
+    )
+
+    second = ingest_raster(
+        service,
+        source,
+        image_bytes,
+        _shuffle_all_packet_references(packet),
+        target_document_id=target.id,
+    )
+
+    assert second.candidate_ids == first.candidate_ids
+    assert second.extraction_digest == first.extraction_digest
+    assert second.filed == []
+    assert second.already_present == first.candidate_ids
+    assert second.already_present_count == first.filed_count
+    assert service.get_document(source.id).revision == 0
+    assert service.get_document(target.id).revision == 0
 
 
 def test_ingestion_is_idempotent_and_preserves_zero_engineering_revisions(tmp_path: Path) -> None:
@@ -656,6 +872,101 @@ def test_target_must_exist_be_distinct_and_match_pixel_canvas(tmp_path: Path) ->
             ingest_raster(service, source, image_bytes, packet, target_document_id=target.id)
         assert raised.value.code == "target_canvas_mismatch"
     assert service.store.list_semantic_candidates() == []
+
+
+def test_ingest_passes_target_guard_identity_to_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = _service(tmp_path)
+    packet, image_bytes = _two_host_packet()
+    source = import_raster_source(service, packet, image_bytes)
+    target = _target(service)
+    original = service.store.file_semantic_candidates
+    observed = {}
+
+    def checked(entries, **kwargs):
+        observed.update(kwargs)
+        return original(entries, **kwargs)
+
+    monkeypatch.setattr(service.store, "file_semantic_candidates", checked)
+    summary = ingest_raster(
+        service, source, image_bytes, packet, target_document_id=target.id
+    )
+
+    assert summary.filed_count == 3
+    assert observed["expected_target_document_id"] == target.id
+    assert observed["expected_target_revision"] == target.revision
+    assert observed["expected_target_content_hash"] == document_content_hash(target)
+    assert observed["expected_target_canvas"] == (WIDTH, HEIGHT)
+    assert observed["expected_target_origin"] == (0.0, 0.0)
+
+
+@pytest.mark.parametrize(
+    ("drift_kind", "expected_code"),
+    [
+        ("revision", "target_revision_drift"),
+        ("content", "target_content_drift"),
+        ("canvas", "target_canvas_drift"),
+        ("origin", "target_canvas_drift"),
+    ],
+)
+def test_target_drift_inside_filing_transaction_rolls_back_everything(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    drift_kind: str,
+    expected_code: str,
+) -> None:
+    service = _service(tmp_path, f"target-drift-{drift_kind}.db")
+    packet, image_bytes = _two_host_packet()
+    source = import_raster_source(service, packet, image_bytes)
+    target = _target(service)
+    original = service.store._verify_m6_source_on_write_connection
+
+    def drift_after_source_verification(connection, **kwargs):
+        original(connection, **kwargs)
+        row = connection.execute(
+            "SELECT data_json FROM documents WHERE id = ?", (target.id,)
+        ).fetchone()
+        current = Document.model_validate_json(row["data_json"])
+        if drift_kind == "revision":
+            drifted = current.model_copy(update={"revision": current.revision + 1})
+        elif drift_kind == "content":
+            drifted = current.model_copy(
+                update={
+                    "elements": [
+                        TextElement(id="target-drift", position=Point(x=1, y=1), text="drift")
+                    ]
+                }
+            )
+        elif drift_kind == "canvas":
+            drifted = current.model_copy(
+                update={"canvas": current.canvas.model_copy(update={"width": WIDTH + 1})}
+            )
+        else:
+            drifted = current.model_copy(
+                update={"metadata": {**current.metadata, "raster_origin": [1, 0]}}
+            )
+        connection.execute(
+            "UPDATE documents SET data_json = ? WHERE id = ?",
+            (drifted.model_dump_json(), target.id),
+        )
+
+    monkeypatch.setattr(
+        service.store,
+        "_verify_m6_source_on_write_connection",
+        drift_after_source_verification,
+    )
+
+    with pytest.raises(TargetDocumentError) as raised:
+        ingest_raster(service, source, image_bytes, packet, target_document_id=target.id)
+
+    assert raised.value.code == expected_code
+    assert service.store.list_semantic_candidates() == []
+    restored = service.get_document(target.id)
+    assert restored.revision == 0
+    assert restored.elements == []
+    assert restored.canvas.width == WIDTH
+    assert restored.metadata.get("raster_origin", [0, 0]) == [0, 0]
 
 
 def test_candidate_batch_rolls_back_on_sqlite_failure(tmp_path: Path) -> None:

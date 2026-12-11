@@ -101,10 +101,30 @@ class DetectionClassMap(_StrictModel):
     _class_ids: dict[str, int] = PrivateAttr()
     _external_by_id: dict[int, ExternalDetectionMapping] = PrivateAttr()
     _symbols_by_key: dict[str, SymbolDetectionMapping] = PrivateAttr()
+    _source_sha256: str | None = PrivateAttr(default=None)
+    _source_canonical_json: str | None = PrivateAttr(default=None)
 
     @property
     def schema(self) -> str:
         return self.schema_
+
+    @property
+    def source_sha256(self) -> str | None:
+        return self._source_sha256
+
+    def verify_source_sha256(self, expected: str) -> None:
+        if self._source_sha256 is None or self._source_canonical_json is None:
+            raise ValueError("class map source SHA-256 is unavailable; load pinned source bytes")
+        if self._source_sha256 != expected:
+            raise ValueError("class map source SHA-256 does not match packet class_map_sha256")
+        current = json.dumps(
+            self.model_dump(mode="json", by_alias=True),
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        if current != self._source_canonical_json:
+            raise ValueError("class map content does not match its source SHA-256")
 
     def model_post_init(self, __context: Any) -> None:
         class_ids: dict[str, int] = {}
@@ -195,15 +215,26 @@ def _reject_duplicate_json_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
-def load_detection_class_map(
-    path: Path, *, registry: SymbolRegistry | None = None
+def load_detection_class_map_bytes(
+    payload_bytes: bytes, *, registry: SymbolRegistry | None = None
 ) -> DetectionClassMap:
     payload = json.loads(
-        path.read_text(encoding="utf-8"), object_pairs_hook=_reject_duplicate_json_keys
+        payload_bytes.decode("utf-8"), object_pairs_hook=_reject_duplicate_json_keys
     )
     class_map = DetectionClassMap.model_validate(payload)
     class_map._validate_registry(registry if registry is not None else SymbolRegistry())
+    canonical_json = json.dumps(
+        payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    )
+    object.__setattr__(class_map, "_source_sha256", hashlib.sha256(payload_bytes).hexdigest())
+    object.__setattr__(class_map, "_source_canonical_json", canonical_json)
     return class_map
+
+
+def load_detection_class_map(
+    path: Path, *, registry: SymbolRegistry | None = None
+) -> DetectionClassMap:
+    return load_detection_class_map_bytes(path.read_bytes(), registry=registry)
 
 
 @dataclass(frozen=True)

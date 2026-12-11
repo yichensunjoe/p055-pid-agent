@@ -2421,6 +2421,73 @@ class SQLiteDocumentStore:
                 f"pinned revision {expected_source_revision}",
             )
 
+    def _verify_m6_target_on_write_connection(
+        self,
+        connection: sqlite3.Connection,
+        *,
+        expected_target_document_id: str | None,
+        expected_target_revision: int | None,
+        expected_target_content_hash: str | None,
+        expected_target_canvas: tuple[float, float] | None,
+        expected_target_origin: tuple[float, float] | None,
+    ) -> None:
+        expectations = (
+            expected_target_document_id,
+            expected_target_revision,
+            expected_target_content_hash,
+            expected_target_canvas,
+            expected_target_origin,
+        )
+        if all(value is None for value in expectations):
+            return
+        if any(value is None for value in expectations):
+            raise M6FilingError(
+                "target_expectation_incomplete",
+                "target verification requires document, revision, content, canvas and origin",
+            )
+        row = connection.execute(
+            "SELECT data_json FROM documents WHERE id = ?", (expected_target_document_id,)
+        ).fetchone()
+        if row is None:
+            raise M6FilingError(
+                "target_snapshot_unavailable",
+                f"target document {expected_target_document_id!r} does not exist",
+            )
+        document = Document.model_validate_json(row["data_json"])
+        if document.revision != expected_target_revision:
+            raise M6FilingError(
+                "target_revision_drift",
+                f"target document {expected_target_document_id!r} moved from pinned revision "
+                f"{expected_target_revision} to {document.revision}",
+            )
+        from .engineering_ir import document_content_hash
+
+        if document_content_hash(document) != expected_target_content_hash:
+            raise M6FilingError(
+                "target_content_drift",
+                f"target document {expected_target_document_id!r} content hash drifted at "
+                f"pinned revision {expected_target_revision}",
+            )
+        actual_canvas = (document.canvas.width, document.canvas.height)
+        if actual_canvas != expected_target_canvas:
+            raise M6FilingError(
+                "target_canvas_drift",
+                f"target document {expected_target_document_id!r} canvas changed from "
+                f"{expected_target_canvas} to {actual_canvas}",
+            )
+        origin = document.metadata.get("raster_origin", [0, 0])
+        actual_origin = (
+            tuple(origin)
+            if isinstance(origin, (list, tuple)) and len(origin) == 2
+            else None
+        )
+        if actual_origin != expected_target_origin:
+            raise M6FilingError(
+                "target_canvas_drift",
+                f"target document {expected_target_document_id!r} origin changed from "
+                f"{expected_target_origin} to {actual_origin}",
+            )
+
     def _verify_m6_source_for_decision(
         self, connection: sqlite3.Connection, decision: ReviewDecision
     ) -> None:
@@ -2520,6 +2587,11 @@ class SQLiteDocumentStore:
         source_document_id: str,
         expected_source_revision: int,
         expected_source_content_hash: str,
+        expected_target_document_id: str | None = None,
+        expected_target_revision: int | None = None,
+        expected_target_content_hash: str | None = None,
+        expected_target_canvas: tuple[float, float] | None = None,
+        expected_target_origin: tuple[float, float] | None = None,
     ) -> tuple[list[str], list[str]]:
         """File a batch of candidates and their filing decisions atomically (M6-2B-D2).
 
@@ -2528,10 +2600,12 @@ class SQLiteDocumentStore:
         1. the **final** source verification on the write connection — the pinned
            ``(document, revision, content hash)`` triple is re-read and re-checked here,
            so the window between the caller's pre-check and the write cannot race;
-        2. the per-candidate identity pre-check — an unknown id is filed, an id already
+        2. optional target verification under the same lock, when the caller supplies a
+           complete target document/revision/content/canvas/origin expectation;
+        3. the per-candidate identity pre-check — an unknown id is filed, an id already
            stored with identical (non-volatile) content is skipped as an idempotent
            re-filing, and an id stored with *different* content fails the whole batch;
-        3. the candidate rows and their ``filed`` decision rows.
+        4. the candidate rows and their ``filed`` decision rows.
 
         Any failure rolls back everything: an ingest either files its full candidate set
         or leaves the review tables exactly as they were.
@@ -2547,6 +2621,14 @@ class SQLiteDocumentStore:
                     source_document_id=source_document_id,
                     expected_source_revision=expected_source_revision,
                     expected_source_content_hash=expected_source_content_hash,
+                )
+                self._verify_m6_target_on_write_connection(
+                    connection,
+                    expected_target_document_id=expected_target_document_id,
+                    expected_target_revision=expected_target_revision,
+                    expected_target_content_hash=expected_target_content_hash,
+                    expected_target_canvas=expected_target_canvas,
+                    expected_target_origin=expected_target_origin,
                 )
                 for candidate, decision in entries:
                     if (

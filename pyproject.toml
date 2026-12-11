@@ -22,6 +22,11 @@ dependencies = [
 
 [project.optional-dependencies]
 mcp = ["mcp>=1.12,<2"]
+vision-ml = [
+  "torch==2.12.1",
+  "torchvision==0.27.1",
+  "ultralytics==8.4.234"
+]
 dev = [
   "pytest>=8,<10",
   "pytest-cov>=6,<8",

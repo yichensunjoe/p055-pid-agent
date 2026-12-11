@@ -67,6 +67,9 @@ research_examples/.pid-detector-mixed.staging-*/
 research_examples/.pid-detector-mixed.backup-*/
 research_examples/.pid-detector-mixed.commit-*.json
 research_examples/.pid-detector-mixed.lock
+research_examples/phase5-raster-output/
+research_examples/phase5-raster-checkpoints/
+research_examples/phase5-raster-predictions/
 
 # Local agent scratch / learning state
 .learnings/

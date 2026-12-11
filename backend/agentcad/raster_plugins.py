@@ -255,7 +255,7 @@ class TesseractRasterOcr:
 
 
 def _parse_tesseract_tsv(payload: str) -> list[RasterTextObservation]:
-    rows = csv.reader(StringIO(payload), delimiter="\t")
+    rows = csv.reader(StringIO(payload), delimiter="\t", quoting=csv.QUOTE_NONE)
     try:
         header = next(rows)
     except StopIteration as exc:

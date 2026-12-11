@@ -352,6 +352,16 @@ def _fake_tesseract_run(
     return run
 
 
+def _extract_fake_tsv(monkeypatch: pytest.MonkeyPatch, tsv: str) -> list[RasterTextObservation]:
+    calls: list[tuple[list[str], dict]] = []
+    monkeypatch.setattr("agentcad.raster_plugins.shutil.which", lambda name: "/fake/tesseract")
+    monkeypatch.setattr(
+        "agentcad.raster_plugins.subprocess.run",
+        _fake_tesseract_run(calls, tsv=tsv),
+    )
+    return TesseractRasterOcr().extract(_png())
+
+
 def test_tesseract_adapter_uses_argument_lists_and_parses_tsv(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -383,6 +393,42 @@ def test_tesseract_adapter_uses_argument_lists_and_parses_tsv(
         assert kwargs["check"] is False
         assert kwargs["capture_output"] is True
         assert kwargs["timeout"] == 12.5
+
+
+def test_tesseract_adapter_preserves_leading_quote_verbatim(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    text = '"P-101'
+    row = f"5\t1\t1\t1\t1\t1\t10\t20\t30\t12\t96.5\t{text}\n"
+
+    observations = _extract_fake_tsv(monkeypatch, TSV_HEADER + row)
+
+    assert [observation.text for observation in observations] == [text]
+
+
+def test_tesseract_adapter_preserves_embedded_quotes_verbatim(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    text = '"P-""101"-A'
+    row = f"5\t1\t1\t1\t1\t1\t10\t20\t30\t12\t96.5\t{text}\n"
+
+    observations = _extract_fake_tsv(monkeypatch, TSV_HEADER + row)
+
+    assert [observation.text for observation in observations] == [text]
+
+
+def test_tesseract_adapter_preserves_multiple_text_observations_verbatim(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first = '"P-101'
+    second = "V-102"
+    first_row = f"5\t1\t1\t1\t1\t1\t10\t20\t30\t12\t96.5\t{first}\n"
+    second_row = f"5\t1\t1\t1\t1\t2\t50\t20\t30\t12\t88.0\t{second}\n"
+
+    observations = _extract_fake_tsv(monkeypatch, TSV_HEADER + first_row + second_row)
+
+    assert len(observations) == 2
+    assert {observation.text for observation in observations} == {first, second}
 
 
 @pytest.mark.parametrize(

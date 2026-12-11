@@ -280,6 +280,22 @@ def test_training_view_copies_only_train_and_synthetic_val_and_remaps_labels(
     assert _tree_bytes(dataset_root) == source_before
 
 
+def _install_with_late_empty_destination(monkeypatch: pytest.MonkeyPatch) -> None:
+    install = getattr(raster_training, "_rename_directory_noreplace", None)
+
+    def late_install(source, destination):
+        Path(destination).mkdir()
+        return install(source, destination)
+
+    if install is None:
+        install = raster_training.os.replace
+        monkeypatch.setattr(raster_training.os, "replace", late_install)
+    else:
+        monkeypatch.setattr(
+            raster_training, "_rename_directory_noreplace", late_install
+        )
+
+
 def test_training_view_refuses_to_clobber_and_cleans_failed_staging(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -299,12 +315,64 @@ def test_training_view_refuses_to_clobber_and_cleans_failed_staging(
     def fail_install(source, destination):
         raise OSError("injected install failure")
 
-    monkeypatch.setattr(raster_training.os, "replace", fail_install)
+    monkeypatch.setattr(raster_training, "_rename_directory_noreplace", fail_install)
     with pytest.raises(OSError, match="injected install failure"):
         prepare_training_view(dataset_root, atomic_out)
     assert not atomic_out.exists()
     assert list(tmp_path.glob(".atomic-view.staging-*")) == []
     assert _tree_bytes(dataset_root) == source_before
+
+
+def test_training_view_preserves_empty_destination_created_at_install(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dataset_root, _ = _make_dataset(tmp_path)
+    out = tmp_path / "late-view"
+    _install_with_late_empty_destination(monkeypatch)
+
+    with pytest.raises(FileExistsError):
+        prepare_training_view(dataset_root, out)
+
+    assert out.is_dir()
+    assert list(out.iterdir()) == []
+    assert list(tmp_path.glob(".late-view.staging-*")) == []
+
+
+def test_training_output_preserves_empty_destination_created_at_install(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    view = _make_view(tmp_path)
+    weights = tmp_path / "initial.pt"
+    weights.write_bytes(b"fake initial weights")
+    out = tmp_path / "late-training-output"
+    _install_fake_framework(monkeypatch)
+    _install_with_late_empty_destination(monkeypatch)
+
+    with pytest.raises(FileExistsError):
+        train_pid_detector(view, weights, out)
+
+    assert out.is_dir()
+    assert list(out.iterdir()) == []
+    assert list(tmp_path.glob(".late-training-output.staging-*")) == []
+
+
+def test_atomic_no_replace_helper_real_host_smoke(tmp_path: Path) -> None:
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "payload.txt").write_text("new output")
+    occupied = tmp_path / "occupied"
+    occupied.mkdir()
+
+    with pytest.raises(FileExistsError):
+        raster_training._rename_directory_noreplace(source, occupied)
+
+    assert source.joinpath("payload.txt").read_text() == "new output"
+    assert list(occupied.iterdir()) == []
+
+    destination = tmp_path / "destination"
+    raster_training._rename_directory_noreplace(source, destination)
+    assert destination.joinpath("payload.txt").read_text() == "new output"
+    assert not source.exists()
 
 
 class _FakeTensor:

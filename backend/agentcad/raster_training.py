@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import json
 import math
@@ -261,6 +262,47 @@ def _validate_disjoint_trees(first: Path, second: Path, description: str) -> Non
         raise ValueError(description)
 
 
+def _rename_directory_noreplace(source: Path, destination: Path) -> None:
+    if sys.platform == "darwin":
+        function_name = "renameatx_np"
+        at_fdcwd = -2
+        no_replace = 0x00000004
+    elif sys.platform.startswith("linux"):
+        function_name = "renameat2"
+        at_fdcwd = -100
+        no_replace = 0x00000001
+    else:
+        raise RuntimeError(
+            f"atomic no-replace directory rename is unsupported on {sys.platform}"
+        )
+    libc = ctypes.CDLL(None, use_errno=True)
+    try:
+        rename = getattr(libc, function_name)
+    except AttributeError as exc:
+        raise RuntimeError(
+            f"atomic no-replace directory rename requires {function_name}"
+        ) from exc
+    rename.argtypes = [
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_uint,
+    ]
+    rename.restype = ctypes.c_int
+    ctypes.set_errno(0)
+    result = rename(
+        at_fdcwd,
+        os.fsencode(source),
+        at_fdcwd,
+        os.fsencode(destination),
+        no_replace,
+    )
+    if result != 0:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), str(destination))
+
+
 def _data_config_bytes(mapping: FrameworkClassMapping, out: Path) -> bytes:
     lines = [
         f"path: {json.dumps(str(out.resolve()), ensure_ascii=False)}",
@@ -466,7 +508,7 @@ def prepare_training_view(dataset_root: Path, out: Path) -> TrainingViewReport:
         (staging / "training-view.json").write_bytes(view_manifest_bytes)
         if os.path.lexists(out):
             raise FileExistsError(f"refusing to overwrite late-created training view: {out}")
-        os.replace(staging, out)
+        _rename_directory_noreplace(staging, out)
     except BaseException:
         if staging.exists():
             shutil.rmtree(staging)
@@ -743,7 +785,7 @@ def train_pid_detector(
         (staging / "training-result.json").write_bytes(result_bytes)
         if os.path.lexists(out):
             raise FileExistsError(f"refusing to overwrite late-created training output: {out}")
-        os.replace(staging, out)
+        _rename_directory_noreplace(staging, out)
     except BaseException:
         if staging.exists():
             shutil.rmtree(staging)

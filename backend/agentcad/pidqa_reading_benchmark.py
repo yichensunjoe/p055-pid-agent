@@ -612,16 +612,44 @@ def _public_label_compiler(document: Document, graph: EngineeringGraph):
             raise ValueError(f"element reference has no unique visible label: {element_id}")
         return label
 
-    def connection_labels(connector_id: str) -> tuple[str, str]:
-        matches = [edge for edge in graph.edges if edge.connector_id == connector_id]
-        if len(matches) != 1:
-            raise ValueError(f"connector reference is missing or ambiguous: {connector_id}")
-        edge = matches[0]
+    visible_process_edges = [
+        edge
+        for edge in graph.edges
+        if edge.edge_class == "process" and edge.connector_id in visible_ids
+    ]
+
+    def visible_connection_labels(edge) -> tuple[str, str] | None:
         source = by_engineering.get(edge.source_engineering_id)
         target = by_engineering.get(edge.target_engineering_id)
         if source is None or target is None:
-            raise ValueError(f"connector has a hidden endpoint: {connector_id}")
-        return element_label(source.primary_element_id), element_label(target.primary_element_id)
+            return None
+        source_label = labels[source.engineering_id]
+        target_label = labels[target.engineering_id]
+        if (
+            not source_label
+            or not target_label
+            or label_counts[source_label] != 1
+            or label_counts[target_label] != 1
+        ):
+            return None
+        return source_label, target_label
+
+    public_connection_counts = Counter(
+        pair
+        for edge in visible_process_edges
+        if (pair := visible_connection_labels(edge)) is not None
+    )
+
+    def connection_labels(connector_id: str) -> tuple[str, str]:
+        matches = [edge for edge in visible_process_edges if edge.connector_id == connector_id]
+        if len(matches) != 1:
+            raise ValueError(f"connector reference is missing or ambiguous: {connector_id}")
+        pair = visible_connection_labels(matches[0])
+        if pair is None:
+            raise ValueError(f"connector has a hidden or ambiguous endpoint: {connector_id}")
+        if public_connection_counts[pair] != 1:
+            raise ValueError(f"ambiguous public connector reference: {pair}")
+        return pair
 
     def compile_query(question) -> dict[str, str]:
         query = question.query
@@ -687,6 +715,36 @@ def _public_label_compiler(document: Document, graph: EngineeringGraph):
         raise ValueError(f"unsupported synthetic query subject: {subject}")
 
     return compile_query
+
+
+def _public_question_id(
+    *, category: str, prompt: str, answer_kind: str, query: dict[str, str]
+) -> str:
+    payload = {
+        "category": category,
+        "prompt": prompt,
+        "answer_kind": answer_kind,
+        "query": query,
+    }
+    return "pidqa_public_" + _digest(payload)[:32]
+
+
+def _compile_public_quiz(questions, compile_query):
+    compiled = []
+    public_identities = set()
+    for question in questions:
+        public_query = compile_query(question)
+        public_question_id = _public_question_id(
+            category=question.category,
+            prompt=question.prompt,
+            answer_kind=question.answer_kind,
+            query=public_query,
+        )
+        if public_question_id in public_identities:
+            raise ValueError("duplicate public question identity within sample")
+        public_identities.add(public_question_id)
+        compiled.append((question, public_query, public_question_id))
+    return compiled
 
 
 def load_synthetic_questions(
@@ -766,6 +824,7 @@ def load_synthetic_questions(
         ] != [question.model_dump(mode="json") for question in expected_questions]:
             raise ValueError(f"delivered quiz is not the balanced source quiz: {sample_id}")
         compile_query = _public_label_compiler(document, graph)
+        compiled_questions = _compile_public_quiz(quiz.questions, compile_query)
         for variant in SYNTHETIC_VARIANTS:
             source = by_source[sample_id][variant]
             expected_path = source_root / sample_id / "raster" / f"{variant}.png"
@@ -776,7 +835,9 @@ def load_synthetic_questions(
             )
             if _sha256(image_bytes) != source.image_sha256:
                 raise ValueError(f"synthetic selected image SHA-256 mismatch: {source.sample_key}")
-            for question_index, question in enumerate(quiz.questions):
+            for question_index, (question, public_query, public_question_id) in enumerate(
+                compiled_questions
+            ):
                 public_questions.append(
                     PublicQuestion(
                         sample_key=source.sample_key,
@@ -784,11 +845,11 @@ def load_synthetic_questions(
                         source_sample_id=source.source_sample_id,
                         variant=source.variant,
                         question_index=question_index,
-                        question_id=question.question_id,
+                        question_id=public_question_id,
                         category=question.category,
                         prompt=question.prompt,
                         answer_kind=question.answer_kind,
-                        query=compile_query(question),
+                        query=public_query,
                     )
                 )
     return public_questions

@@ -12,7 +12,10 @@ import pytest
 from PIL import Image
 from pydantic import ValidationError
 
+from agentcad.engineering_ir import EngineeringGraph, document_content_hash
+from agentcad.models import Document
 from agentcad.multimodal_pid_corpus import (
+    _balanced_questions,
     materialize_scenario,
     scenario_for_index,
     semantic_digest,
@@ -23,7 +26,7 @@ from agentcad.pid_detector_dataset import (
     load_detection_class_map,
     load_synthetic_sources,
 )
-from agentcad.pidqa_verifier import _digest
+from agentcad.pidqa_verifier import _digest, generate_pidqa_quiz
 from agentcad.raster_models import PixelBox
 from agentcad.service import DocumentService
 from agentcad.store import SQLiteDocumentStore
@@ -848,4 +851,226 @@ def test_synthetic_adapter_rejects_unbalanced_delivered_questions(tmp_path: Path
     selected = _selected_synthetic_sources(synthetic)
 
     with pytest.raises(ValueError, match="balanced|30|delivered"):
+        _benchmark().load_synthetic_questions(synthetic, selected)
+
+
+
+def _rewrite_synthetic_quiz(
+    root: Path, document_payload: dict, graph_payload: dict
+) -> dict:
+    document = Document.model_validate(document_payload)
+    graph = EngineeringGraph.model_validate(graph_payload)
+    graph = graph.model_copy(update={"content_hash": document_content_hash(document)})
+    quiz_path = root / "mm_0007" / "qa" / "questions.json"
+    quiz = json.loads(quiz_path.read_text(encoding="utf-8"))
+    questions = _balanced_questions(generate_pidqa_quiz(document, graph).questions, 50)
+    quiz["questions"] = [question.model_dump(mode="json") for question in questions]
+    quiz["quiz_digest"] = _digest(
+        {
+            "schema": quiz["schema"],
+            "version": quiz["version"],
+            "document_id": quiz["document_id"],
+            "revision": quiz["revision"],
+            "questions": quiz["questions"],
+        }
+    )
+    _write_json(
+        root / "mm_0007" / "semantic" / "document.json",
+        document.model_dump(mode="json", exclude={"created_at", "updated_at"}),
+    )
+    _write_json(
+        root / "mm_0007" / "semantic" / "graph.json",
+        graph.model_dump(mode="json", by_alias=True),
+    )
+    _write_json(quiz_path, quiz)
+    manifest_path = root / "mm_0007" / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["qa_count"] = len(quiz["questions"])
+    manifest["qa_content_digest"] = hashlib.sha256(
+        _json_bytes(
+            {
+                key: value
+                for key, value in quiz.items()
+                if key not in {"document_id", "revision", "quiz_digest"}
+            }
+        )
+    ).hexdigest()
+    _write_json(manifest_path, manifest)
+    _refresh_synthetic_manifest(root)
+    return quiz
+
+
+def _public_identity_map(questions, *, object_names_only: bool = False) -> dict[str, str]:
+    identities = {}
+    for question in questions:
+        if question.variant != "clean150":
+            continue
+        if object_names_only and (
+            question.query.get("subject") != "object_value"
+            or question.query.get("field") != "name"
+        ):
+            continue
+        public_fields = {
+            "category": question.category,
+            "prompt": question.prompt,
+            "answer_kind": question.answer_kind,
+            "query": question.query,
+        }
+        identity = json.dumps(public_fields, sort_keys=True)
+        assert identity not in identities
+        identities[identity] = question.question_id
+    return identities
+
+
+def _rename_json_identity(value, old: str, new: str):
+    if isinstance(value, dict):
+        return {
+            (new if key == old else key): _rename_json_identity(item, old, new)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_rename_json_identity(item, old, new) for item in value]
+    return new if value == old else value
+
+
+def test_public_question_id_is_independent_of_internal_element_ids(tmp_path: Path):
+    benchmark = _benchmark()
+    _, synthetic = _make_source_roots(tmp_path, with_qa=True)
+    selected = _selected_synthetic_sources(synthetic)
+    baseline = benchmark.load_synthetic_questions(synthetic, selected)
+    quiz_path = synthetic / "mm_0007" / "qa" / "questions.json"
+    original_quiz = json.loads(quiz_path.read_text(encoding="utf-8"))
+    private_question = next(
+        question
+        for question in original_quiz["questions"]
+        if question["query"]["subject"] == "object_value"
+        and question["query"]["field"] == "name"
+    )
+    old_id = private_question["query"]["element_id"]
+    new_id = f"{old_id}_renamed_for_public_identity"
+    document_path = synthetic / "mm_0007" / "semantic" / "document.json"
+    graph_path = synthetic / "mm_0007" / "semantic" / "graph.json"
+    document = _rename_json_identity(
+        json.loads(document_path.read_text(encoding="utf-8")), old_id, new_id
+    )
+    graph = _rename_json_identity(
+        json.loads(graph_path.read_text(encoding="utf-8")), old_id, new_id
+    )
+
+    renamed_quiz = _rewrite_synthetic_quiz(synthetic, document, graph)
+    renamed = benchmark.load_synthetic_questions(synthetic, selected)
+
+    assert {question["question_id"] for question in renamed_quiz["questions"]} != {
+        question["question_id"] for question in original_quiz["questions"]
+    }
+    assert _public_identity_map(renamed) == _public_identity_map(baseline)
+
+
+def test_public_question_id_ignores_private_name_count_metadata(tmp_path: Path):
+    benchmark = _benchmark()
+    _, synthetic = _make_source_roots(tmp_path, with_qa=True)
+    selected = _selected_synthetic_sources(synthetic)
+    baseline = benchmark.load_synthetic_questions(synthetic, selected)
+    quiz_path = synthetic / "mm_0007" / "qa" / "questions.json"
+    original_quiz = json.loads(quiz_path.read_text(encoding="utf-8"))
+    private_question = next(
+        question
+        for question in original_quiz["questions"]
+        if question["query"]["subject"] == "object_value"
+        and question["query"]["field"] == "name"
+    )
+    graph_path = synthetic / "mm_0007" / "semantic" / "graph.json"
+    graph = json.loads(graph_path.read_text(encoding="utf-8"))
+    target = next(
+        obj for obj in graph["objects"] if obj["primary_element_id"] == private_question["query"]["element_id"]
+    )
+    target["name"] = f"{target['name']} with changed private name metadata"
+    document = json.loads(
+        (synthetic / "mm_0007" / "semantic" / "document.json").read_text(encoding="utf-8")
+    )
+
+    changed_quiz = _rewrite_synthetic_quiz(synthetic, document, graph)
+    changed = benchmark.load_synthetic_questions(synthetic, selected)
+
+    changed_private_question = next(
+        question
+        for question in changed_quiz["questions"]
+        if question["query"]["subject"] == "object_value"
+        and question["query"]["field"] == "name"
+        and question["query"]["subject_tag"] == private_question["query"]["subject_tag"]
+    )
+    assert changed_private_question["query"]["name_character_count"] != private_question["query"][
+        "name_character_count"
+    ]
+    assert changed_private_question["question_id"] != private_question["question_id"]
+    assert _public_identity_map(changed, object_names_only=True) == _public_identity_map(
+        baseline, object_names_only=True
+    )
+
+
+def test_duplicate_public_question_identity_is_rejected(tmp_path: Path):
+    benchmark = _benchmark()
+    _, synthetic = _make_source_roots(tmp_path, with_qa=True)
+    document = Document.model_validate(
+        json.loads(
+            (synthetic / "mm_0007" / "semantic" / "document.json").read_text(encoding="utf-8")
+        )
+    )
+    graph = EngineeringGraph.model_validate(
+        json.loads(
+            (synthetic / "mm_0007" / "semantic" / "graph.json").read_text(encoding="utf-8")
+        )
+    )
+    source_question = next(
+        question
+        for question in generate_pidqa_quiz(document, graph).questions
+        if question.query["subject"] == "degree"
+    )
+    duplicate = source_question.model_copy(update={"question_id": "pidqa_private_duplicate"})
+
+    with pytest.raises(ValueError, match="duplicate public question identity"):
+        benchmark._compile_public_quiz(
+            [source_question, duplicate], benchmark._public_label_compiler(document, graph)
+        )
+
+
+def _duplicate_process_edge_for_subject(root: Path, subject: str) -> None:
+    quiz = json.loads((root / "mm_0007" / "qa" / "questions.json").read_text(encoding="utf-8"))
+    private_question = next(
+        question for question in quiz["questions"] if question["query"]["subject"] == subject
+    )
+    connector_id = private_question["query"]["connector_id"]
+    document = json.loads(
+        (root / "mm_0007" / "semantic" / "document.json").read_text(encoding="utf-8")
+    )
+    graph = json.loads(
+        (root / "mm_0007" / "semantic" / "graph.json").read_text(encoding="utf-8")
+    )
+    parallel_id = f"{connector_id}_parallel_review"
+    connector = next(element for element in document["elements"] if element["id"] == connector_id)
+    parallel_connector = json.loads(json.dumps(connector))
+    parallel_connector["id"] = parallel_id
+    document["elements"].append(parallel_connector)
+    edge = next(edge for edge in graph["edges"] if edge["connector_id"] == connector_id)
+    parallel_edge = json.loads(json.dumps(edge))
+    parallel_edge["connector_id"] = parallel_id
+    graph["edges"].append(parallel_edge)
+    _rewrite_synthetic_quiz(root, document, graph)
+
+
+def test_parallel_process_edges_reject_ambiguous_line_value_reference(tmp_path: Path):
+    _, synthetic = _make_source_roots(tmp_path, with_qa=True)
+    selected = _selected_synthetic_sources(synthetic)
+    _duplicate_process_edge_for_subject(synthetic, "line_value")
+
+    with pytest.raises(ValueError, match="ambiguous public connector reference"):
+        _benchmark().load_synthetic_questions(synthetic, selected)
+
+
+def test_parallel_process_edges_reject_ambiguous_flow_direction_reference(tmp_path: Path):
+    _, synthetic = _make_source_roots(tmp_path, with_qa=True)
+    selected = _selected_synthetic_sources(synthetic)
+    _duplicate_process_edge_for_subject(synthetic, "flow_direction")
+
+    with pytest.raises(ValueError, match="ambiguous public connector reference"):
         _benchmark().load_synthetic_questions(synthetic, selected)

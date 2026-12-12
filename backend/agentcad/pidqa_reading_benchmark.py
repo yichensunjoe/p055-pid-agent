@@ -1465,12 +1465,13 @@ def _load_synthetic_evaluation_data(
                 f"{sample_id}/semantic/document.json",
             )
         )
-        graph = EngineeringGraph.model_validate(
-            _json_object(
-                _manifest_file(source_root, sample_id, declaration, "semantic/graph.json"),
-                f"{sample_id}/semantic/graph.json",
-            )
+        graph_payload = _json_object(
+            _manifest_file(source_root, sample_id, declaration, "semantic/graph.json"),
+            f"{sample_id}/semantic/graph.json",
         )
+        if "schema_name" in graph_payload and "schema" not in graph_payload:
+            graph_payload["schema"] = graph_payload.pop("schema_name")
+        graph = EngineeringGraph.model_validate(graph_payload)
         quiz_bytes = _manifest_file(source_root, sample_id, declaration, "qa/questions.json")
         quiz = PidqaQuiz.model_validate(_json_object(quiz_bytes, f"{sample_id}/qa/questions.json"))
         if (

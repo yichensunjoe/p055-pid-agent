@@ -2,11 +2,18 @@
 
 > 按问题关键词检索，不默认通读、非每轮必写、不双写。只记录会复发且已有验证结论的问题，优先固化为测试或代码；跨项目共享仅写短摘要和来源链接。历史条目与“待同步”字样为当时记录，不产生当前同步义务。
 
+## 2026-12-12 · 真值适配要覆盖实际序列化，保守读图指标必须保留未解决分母（E001-流程图引擎）
+
+- 场景：Task 4 hermetic fixture 以 REST alias `schema` 写 EngineeringGraph，冻结 Phase 4C 文件却实际使用字段名 `schema_name`；首次真实 900 图评分在任何预测打分前即被 strict model 拒绝。另一个解释风险是把大量 unresolved/unanswered 从 PIDQA 分母删掉，或把 query-specific 外部回答冒充 corpus-wide OCR/topology F1。
+- 结论做法：只在 benchmark 源适配层把单独的 `schema_name` 显式转换为 `schema`，两个键同时存在仍拒绝；不改冻结源字节或全局 strict model。为实际字段名序列化增加 RED→GREEN 回归，再用完全相同 CLI 跑真实源。报告始终按 correct/all selected questions 计准确率，五态与 reason 公开；外部缺完整 word/edge truth 就保持 `not_measured`。
+- 实测与验证：修复回归 RED `1 failed`→GREEN，focused 98 passed。external mAP **0.1158148**、QA **1472/12800**；synthetic mAP **0.1496446**、Tag F1 **0.6282244**、Topology F1 **0**、QA **2376/40000**。独立无 scorer import 审计以 **5,704** 项断言重算 AP/F1/QA/CSV 计数，真实双进程 JSON/Markdown 逐字节一致；1,372 Butterfly QA、162 blank Value 和低分均原样保留。
+- 适用场景：冻结语料适配、REST alias 与文件字段名差异、真实 benchmark 首次落地、保守视觉读图、独立指标复算与确定性报告复放。
+
 ## 2026-12-12 · 光栅观察、真实训练与 M6/指标验收必须分层（E001-流程图引擎）
 
 - 场景：真实 MPS 训练和大量 detector/OCR/geometry 输出容易被误写成“读图正确”；像素 route/crossing 也容易被误当成工程连接。另一个反复出现的现场风险是为了恢复历史文档数而删除同时发生的外部 Agent 工作。
 - 结论做法：packet 绑定原始来源、栅格、checkpoint、OCR、registry/class-map 身份；推理只读 held-out 图像，不读标注/QA/graph truth。M6 仅产 `proposed + not_measured` 候选，类别/位号/宿主/端点/方向不确定就 unresolved，waypoints/junction 不强行进入冻结 compiler。冻结 900 个唯一图像的预测 bundle，另做新进程校验、MPS 与确定性几何分层复放及代表 overlay 目检；现场按 create history + audit provenance 对账并保留所有外部文档。
-- 验证：12 epoch 实际 MPS、best `ff53ecb3…dbd7`、bundle `2a827085…57dc`、18/18 + 18/18 复放与全部门禁通过。2,870 低置信检测、21,914 低置信 OCR、1,230,236 几何 issue 和外部标题栏/薄纸/旋转/椒盐噪声均公开展示；这些说明 5C 精度、拓扑和校准仍待独立验收，不把真实运行或图面外观当成工程质量。
+- 验证：12 epoch 实际 MPS、best `ff53ecb3…dbd7`、bundle `2a827085…57dc`、18/18 + 18/18 复放与全部门禁通过。2,870 低置信检测、21,914 低置信 OCR、1,230,236 几何 issue 和外部标题栏/薄纸/旋转/椒盐噪声均公开展示；5B 当时未产生指标，5C 实测见上条，真实运行和图面外观均不冒充工程质量。
 - 适用场景：栅格/CAD 双路读图、概率模型接入治理摄取、held-out 预测证据、研究与正式工程批准分界、共享现场库的只读交接。
 
 ## 2026-12-11 · 数据构建要保护报告写入边界并验证量化后的标签（E001-流程图引擎）

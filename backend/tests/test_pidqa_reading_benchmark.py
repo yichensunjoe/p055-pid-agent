@@ -819,6 +819,24 @@ def test_synthetic_public_compilation_covers_all_subjects_without_truth_or_inter
     assert all(question.sample_key == "synthetic:mm_0007:clean150" for question in first_variant)
 
 
+def test_synthetic_adapter_accepts_frozen_field_name_graph_schema(tmp_path: Path):
+    benchmark = _benchmark()
+    _, synthetic = _make_source_roots(tmp_path, with_qa=True)
+    selected = _selected_synthetic_sources(synthetic)
+    baseline = benchmark.load_synthetic_questions(synthetic, selected)
+    graph_path = synthetic / "mm_0007" / "semantic" / "graph.json"
+    graph = json.loads(graph_path.read_text(encoding="utf-8"))
+    graph["schema_name"] = graph.pop("schema")
+    _write_json(graph_path, graph)
+    _refresh_synthetic_manifest(synthetic)
+
+    frozen_field_name = benchmark.load_synthetic_questions(synthetic, selected)
+
+    assert [question.model_dump(mode="json") for question in frozen_field_name] == [
+        question.model_dump(mode="json") for question in baseline
+    ]
+
+
 def test_synthetic_adapter_rejects_stale_quiz_digest(tmp_path: Path):
     _, synthetic = _make_source_roots(tmp_path, with_qa=True)
     path = synthetic / "mm_0007" / "qa" / "questions.json"

@@ -2,15 +2,16 @@
 
 > 交接文档：每次开新会话先读本文件。更新规则见 `AGENTS.md`「HANDOFF 交接规则」。
 
-## 当前状态（2026-12-12 —— Phase 5B 全部完成，进入 Phase 5C 独立评分）
+## 当前状态（2026-12-12 —— Phase 5C Task 5 真实基线完成，待 controller 全 Phase 5 终审）
 
-- **实现与审查**：5B 六任务及 whole-5B 终审全部完成。最终输出别名和 checkpoint 类别兼容两项 Important 以 `76c9d1e` 修复并通过 agent-35 scoped re-review，无遗留 Critical/Important；12 项 deferred minors 均明确裁定不阻塞 5C。
-- **真实身份**：12/12 MPS epoch，best `ff53ecb324e97ce26b638b520e718a2c171b3a5f1a17d839c1ab4c2d96d4dbd7`；900 个唯一图像的 frozen bundle `2a82708570cd6e8bc9f4c9df29abcbbda9e9abc24ce7af7607438f934d2a57dc`，class map `ec9ffcfc…4653b2`。新 guard 下真实 checkpoint 与全部 packet 校验通过，哈希未变，无需重训或重建预测。
-- **M6/数据边界**：候选只经 `file_semantic_candidates` 生于 proposed/not_measured；目标 revision/content/canvas/origin 在 filing 事务内复核。推理只消费 sanitized index 与图像字节，不读 annotation/QA/内部 ID；外部粗类和歧义保持 unresolved，未自动批准或写现场目标。
-- **最终门禁**：最终修复 focused **131**、完整后端 **2709 passed / 0 failed**，Ruff 通过；此前前端 **185**、双 build、浏览器 **88+1**、shared **9/9**、secrets、质量 **9/9** 证据保持适用。
-- **研究限制**：2,870 低置信检测、21,914 低置信 OCR、1,230,236 几何 issue 及旋转/噪声/标题栏误入继续公开，交由 5C 独立评估，不冒充工程准确率或批准。跨次 checkpoint 位级复现和 Linux `renameat2` 实机验证仍未建立。
-- **现场记录**：最近只读核对为 **173 图 / v17 / integrity ok / FK 0**，所有外部新增均有 history/audit，Phase 5 零现场写入，全部保留。
-- **下一步**：在 `phase5-raster-reading` 分支执行 5C：仅以冻结 bundle 计算 Symbol mAP@0.5、Tag OCR F1、Topology Edge F1 和四类 PIDQA Accuracy，external val 与 synthetic test 分报，最后统一全 Phase 5 验收后再推送/PR/main 集成。
+- **实现与审查**：5C Tasks 1–4 已独立批准至 `82b0033`。Task 5 首次真实评分发现冻结 Phase 4C graph 使用 `schema_name` 而 fixture 仅用 `schema`；适配层单键转换回归 RED `1 failed`→GREEN，focused **98 passed**，未改源/truth/预测或全局 strict model。Task 5 作者自审无新增 Critical/Important，最终全 Phase 5 whole-branch review 仍由 controller 执行。
+- **真实身份**：12/12 MPS epoch，best `ff53ecb324e97ce26b638b520e718a2c171b3a5f1a17d839c1ab4c2d96d4dbd7`；900 个唯一图像的 frozen bundle `2a82708570cd6e8bc9f4c9df29abcbbda9e9abc24ce7af7607438f934d2a57dc`，source-index `25b6c958…de325a`，detector/synthetic manifests `9bada19f…d0429e` / `a688d64b…e3944a` 均未变。评分不调用模型、不读现场、不用 GT 或内部 ID 修复预测。
+- **真实分域指标**：external Symbol mAP@0.5 **0.11581478592743778**（TP/FP/FN=2047/1597/9793），synthetic **0.14964462590702102**（7182/394/1202）；synthetic Tag OCR F1 **0.62822436584494468**（4396/1615/3588），Topology Edge F1 **0**（0/64700/7984）。external corpus-wide OCR/topology 与校准继续显式 `not_measured`。
+- **PIDQA 与歧义**：external 总体 **1472/12800=0.115**，simple/spatial-count/spatial-connections/Value 分别 **0/3200、0/3200、1472/3200、0/3200**；synthetic 总体 **2376/40000=0.0594**，四类分别 **2376/5576、0/7968、0/6808、0/19648**。五态、零/Boolean/empty baselines、逐类/变体/family/support 表与真实失败例全部公开，未把 unresolved/unanswered 转为成功或移出分母。官方 **1,372** Butterfly QA、**162** blank Value、0 nonblank empty；exact-symbol unresolved external/synthetic=24/1398，observed 均 0，八变体为相关视图。
+- **独立复算与交付**：无 scorer import 审计 **5,704** 断言重算 AP/mAP/F1/QA/CSV 与所有切片；真实新进程 scoring replay 的 JSON/Markdown 逐字节一致，SHA `969744a7…f995` / `de0a5c0f…8fab`，不与 MPS inference replay 混同。交付为 `reports/m6-raster-pidqa-benchmark.{json,md}`、架构/日志/计划更新及一个主题为 `test: add real raster PIDQA baseline` 的本地提交；未 push/merge/deploy。
+- **最终门禁**：Ruff 全量通过；后端 **2834 passed / 0 failed**（6 个既有 warning），前端 **185**、production/E2E builds、隔离浏览器 **88+1**、重建后 shared **9/9**、secrets、质量 **9/9 / 144 symbols** 全绿。
+- **现场与遗留**：只读前后均为 **173 图 / v17 / integrity ok / FK 0**，document/history/audit 哈希、639 audit rows、DB size/mtime 全同，25 个近期 external-agent create provenance 无异常，Phase 5 零现场写入且未恢复旧计数。Phase 4C/5A/5B/5C 共 **14 项 deferred minors** 在计划和 Task 5 报告中逐项保留；跨次 checkpoint 位级复现、Linux `renameat2` 和全 900 图目检仍未建立。
+- **下一步**：controller 做最终全 Phase 5 whole-branch review 和 deferred-minor triage；之后才可按既有授权 push/PR/main 集成，禁止部署。
 
 ## 上一状态（2026-12-11 —— Phase 5A 完成并通过整体终审，待 Owner 选择集成方式）
 
@@ -210,6 +211,15 @@ DSH 自动启动使用本目录的 `.venv/bin/pid-agent`。旧入口的解释器
 - **下一步（外部恢复条件）**：B2/B3/B4/B5/C1/C2/C3/C4/C5 与 D1–D5 已关闭，C6 与 C7 无法由本地 mock 或文档操作完成。恢复 C6 需要明确的真实 provider 调用授权及目标 endpoint/model/凭据；恢复 C7 需要真实工程师、真实项目试点、外部意见与人工批准，A6 人工 usability 仍需 Owner 评价。B4 首版仅覆盖单条水平/垂直管段；S2 端口角色默认不得猜测。冻结语料与历史 DI-1 证据不得改写，Linux/远端验收另行验证。
 
 ## 近期轮次
+
+### 2026-12-12 · Phase 5C Task 5 真实独立基线与执行收口
+
+- 以冻结 900 图 bundle 完成 100 external + 800 synthetic 评分；真实 `schema_name` 源适配 bug 经 RED→GREEN 修复，focused 98、完整后端 2834 全绿。
+- external mAP 0.1158148、QA 1472/12800；synthetic mAP 0.1496446、Tag F1 0.6282244、Topology F1 0、QA 2376/40000；外部 OCR/topology 和校准保持 `not_measured`。
+- 1,372 Butterfly QA、162 blank Value、exact-symbol ambiguity、四类/五态/trivial baselines/逐类/变体/family/support/失败例全部公开，未隐藏低分或把未解决转成功。
+- 独立 5,704 断言复算通过，真实双进程 JSON/Markdown 逐字节一致；MPS 与 scoring replay 分开。
+- Ruff、前端 185、双 builds、浏览器 88+1、shared 9/9、secrets、质量 9/9 通过；现场前后 173 图/v17/integrity/FK 与全部哈希不变，Phase 5 零写入。
+- 14 项 deferred minors 逐项保留；完整报告为 `.superpowers/sdd/2026-12-11-phase5c-independent-reading-benchmark/task-5-report.md`。下一步仅 controller 全 Phase 5 终审，未 push/merge/deploy。
 
 ### 2026-12-12 · Phase 5B Task 6 非回归、只读现场与文档交接
 

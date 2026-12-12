@@ -232,25 +232,49 @@ def test_symbol_map_averages_only_gt_bearing_classes(metrics):
     assert result.false_negatives == 1
 
 
-def test_symbol_map_equal_scores_use_image_and_prediction_id_ties(metrics):
+@pytest.mark.parametrize("reverse_input", [False, True], ids=["forward", "reversed"])
+def test_symbol_map_uses_global_score_then_image_and_prediction_id_order(
+    metrics, reverse_input: bool
+):
     predictions = [
-        _detection(metrics, "prediction-b", image_id="image-b", score=0.7),
-        _detection(metrics, "prediction-a", image_id="image-a", score=0.7, box=_box(x=100.0)),
+        _detection(metrics, "prediction-a", image_id="image-b", score=0.7),
+        _detection(metrics, "prediction-z", image_id="image-a", score=0.7, box=_box(x=100.0)),
     ]
+    if reverse_input:
+        predictions.reverse()
     truth = [
         _ground_truth_box(metrics, "truth-b", image_id="image-b"),
         _ground_truth_box(metrics, "truth-a", image_id="image-a"),
     ]
 
-    result = metrics.symbol_map_at_50(list(reversed(predictions)), truth)
+    result = metrics.symbol_map_at_50(predictions, truth)
     matches = result.per_class["pump"].matches
 
     assert [(match.image_id, match.prediction_id) for match in matches] == [
-        ("image-a", "prediction-a"),
-        ("image-b", "prediction-b"),
+        ("image-a", "prediction-z"),
+        ("image-b", "prediction-a"),
     ]
     assert [match.is_true_positive for match in matches] == [False, True]
     assert result.mean_average_precision == pytest.approx(51 / 202)
+
+
+@pytest.mark.parametrize("reverse_input", [False, True], ids=["forward", "reversed"])
+def test_symbol_map_same_image_equal_scores_use_prediction_id_order(
+    metrics, reverse_input: bool
+):
+    predictions = [
+        _detection(metrics, "prediction-z", score=0.7, box=_box(x=100.0)),
+        _detection(metrics, "prediction-a", score=0.7),
+    ]
+    if reverse_input:
+        predictions.reverse()
+
+    result = metrics.symbol_map_at_50(predictions, [_ground_truth_box(metrics, "truth")])
+    matches = result.per_class["pump"].matches
+
+    assert [match.prediction_id for match in matches] == ["prediction-a", "prediction-z"]
+    assert [match.is_true_positive for match in matches] == [True, False]
+    assert result.mean_average_precision == 1.0
 
 
 def test_symbol_map_equal_iou_uses_ground_truth_id_tie(metrics):

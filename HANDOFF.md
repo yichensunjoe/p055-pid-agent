@@ -2,15 +2,15 @@
 
 > 交接文档：每次开新会话先读本文件。更新规则见 `AGENTS.md`「HANDOFF 交接规则」。
 
-## 当前状态（2026-12-12 —— 全 Phase 5 完成并通过整体终审，待授权集成）
+## 当前状态（2026-12-12 —— 全 Phase 5 已合并 main、已推送，CI 全绿）
 
+- **集成状态**：功能分支 `phase5-raster-reading` 已推送，PR **#97**（https://github.com/yichensunjoe/p055-pid-agent/pull/97）已自动标记 **MERGED**。main 已 fast-forward 至 `d48bf73` 并推送，main CI run **48952853382 四 job 全绿**；未部署。
 - **全阶段交付**：5A 完成 4,500 图/98,250 框/9,005 文件与严格映射/隔离/原子验证；5B 完成严格 packet、几何/OCR、M6 治理、真实 12 epoch MPS 与 900 图预测；5C 完成独立指标、报告和双进程字节复现。
-- **终审结论**：whole-Phase-5 reviewer agent-50 判定 **Ready to integrate = Yes**，无 Critical/Important 遗留；全部 deferred minors 逐项裁定不阻塞 research baseline 集成。无需第二轮修复。
+- **终审与门禁**：whole-Phase-5 reviewer agent-50 判定可集成、无 Critical/Important；后端 **2834 passed / 0 failed**、前端 **185**、双 build、浏览器 **88+1**、shared **9/9**、secrets、Ruff、质量 **9/9** 全绿，独立 5,704 项一致性断言及 JSON/Markdown 字节复现通过。
 - **真实身份**：best `ff53ecb324e97ce26b638b520e718a2c171b3a5f1a17d839c1ab4c2d96d4dbd7`，bundle `2a82708570cd6e8bc9f4c9df29abcbbda9e9abc24ce7af7607438f934d2a57dc`，detector manifest `9bada19f…d0429e`，synthetic manifest `a688d64b…e3944a`，均经只读复核未变。
-- **真实指标**：external mAP 0.1158147859、PIDQA 1472/12800=0.115；synthetic mAP 0.1496446259、Tag OCR F1 0.6282243658、Topology F1 0、PIDQA 2376/40000=0.0594。外部 OCR/topology 与校准继续 not_measured，低分与歧义全部公开，不能冒充工程验收。
-- **最终门禁**：后端 **2834 passed / 0 failed**，前端 **185**、双 build、浏览器 **88+1**、shared **9/9**、secrets、Ruff、质量 **9/9** 全绿；独立 5,704 项算术/一致性断言和 JSON/Markdown 字节复现通过。
+- **真实指标与边界**：external mAP 0.1158147859、PIDQA 1472/12800=0.115；synthetic mAP 0.1496446259、Tag OCR F1 0.6282243658、Topology F1 0、PIDQA 2376/40000=0.0594。外部 OCR/topology 与校准继续 not_measured，低分与歧义全部公开，仅作 research baseline，不能冒充工程验收或 M6 Final Acceptance。
 - **现场**：最近只读核对为 **173 图 / v17 / integrity ok / FK 0**，全部外部新增有 history/audit，Phase 5 零现场写入，全部保留；未恢复历史计数。
-- **下一步**：在 `phase5-raster-reading` 分支先推送并创建 PR，再合并 main、推送 main、验证 merged result 与远端 CI；不部署，不宣称 M6 Final Acceptance。
+- **下一步**：研究读图质量改进与 deferred minors 后续单独排队；本阶段集成完成，不部署。
 
 ## 上一状态（2026-12-11 —— Phase 5A 完成并通过整体终审，待 Owner 选择集成方式）
 
@@ -210,6 +210,14 @@ DSH 自动启动使用本目录的 `.venv/bin/pid-agent`。旧入口的解释器
 - **下一步（外部恢复条件）**：B2/B3/B4/B5/C1/C2/C3/C4/C5 与 D1–D5 已关闭，C6 与 C7 无法由本地 mock 或文档操作完成。恢复 C6 需要明确的真实 provider 调用授权及目标 endpoint/model/凭据；恢复 C7 需要真实工程师、真实项目试点、外部意见与人工批准，A6 人工 usability 仍需 Owner 评价。B4 首版仅覆盖单条水平/垂直管段；S2 端口角色默认不得猜测。冻结语料与历史 DI-1 证据不得改写，Linux/远端验收另行验证。
 
 ## 近期轮次
+
+### 2026-12-12 · 全 Phase 5 已合并 main、推送并 CI 全绿
+
+- `phase5-raster-reading` 已推送，PR #97 已自动 MERGED；main fast-forward 至 `d48bf73` 并推送，main CI `48952853382` 四 job 全绿。
+- 合并结果后端 2834/0、前端 185、双 build、浏览器 88+1、shared 9/9、secrets、Ruff、质量 9/9 全绿；5,704 一致性断言和 JSON/Markdown 字节复现通过。
+- 5A 数据、5B 真实 12 epoch MPS/900 图预测、5C 分域指标全部交付；低指标、未解析和研究边界公开，不作工程验收或 M6 Final Acceptance。
+- 现场最近只读 173 图/v17/integrity ok/FK 0，全部外部新增有审计，Phase 5 零写入；功能分支、工作树、数据集、checkpoint、predictions 与审查证据保留，未部署。
+
 
 ### 2026-12-12 · 全 Phase 5 整体终审通过，待集成
 

@@ -149,4 +149,4 @@
 - [x] Run full Ruff/backend pytest, frontend unit and both builds, isolated browser, shared browser after E2E rebuild, secret scan and quality harness on exact committed code.
 - [x] Verify the current live inventory read-only by provenance and zero Phase 5 writes; preserve all external documents and never restore a stale numeric count.
 - [x] Document packet/M6 boundaries, real MPS/checkpoint/prediction identities, unresolved behavior, optional dependencies, domain gaps and the fact that 5C metrics are not yet produced.
-- [ ] Obtain task and whole-5B reviews, close Critical/Important with RED→GREEN, and commit the reviewed documentation. Do not claim Phase 5C or deploy.
+- [x] Obtain task and whole-5B reviews, close Critical/Important with RED→GREEN, and commit the reviewed documentation. Whole-5B final reviewer agent-35 and scoped re-review approved the guards in `76c9d1e`; all twelve deferred minors were explicitly triaged as non-blocking. Do not claim Phase 5C or deploy.

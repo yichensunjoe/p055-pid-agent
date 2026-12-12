@@ -2,16 +2,15 @@
 
 > 交接文档：每次开新会话先读本文件。更新规则见 `AGENTS.md`「HANDOFF 交接规则」。
 
-## 当前状态（2026-12-12 —— Phase 5B 非回归与交接完成，待 controller 整体终审）
+## 当前状态（2026-12-12 —— Phase 5B 全部完成，进入 Phase 5C 独立评分）
 
-- **实现与审查**：Tasks 1–5 已独立批准至 `41ca3529`，覆盖严格 raster packet、确定性几何、可选 detector/OCR、M6 适配、MPS 训练与冻结预测。Task 6 只改文档/计划/交接记录，未改生产代码。
-- **packet/M6 边界**：packet 绑定来源/栅格/页码/像素/checkpoint/OCR/registry/class-map；CLI 无 store。候选只经既有 `file_semantic_candidates` 生于 `proposed + not_measured`，人工 review/apply-v2 才能改目标；模糊类别、位号、宿主、端点、方向及不支持拓扑保持 unresolved，waypoints/junction/line metadata 不进入冻结 compiler。无新 HTTP/MCP 写面或 schema migration。
-- **真实身份**：12 epochs、960 px、batch 4、seed 20261211，mixed-train 训练、synthetic-val 选 best，真实设备 `mps:0`；best `ff53ecb324e97ce26b638b520e718a2c171b3a5f1a17d839c1ab4c2d96d4dbd7`，last `b5409a05ee15983c40f0aa6fd43940ed096cd6228c0a53385f35df555b331496`。900 个唯一图像文件的 bundle 为 `2a82708570cd6e8bc9f4c9df29abcbbda9e9abc24ce7af7607438f934d2a57dc`，source index 为 `25b6c9584939384bf504d565daeacbb8ede580a489cee97bcb0d6816e1de325a`；新进程校验和 18/18 MPS + 18/18 几何复放通过。
-- **最终门禁**：沿用 exact-final Ruff、后端 **2693 passed**、前端 **185**、production/E2E builds、隔离浏览器 **88+1** 健康证据；本任务仅补做 shared 重建后 **9/9**、secret scan、质量 **9/9（144 symbols）**，均通过。完整命令与日志见 Task 6 报告。
-- **真实限制**：2,870 低置信检测、21,914 低置信 OCR、1,230,236 几何 issue，以及外部标题栏/文字误入几何、thin-paper OCR 丢失、family-specific rotate、salt-and-pepper 噪声均公开；它们是研究限制而非被隐藏的实现失败。可选 ML 环境与普通运行时隔离；跨次 checkpoint 位级复现和 Linux `renameat2` 实机分支未验证。**5C mAP/F1/PIDQA/校准指标尚未产生**。
-- **现场**：HTTP 与 SQLite 只读均为 **173 图 / v17 / integrity ok / FK 0**。相对 168 新增 5 图均有 external-agent REST `draw_diagram_spec` create history/applied audit；25 张近期新增 provenance 无异常，无 raster/detector/prediction/Tesseract audit，Phase 5 零现场写入，全部外部文档保留。
-- **Deferred minors 不关闭**：5B 保留 Task 1 mask-type ordering 与 encoded-length-check-position、Task 2 numeric-hierarchy validation 与 multi-OCR-ordering-test、Task 3 `unresolved_ids` primary selection、Task 4 probe result-device check 与 log wording、Task 5 “900 reads” 证据措辞；5A 的 COCO `file_name` 直接变异测试和历史 visual-status 文案也继续延期，均待 controller triage。
-- **下一步**：controller 执行 final whole-5B review；随后才另开 5C 独立指标/工程评估。分支 `phase5-raster-reading` 与工作树保留，未 push/merge/deploy，未宣称 M6 Final Acceptance。
+- **实现与审查**：5B 六任务及 whole-5B 终审全部完成。最终输出别名和 checkpoint 类别兼容两项 Important 以 `76c9d1e` 修复并通过 agent-35 scoped re-review，无遗留 Critical/Important；12 项 deferred minors 均明确裁定不阻塞 5C。
+- **真实身份**：12/12 MPS epoch，best `ff53ecb324e97ce26b638b520e718a2c171b3a5f1a17d839c1ab4c2d96d4dbd7`；900 个唯一图像的 frozen bundle `2a82708570cd6e8bc9f4c9df29abcbbda9e9abc24ce7af7607438f934d2a57dc`，class map `ec9ffcfc…4653b2`。新 guard 下真实 checkpoint 与全部 packet 校验通过，哈希未变，无需重训或重建预测。
+- **M6/数据边界**：候选只经 `file_semantic_candidates` 生于 proposed/not_measured；目标 revision/content/canvas/origin 在 filing 事务内复核。推理只消费 sanitized index 与图像字节，不读 annotation/QA/内部 ID；外部粗类和歧义保持 unresolved，未自动批准或写现场目标。
+- **最终门禁**：最终修复 focused **131**、完整后端 **2709 passed / 0 failed**，Ruff 通过；此前前端 **185**、双 build、浏览器 **88+1**、shared **9/9**、secrets、质量 **9/9** 证据保持适用。
+- **研究限制**：2,870 低置信检测、21,914 低置信 OCR、1,230,236 几何 issue 及旋转/噪声/标题栏误入继续公开，交由 5C 独立评估，不冒充工程准确率或批准。跨次 checkpoint 位级复现和 Linux `renameat2` 实机验证仍未建立。
+- **现场记录**：最近只读核对为 **173 图 / v17 / integrity ok / FK 0**，所有外部新增均有 history/audit，Phase 5 零现场写入，全部保留。
+- **下一步**：在 `phase5-raster-reading` 分支执行 5C：仅以冻结 bundle 计算 Symbol mAP@0.5、Tag OCR F1、Topology Edge F1 和四类 PIDQA Accuracy，external val 与 synthetic test 分报，最后统一全 Phase 5 验收后再推送/PR/main 集成。
 
 ## 上一状态（2026-12-11 —— Phase 5A 完成并通过整体终审，待 Owner 选择集成方式）
 

@@ -5,7 +5,9 @@ import csv
 import hashlib
 import io
 import json
+import os
 import re
+import tempfile
 from collections import Counter, deque
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -1829,6 +1831,11 @@ def _source_index_payload(
     }
 
 
+def _validate_prediction_input(predictions: Path) -> None:
+    if predictions.is_symlink():
+        raise ValueError("prediction input must not be a symlink")
+
+
 def verify_prediction_bundle(
     *,
     predictions: Path,
@@ -1837,6 +1844,7 @@ def verify_prediction_bundle(
 ) -> VerifiedPredictionBundle:
     predictions = Path(predictions)
     mixed_root = Path(mixed_root)
+    _validate_prediction_input(predictions)
     bundle_bytes = predictions.read_bytes()
     raw = _json_object(bundle_bytes, "raster prediction bundle")
     required_fields = {
@@ -2093,12 +2101,13 @@ def candidate_graph_from_packet(
     }
     for text in sorted(packet.texts, key=lambda item: item.observation_id):
         line = _line_observation(text.text)
-        if line is not None and routes:
-            status, route_id = _nearest_route(_text_anchor(text), routes)
-            if status == "unique" and route_id is not None:
-                field, value = line
-                line_values[route_id].setdefault(field, []).append(value)
-                continue
+        if line is not None:
+            if routes:
+                status, route_id = _nearest_route(_text_anchor(text), routes)
+                if status == "unique" and route_id is not None:
+                    field, value = line
+                    line_values[route_id].setdefault(field, []).append(value)
+            continue
         match = _BENCHMARK_TAG_PATTERN.match(text.text)
         binding = _nearest_detection(_text_anchor(text), detections)
         if match is not None and binding.status == "unique":
@@ -3106,6 +3115,76 @@ def _validate_real_detection_support(records: dict[str, dict[str, Any]]) -> None
         raise ValueError("real source selection requires external 31 and synthetic 54/56 symbol support")
 
 
+def _stage_report_bytes(out: Path, payload: bytes) -> Path:
+    out.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{out.name}.staging-", dir=out.parent
+    )
+    temporary = Path(temporary_name)
+    try:
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+    return temporary
+
+
+def _sync_report_directory(directory: Path) -> None:
+    descriptor = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def _restore_report_bytes(out: Path, original: bytes | None) -> None:
+    if original is None:
+        out.unlink(missing_ok=True)
+        _sync_report_directory(out.parent)
+        return
+    temporary = _stage_report_bytes(out, original)
+    try:
+        os.replace(temporary, out)
+        _sync_report_directory(out.parent)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _atomic_write_report_pair(
+    json_report: Path,
+    json_payload: bytes,
+    markdown_report: Path,
+    markdown_payload: bytes,
+) -> None:
+    outputs = ((json_report, json_payload), (markdown_report, markdown_payload))
+    staged: dict[Path, Path] = {}
+    originals: dict[Path, bytes | None] = {}
+    replaced: list[Path] = []
+    try:
+        for out, payload in outputs:
+            staged[out] = _stage_report_bytes(out, payload)
+        for out, _ in outputs:
+            originals[out] = out.read_bytes() if out.exists() else None
+        for out, _ in outputs:
+            os.replace(staged[out], out)
+            staged.pop(out)
+            replaced.append(out)
+        for directory in sorted({out.parent for out in replaced}):
+            _sync_report_directory(directory)
+    except BaseException as exc:
+        for out in reversed(replaced):
+            try:
+                _restore_report_bytes(out, originals[out])
+            except BaseException as rollback_error:
+                exc.add_note(f"report rollback failed for {out}: {rollback_error}")
+        for temporary in staged.values():
+            temporary.unlink(missing_ok=True)
+        raise
+
+
 def evaluate_reading_benchmark(
     *,
     mixed_root: Path,
@@ -3126,6 +3205,7 @@ def evaluate_reading_benchmark(
     predictions = Path(predictions)
     json_report = Path(json_report) if json_report is not None else None
     markdown_report = Path(markdown_report) if markdown_report is not None else None
+    _validate_prediction_input(predictions)
     _validate_report_destinations(
         json_report,
         markdown_report,
@@ -3240,12 +3320,25 @@ def evaluate_reading_benchmark(
             "Calibration is not_measured and all source data remains research_only; this report grants no engineering approval.",
         ),
     )
-    if json_report is not None:
-        _atomic_write_bytes(json_report, raster_benchmark_json_bytes(report))
-    if markdown_report is not None:
-        _atomic_write_bytes(
-            markdown_report, raster_benchmark_markdown(report).encode("utf-8")
+    json_payload = (
+        raster_benchmark_json_bytes(report) if json_report is not None else None
+    )
+    markdown_payload = (
+        raster_benchmark_markdown(report).encode("utf-8")
+        if markdown_report is not None
+        else None
+    )
+    if json_report is not None and markdown_report is not None:
+        assert json_payload is not None and markdown_payload is not None
+        _atomic_write_report_pair(
+            json_report, json_payload, markdown_report, markdown_payload
         )
+    elif json_report is not None:
+        assert json_payload is not None
+        _atomic_write_bytes(json_report, json_payload)
+    elif markdown_report is not None:
+        assert markdown_payload is not None
+        _atomic_write_bytes(markdown_report, markdown_payload)
     return report
 
 

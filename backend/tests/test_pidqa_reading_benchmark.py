@@ -2244,7 +2244,7 @@ def _run_tiny_evaluation(
     markdown_report: Path,
     *,
     real_selection: bool = False,
-    fail_markdown_replace: bool = False,
+    report_failure: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     program = r'''
 import json
@@ -2253,7 +2253,8 @@ from pathlib import Path
 from agentcad import pidqa_reading_benchmark as benchmark
 
 benchmark._EXTERNAL_CSV_SHA256.update(json.loads(os.environ["TINY_PIDQA_HASHES"]))
-if os.environ.get("TINY_FAIL_MARKDOWN_REPLACE") == "1":
+failure_mode = os.environ.get("TINY_REPORT_FAILURE")
+if failure_mode == "markdown_replace":
     from agentcad import raster_predictions
     real_replace = raster_predictions.os.replace
     def fail_markdown_replace(source, destination):
@@ -2261,6 +2262,19 @@ if os.environ.get("TINY_FAIL_MARKDOWN_REPLACE") == "1":
             raise OSError("injected Markdown replace failure")
         return real_replace(source, destination)
     raster_predictions.os.replace = fail_markdown_replace
+elif failure_mode == "markdown_serialize":
+    def fail_markdown_serialize(report):
+        raise ValueError("injected Markdown serialization failure")
+    benchmark.raster_benchmark_markdown = fail_markdown_serialize
+elif failure_mode == "directory_sync":
+    import stat
+    from agentcad import raster_predictions
+    real_fsync = raster_predictions.os.fsync
+    def fail_directory_sync(descriptor):
+        if stat.S_ISDIR(raster_predictions.os.fstat(descriptor).st_mode):
+            raise OSError("injected directory sync failure")
+        return real_fsync(descriptor)
+    raster_predictions.os.fsync = fail_directory_sync
 benchmark.evaluate_reading_benchmark(
     mixed_root=Path(os.environ["TINY_MIXED"]),
     digitize_root=Path(os.environ["TINY_DIGITIZE"]),
@@ -2291,7 +2305,7 @@ benchmark.evaluate_reading_benchmark(
             "TINY_JSON_REPORT": str(json_report),
             "TINY_MARKDOWN_REPORT": str(markdown_report),
             "TINY_REAL_SELECTION": "1" if real_selection else "0",
-            "TINY_FAIL_MARKDOWN_REPLACE": "1" if fail_markdown_replace else "0",
+            "TINY_REPORT_FAILURE": report_failure or "",
         }
     )
     return subprocess.run(
@@ -2379,20 +2393,35 @@ def test_two_fresh_scoring_processes_are_byte_identical_and_host_independent(tmp
     assert outputs[0][0] == _json_bytes(report)
 
 
-def test_atomic_report_failure_preserves_old_markdown_and_removes_staging(tmp_path: Path):
+@pytest.mark.parametrize(
+    ("failure_mode", "message"),
+    [
+        ("markdown_replace", "injected Markdown replace failure"),
+        ("markdown_serialize", "injected Markdown serialization failure"),
+        ("directory_sync", "injected directory sync failure"),
+    ],
+)
+def test_atomic_report_failure_preserves_both_old_reports_and_removes_staging(
+    failure_mode: str, message: str, tmp_path: Path
+):
     fixture = _tiny_report_fixture(tmp_path)
     json_report = tmp_path / "atomic" / "benchmark.json"
     markdown_report = tmp_path / "atomic" / "benchmark.md"
     markdown_report.parent.mkdir()
-    markdown_report.write_bytes(b"previous canonical Markdown\n")
+    previous_json = b'{"previous":"canonical JSON"}\n'
+    previous_markdown = b"previous canonical Markdown\n"
+    json_report.write_bytes(previous_json)
+    markdown_report.write_bytes(previous_markdown)
 
     completed = _run_tiny_evaluation(
-        fixture, json_report, markdown_report, fail_markdown_replace=True
+        fixture, json_report, markdown_report, report_failure=failure_mode
     )
 
     assert completed.returncode != 0
-    assert "injected Markdown replace failure" in completed.stderr
-    assert markdown_report.read_bytes() == b"previous canonical Markdown\n"
+    assert message in completed.stderr
+    assert json_report.read_bytes() == previous_json
+    assert markdown_report.read_bytes() == previous_markdown
+    assert not list(markdown_report.parent.glob(".benchmark.json.staging-*"))
     assert not list(markdown_report.parent.glob(".benchmark.md.staging-*"))
 
 
@@ -2480,6 +2509,32 @@ def test_unsafe_report_destinations_fail_before_scoring(destination: str, tmp_pa
     assert completed.returncode != 0
     assert "report destination" in completed.stderr
     assert "invalid JSON" not in completed.stderr
+
+
+@pytest.mark.parametrize("destination", ["target", "target_sibling"])
+def test_symlinked_prediction_input_is_rejected_before_target_tree_writes(
+    destination: str, tmp_path: Path
+):
+    fixture = _tiny_report_fixture(tmp_path)
+    supplied = fixture["predictions"]
+    target_tree = tmp_path / "actual-predictions"
+    target_tree.mkdir()
+    target = target_tree / "predictions.json"
+    supplied.replace(target)
+    supplied.symlink_to(target)
+    original_target = target.read_bytes()
+    json_report = target if destination == "target" else target_tree / "nested" / "benchmark.json"
+    markdown_report = tmp_path / "safe" / "benchmark.md"
+
+    completed = _run_tiny_evaluation(fixture, json_report, markdown_report)
+
+    assert completed.returncode != 0
+    assert "prediction input" in completed.stderr
+    assert "symlink" in completed.stderr
+    assert target.read_bytes() == original_target
+    assert not markdown_report.exists()
+    if destination == "target_sibling":
+        assert not json_report.exists()
 
 
 def test_real_source_gate_and_official_identity_pins_are_enforced(tmp_path: Path):
@@ -2620,6 +2675,49 @@ def test_exact_symbol_ambiguity_counts_distinguish_missing_and_observed_evidence
         "exact_symbol_observed_candidates": 1,
         "butterfly_candidates": 1,
     }
+
+
+def _line_text_packet(routes=()):
+    benchmark = _benchmark()
+    box = PixelBox(x=8, y=8, width=4, height=4)
+    detection = RasterDetection(box=box, class_key="gate_valve", score=0.9)
+    packet = RasterExtractionPackage(
+        schema="pid-agent.raster-extraction/1",
+        source_sha256="2" * 64,
+        image_sha256="2" * 64,
+        page=1,
+        width=100,
+        height=100,
+        extractor_version="fixture/1",
+        procedure_version="raster-orthogonal-runs/1",
+        registry_fingerprint=benchmark._ANSWER_CLASS_MAP.registry_fingerprint,
+        class_map_sha256=hashlib.sha256(MAP_PATH.read_bytes()).hexdigest(),
+        detections=(detection,),
+        texts=(RasterTextObservation(box=box, text="L-123", score=0.9),),
+        routes=tuple(routes),
+    )
+    return packet, detection
+
+
+@pytest.mark.parametrize("route_mode", ["no_route", "ambiguous_route"])
+def test_line_text_never_becomes_device_tag_without_unique_route(route_mode: str):
+    routes = ()
+    if route_mode == "ambiguous_route":
+        routes = (
+            RasterRoute(points=((0, 10), (20, 10))),
+            RasterRoute(points=((10, 0), (10, 20))),
+        )
+    packet, detection = _line_text_packet(routes)
+
+    graph = _benchmark().candidate_graph_from_packet(
+        packet, _benchmark()._ANSWER_CLASS_MAP
+    )
+
+    detection_node = next(
+        node for node in graph.nodes if node.candidate_id == detection.observation_id
+    )
+    assert detection_node.tags == ()
+    assert not any(node.candidate_id.startswith("unbound-text:") for node in graph.nodes)
 
 
 def test_outer_external_value_comparator_uses_sorted_multiset_for_every_outcome():

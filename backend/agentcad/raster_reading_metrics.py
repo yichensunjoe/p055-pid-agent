@@ -226,7 +226,10 @@ def intersection_over_union(predicted: PixelBox, expected: PixelBox) -> float:
     )
     intersection = intersection_width * intersection_height
     union = predicted.width * predicted.height + expected.width * expected.height - intersection
-    return intersection / union if union > 0.0 else 0.0
+    if union <= 0.0:
+        return 0.0
+    ratio = intersection / union
+    return 1.0 if 1.0 < ratio <= 1.0 + 1e-12 else ratio
 
 
 def _validate_detection_identities(

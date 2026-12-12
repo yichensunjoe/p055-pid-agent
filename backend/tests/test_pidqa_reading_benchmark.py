@@ -1,9 +1,14 @@
 from __future__ import annotations
 
+import copy
 import csv
 import hashlib
 import importlib
 import json
+import os
+import re
+import subprocess
+import sys
 from collections import Counter
 from io import BytesIO
 from pathlib import Path
@@ -27,7 +32,15 @@ from agentcad.pid_detector_dataset import (
     load_synthetic_sources,
 )
 from agentcad.pidqa_verifier import _digest, generate_pidqa_quiz
-from agentcad.raster_models import PixelBox
+from agentcad.raster_models import (
+    PixelBox,
+    RasterConnectionObservation,
+    RasterDetection,
+    RasterExtractionPackage,
+    RasterIssue,
+    RasterRoute,
+    RasterTextObservation,
+)
 from agentcad.service import DocumentService
 from agentcad.store import SQLiteDocumentStore
 from agentcad.symbols import SymbolRegistry
@@ -1970,3 +1983,687 @@ print(json.dumps(statuses))
     statuses = json.loads(completed.stdout)
     assert len(statuses) == 12
     assert statuses[-1] == "unsupported"
+
+
+def _make_tiny_annotations_coherent(root: Path, sample_id: str = "mm_0007") -> None:
+    from agentcad.exporting import ExportBounds
+    from agentcad.multimodal_pid_corpus import render_annotation_bundle
+
+    document = Document.model_validate(
+        json.loads((root / sample_id / "semantic" / "document.json").read_text(encoding="utf-8"))
+    )
+    registry = SymbolRegistry()
+    manifest_path = root / sample_id / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    emitted_symbol_keys = set()
+    for variant in VARIANTS:
+        coco_path = root / sample_id / "annotations" / variant / "coco.json"
+        transform_path = root / sample_id / "annotations" / variant / "transform.json"
+        coco = json.loads(coco_path.read_text(encoding="utf-8"))
+        width = coco["images"][0]["width"]
+        height = coco["images"][0]["height"]
+        bundle = render_annotation_bundle(
+            document,
+            registry,
+            view_box=ExportBounds(0, 0, document.canvas.width, document.canvas.height),
+            image_width=width,
+            image_height=height,
+            raster_file_name=f"raster/{variant}.png",
+        )
+        _write_json(coco_path, bundle.coco)
+        _write_json(root / sample_id / "annotations" / "yolo_classes.json", bundle.yolo_classes)
+        transform = json.loads(transform_path.read_text(encoding="utf-8"))
+        transform["matrix"] = list(bundle.transform)
+        transform["width"] = width
+        transform["height"] = height
+        _write_json(transform_path, transform)
+        emitted_symbol_keys.update(
+            category["name"]
+            for annotation in bundle.coco["annotations"]
+            for category in bundle.coco["categories"]
+            if category["id"] == annotation["category_id"]
+        )
+    manifest["symbol_keys"] = sorted(emitted_symbol_keys)
+    manifest["intent_symbol_keys"] = sorted(emitted_symbol_keys)
+    manifest["family"] = "coverage_test"
+    _write_json(manifest_path, manifest)
+    _refresh_synthetic_manifest(root, sample_id)
+    root_manifest_path = root / "manifest.json"
+    root_manifest = json.loads(root_manifest_path.read_text(encoding="utf-8"))
+    root_manifest["family_counts"] = dict(
+        Counter(sample["family"] for sample in root_manifest["samples"])
+    )
+    _write_json(root_manifest_path, root_manifest)
+
+
+def _tiny_prediction_bundle(mixed: Path, synthetic: Path) -> dict:
+    manifest = json.loads((mixed / "manifest.json").read_text(encoding="utf-8"))
+    selected = [
+        record
+        for record in manifest["samples"]
+        if record["output_group"] in {"external_val", "synthetic_test"}
+    ]
+    class_map_bytes = (mixed / "class-map.json").read_bytes()
+    class_map = load_detection_class_map(mixed / "class-map.json")
+    thresholds = {
+        "detector_confidence": 0.25,
+        "detector_iou": 0.7,
+        "low_confidence": 0.5,
+    }
+    identity = {
+        "checkpoint_sha256": "1" * 64,
+        "checkpoint_model": "hermetic-perfect-fixture",
+        "detector_plugin": "hermetic-detector/1",
+        "ocr_engine": "hermetic-ocr",
+        "ocr_version": "1",
+        "ocr_plugin": "hermetic-ocr/1",
+        "registry_fingerprint": class_map.registry_fingerprint,
+        "class_map_sha256": hashlib.sha256(class_map_bytes).hexdigest(),
+        "extractor_version": "hermetic-extractor/1",
+        "procedure_version": "raster-orthogonal-runs/1",
+        "thresholds": thresholds,
+        "device_evidence": {
+            "parameter_devices": ["mps:0"],
+            "input_device": "mps:0",
+            "output_devices": ["mps:0"],
+            "torch_version": "fixture",
+            "ultralytics_version": "fixture",
+        },
+    }
+    source_samples = []
+    predictions = []
+    facts = {}
+    for record in sorted(selected, key=lambda item: (item["output_group"], item["output_name"])):
+        image_path = mixed / Path(*Path(record["output_image"]["path"]).parts)
+        image_bytes = image_path.read_bytes()
+        with Image.open(BytesIO(image_bytes)) as image:
+            width, height = image.size
+        detections = []
+        detection_boxes = {}
+        for expected in record["detections"]:
+            box = PixelBox(
+                x=(expected["x_center"] - expected["width"] / 2) * width,
+                y=(expected["y_center"] - expected["height"] / 2) * height,
+                width=expected["width"] * width,
+                height=expected["height"] * height,
+            )
+            detection = RasterDetection(box=box, class_key=expected["class_key"], score=1.0)
+            detections.append(detection)
+            if expected.get("element_id"):
+                detection_boxes[expected["element_id"]] = box
+        texts = []
+        routes = []
+        issues = []
+        if record["output_group"] == "synthetic_test":
+            sample_id = record["source_id"]
+            if sample_id not in facts:
+                facts[sample_id] = (
+                    Document.model_validate(
+                        json.loads(
+                            (synthetic / sample_id / "semantic" / "document.json").read_text(
+                                encoding="utf-8"
+                            )
+                        )
+                    ),
+                    EngineeringGraph.model_validate(
+                        json.loads(
+                            (synthetic / sample_id / "semantic" / "graph.json").read_text(
+                                encoding="utf-8"
+                            )
+                        )
+                    ),
+                )
+            _, graph = facts[sample_id]
+            objects = {obj.primary_element_id: obj for obj in graph.objects}
+            by_engineering = {obj.engineering_id: obj for obj in graph.objects}
+            for element_id, box in sorted(detection_boxes.items()):
+                obj = objects.get(element_id)
+                if obj is not None and obj.tag:
+                    texts.append(RasterTextObservation(box=box, text=obj.tag, score=1.0))
+
+            def center(element_id: str, *, boxes=detection_boxes) -> tuple[float, float]:
+                box = boxes[element_id]
+                return box.x + box.width / 2, box.y + box.height / 2
+
+            for edge in graph.edges:
+                if edge.edge_class != "process":
+                    continue
+                source = by_engineering[edge.source_engineering_id]
+                target = by_engineering[edge.target_engineering_id]
+                if source.primary_element_id not in detection_boxes or target.primary_element_id not in detection_boxes:
+                    continue
+                start = center(source.primary_element_id)
+                end = center(target.primary_element_id)
+                if start[0] == end[0] or start[1] == end[1]:
+                    points = (start, end)
+                else:
+                    points = (start, (end[0], start[1]), end)
+                route = RasterRoute(points=points)
+                routes.append(route)
+                if edge.flow_direction in {"forward", "reverse"}:
+                    issues.append(
+                        RasterIssue(
+                            code="flow_direction",
+                            message=edge.flow_direction,
+                            observation_ids=(route.observation_id,),
+                        )
+                    )
+        packet = RasterExtractionPackage(
+            schema="pid-agent.raster-extraction/1",
+            source_sha256=record["source_image"]["sha256"],
+            image_sha256=record["output_image"]["sha256"],
+            page=1,
+            width=width,
+            height=height,
+            extractor_version=identity["extractor_version"],
+            procedure_version=identity["procedure_version"],
+            checkpoint_sha256=identity["checkpoint_sha256"],
+            checkpoint_model=identity["checkpoint_model"],
+            ocr_engine=identity["ocr_engine"],
+            ocr_version=identity["ocr_version"],
+            registry_fingerprint=identity["registry_fingerprint"],
+            class_map_sha256=identity["class_map_sha256"],
+            detections=tuple(detections),
+            texts=tuple(texts),
+            routes=tuple(routes),
+            issues=tuple(issues),
+        )
+        predictions.append(
+            {
+                "output_name": record["output_name"],
+                "source_split": record["source_split"],
+                "source_group": record["output_group"],
+                "family": record["family"],
+                "variant": record["variant"],
+                "source_sha256": record["source_image"]["sha256"],
+                "image_sha256": record["output_image"]["sha256"],
+                "thresholds": thresholds,
+                "packet": packet.model_dump(mode="json", by_alias=True),
+            }
+        )
+        source_samples.append(
+            {
+                "output_name": record["output_name"],
+                "source_split": record["source_split"],
+                "source_group": record["output_group"],
+                "family": record["family"],
+                "variant": record["variant"],
+                "source_sha256": record["source_image"]["sha256"],
+                "image_sha256": record["output_image"]["sha256"],
+                "image_path": record["output_image"]["path"],
+            }
+        )
+    group_counts = dict(Counter(record["output_group"] for record in selected))
+    source_index = {
+        "schema": "pid-agent.raster-prediction-source-index/1",
+        "usage_scope": "research_only",
+        "dataset_manifest_sha256": hashlib.sha256((mixed / "manifest.json").read_bytes()).hexdigest(),
+        "class_map_sha256": identity["class_map_sha256"],
+        "registry_fingerprint": identity["registry_fingerprint"],
+        "group_counts": group_counts,
+        "samples": source_samples,
+    }
+    return {
+        "schema": "pid-agent.raster-prediction-bundle/1",
+        "usage_scope": "research_only",
+        "source_index_sha256": hashlib.sha256(_json_bytes(source_index)).hexdigest(),
+        "dataset_manifest_sha256": source_index["dataset_manifest_sha256"],
+        "class_map_sha256": identity["class_map_sha256"],
+        "registry_fingerprint": identity["registry_fingerprint"],
+        "prediction_count": len(predictions),
+        "group_counts": group_counts,
+        "identity": identity,
+        "predictions": predictions,
+    }
+
+
+def _tiny_report_fixture(tmp_path: Path) -> dict[str, object]:
+    digitize, synthetic = _make_source_roots(tmp_path, with_qa=True)
+    _make_tiny_annotations_coherent(synthetic)
+    mixed = tmp_path / "mixed"
+    _build_mixed(digitize, synthetic, mixed)
+    pidqa_root = tmp_path / "pidqa"
+    pidqa_hashes = _make_pidqa_fixture(pidqa_root)
+    predictions = tmp_path / "predictions" / "predictions.json"
+    _write_json(predictions, _tiny_prediction_bundle(mixed, synthetic))
+    return {
+        "mixed": mixed,
+        "digitize": digitize,
+        "synthetic": synthetic,
+        "pidqa": pidqa_root,
+        "predictions": predictions,
+        "pidqa_hashes": pidqa_hashes,
+        "detector_sha256": hashlib.sha256((mixed / "manifest.json").read_bytes()).hexdigest(),
+        "synthetic_sha256": hashlib.sha256((synthetic / "manifest.json").read_bytes()).hexdigest(),
+    }
+
+
+def _run_tiny_evaluation(
+    fixture: dict[str, object],
+    json_report: Path,
+    markdown_report: Path,
+    *,
+    real_selection: bool = False,
+    fail_markdown_replace: bool = False,
+) -> subprocess.CompletedProcess[str]:
+    program = r'''
+import json
+import os
+from pathlib import Path
+from agentcad import pidqa_reading_benchmark as benchmark
+
+benchmark._EXTERNAL_CSV_SHA256.update(json.loads(os.environ["TINY_PIDQA_HASHES"]))
+if os.environ.get("TINY_FAIL_MARKDOWN_REPLACE") == "1":
+    from agentcad import raster_predictions
+    real_replace = raster_predictions.os.replace
+    def fail_markdown_replace(source, destination):
+        if str(destination) == os.environ["TINY_MARKDOWN_REPORT"]:
+            raise OSError("injected Markdown replace failure")
+        return real_replace(source, destination)
+    raster_predictions.os.replace = fail_markdown_replace
+benchmark.evaluate_reading_benchmark(
+    mixed_root=Path(os.environ["TINY_MIXED"]),
+    digitize_root=Path(os.environ["TINY_DIGITIZE"]),
+    synthetic_root=Path(os.environ["TINY_SYNTHETIC"]),
+    pidqa_root=Path(os.environ["TINY_PIDQA"]),
+    predictions=Path(os.environ["TINY_PREDICTIONS"]),
+    expected_detector_manifest_sha256=os.environ["TINY_DETECTOR_SHA"],
+    expected_synthetic_manifest_sha256=os.environ["TINY_SYNTHETIC_SHA"],
+    json_report=Path(os.environ["TINY_JSON_REPORT"]),
+    markdown_report=Path(os.environ["TINY_MARKDOWN_REPORT"]),
+    validate_real_selection=os.environ["TINY_REAL_SELECTION"] == "1",
+)
+'''
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(Path(__file__).parents[1])
+    env.pop("PID_AGENT_SYMBOL_PATHS", None)
+    env.pop("AGENTCAD_SYMBOL_PATHS", None)
+    env.update(
+        {
+            "TINY_PIDQA_HASHES": json.dumps(fixture["pidqa_hashes"]),
+            "TINY_MIXED": str(fixture["mixed"]),
+            "TINY_DIGITIZE": str(fixture["digitize"]),
+            "TINY_SYNTHETIC": str(fixture["synthetic"]),
+            "TINY_PIDQA": str(fixture["pidqa"]),
+            "TINY_PREDICTIONS": str(fixture["predictions"]),
+            "TINY_DETECTOR_SHA": fixture["detector_sha256"],
+            "TINY_SYNTHETIC_SHA": fixture["synthetic_sha256"],
+            "TINY_JSON_REPORT": str(json_report),
+            "TINY_MARKDOWN_REPORT": str(markdown_report),
+            "TINY_REAL_SELECTION": "1" if real_selection else "0",
+            "TINY_FAIL_MARKDOWN_REPLACE": "1" if fail_markdown_replace else "0",
+        }
+    )
+    return subprocess.run(
+        [sys.executable, "-c", program],
+        capture_output=True,
+        text=True,
+        env=env,
+        timeout=120,
+    )
+
+
+def test_tiny_subprocess_report_is_complete_and_external_corpus_metrics_are_unavailable(
+    tmp_path: Path,
+):
+    fixture = _tiny_report_fixture(tmp_path)
+    json_report = tmp_path / "reports" / "benchmark.json"
+    markdown_report = tmp_path / "reports" / "benchmark.md"
+
+    completed = _run_tiny_evaluation(fixture, json_report, markdown_report)
+
+    assert completed.returncode == 0, completed.stderr
+    payload = json.loads(json_report.read_text(encoding="utf-8"))
+    assert payload["schema"] == "pid-agent.raster-reading-benchmark/1"
+    assert payload["selection"]["profile"] == "hermetic_fixture"
+    assert payload["selection"]["external_validation"] == {
+        "source_count": 3,
+        "raster_count": 3,
+        "question_count": 384,
+    }
+    assert payload["selection"]["synthetic_test"] == {
+        "source_count": 1,
+        "raster_count": 8,
+        "question_count": 272,
+    }
+    external = payload["domains"]["external_validation"]
+    assert external["metrics"]["symbol_map_at_50"]["status"] == "measured"
+    assert external["metrics"]["symbol_map_at_50"]["result"]["mean_average_precision"] == 1.0
+    assert external["metrics"]["tag_ocr_f1"] == {
+        "status": "not_measured",
+        "reason_code": "external_complete_word_truth_unavailable",
+        "reason": "Complete external word-level OCR truth is unavailable; query-specific Value answers are not corpus-wide Tag OCR F1.",
+        "result": None,
+    }
+    assert external["metrics"]["topology_edge_f1"]["status"] == "not_measured"
+    assert external["metrics"]["topology_edge_f1"]["reason_code"] == "external_complete_edge_truth_unavailable"
+    synthetic = payload["domains"]["synthetic_test"]
+    assert synthetic["metrics"]["symbol_map_at_50"]["result"]["mean_average_precision"] == 1.0
+    assert synthetic["metrics"]["tag_ocr_f1"]["status"] == "measured"
+    assert synthetic["metrics"]["topology_edge_f1"]["status"] == "measured"
+    assert synthetic["ambiguity_counts"]["exact_symbol_unresolved_candidates"] == 0
+    assert "butterfly_candidates" in external["ambiguity_counts"]
+    assert payload["calibration"]["status"] == "not_measured"
+    assert payload["calibration"]["reason_code"] == "calibration_not_measured"
+    assert len(payload["samples"]) == 11
+    assert len(payload["question_outcomes"]) == 656
+    assert all(outcome["expected"] is not None for outcome in payload["question_outcomes"])
+    assert all(
+        not (outcome["status"] == "unanswered" and outcome["reason_code"] == "prediction_ready")
+        for outcome in payload["question_outcomes"]
+    )
+    assert external["qa"]["support"] == 384
+    assert synthetic["qa"]["support"] == 272
+    assert external["qa"]["trivial_baselines"]["spatial_connections"]["always_false"]["support"] == 96
+    assert "external_complete_word_truth_unavailable" in markdown_report.read_text(encoding="utf-8")
+    _benchmark().RasterBenchmarkReport.model_validate(payload)
+
+
+def test_two_fresh_scoring_processes_are_byte_identical_and_host_independent(tmp_path: Path):
+    fixture = _tiny_report_fixture(tmp_path)
+    outputs = []
+    for replay in ("a", "b"):
+        json_report = tmp_path / f"replay-{replay}" / "benchmark.json"
+        markdown_report = tmp_path / f"replay-{replay}" / "benchmark.md"
+        completed = _run_tiny_evaluation(fixture, json_report, markdown_report)
+        assert completed.returncode == 0, completed.stderr
+        outputs.append((json_report.read_bytes(), markdown_report.read_bytes()))
+
+    assert outputs[0] == outputs[1]
+    for payload in outputs[0]:
+        text = payload.decode("utf-8")
+        assert str(tmp_path) not in text
+        assert "generated_at" not in text
+        assert "report_id" not in text
+    report = json.loads(outputs[0][0])
+    assert outputs[0][0] == _json_bytes(report)
+
+
+def test_atomic_report_failure_preserves_old_markdown_and_removes_staging(tmp_path: Path):
+    fixture = _tiny_report_fixture(tmp_path)
+    json_report = tmp_path / "atomic" / "benchmark.json"
+    markdown_report = tmp_path / "atomic" / "benchmark.md"
+    markdown_report.parent.mkdir()
+    markdown_report.write_bytes(b"previous canonical Markdown\n")
+
+    completed = _run_tiny_evaluation(
+        fixture, json_report, markdown_report, fail_markdown_replace=True
+    )
+
+    assert completed.returncode != 0
+    assert "injected Markdown replace failure" in completed.stderr
+    assert markdown_report.read_bytes() == b"previous canonical Markdown\n"
+    assert not list(markdown_report.parent.glob(".benchmark.md.staging-*"))
+
+
+@pytest.mark.parametrize(
+    ("mode", "message"),
+    [
+        ("missing", "missing.*prediction|prediction.*coverage"),
+        ("stale", "image_sha256|stale"),
+        ("duplicate", "duplicate prediction"),
+        ("extra", "extra.*prediction|prediction.*coverage"),
+        ("cross_split", "cross-split|source split"),
+        ("malformed_schema", "schema"),
+        ("malformed_json", "invalid JSON"),
+        ("duplicate_json_key", "duplicate JSON key"),
+        ("wrong_group_counts", "group_counts"),
+    ],
+)
+def test_prediction_bundle_rejections_fail_before_reports(
+    mode: str, message: str, tmp_path: Path
+):
+    fixture = _tiny_report_fixture(tmp_path)
+    prediction_path = fixture["predictions"]
+    if mode == "malformed_json":
+        prediction_path.write_bytes(b"{not-json")
+    elif mode == "duplicate_json_key":
+        prediction_path.write_text('{"schema":"pid-agent.raster-prediction-bundle/1","schema":"duplicate"}', encoding="utf-8")
+    else:
+        payload = json.loads(prediction_path.read_text(encoding="utf-8"))
+        if mode == "missing":
+            payload["predictions"].pop(0)
+            payload["prediction_count"] -= 1
+        elif mode == "stale":
+            payload["predictions"][0]["image_sha256"] = "0" * 64
+        elif mode == "duplicate":
+            payload["predictions"].append(copy.deepcopy(payload["predictions"][0]))
+            payload["prediction_count"] += 1
+        elif mode == "extra":
+            extra = copy.deepcopy(payload["predictions"][0])
+            extra["output_name"] = "digitize-val-999999"
+            payload["predictions"].append(extra)
+            payload["prediction_count"] += 1
+        elif mode == "cross_split":
+            payload["predictions"][0]["source_split"] = "test"
+        elif mode == "malformed_schema":
+            payload["schema"] = "pid-agent.raster-prediction-bundle/2"
+        elif mode == "wrong_group_counts":
+            payload["group_counts"]["external_val"] += 1
+        prediction_path.write_bytes(_json_bytes(payload))
+    json_report = tmp_path / "rejected" / "benchmark.json"
+    markdown_report = tmp_path / "rejected" / "benchmark.md"
+
+    completed = _run_tiny_evaluation(fixture, json_report, markdown_report)
+
+    assert completed.returncode != 0
+    assert re.search(message, completed.stderr, re.IGNORECASE), completed.stderr
+    assert not json_report.exists()
+    assert not markdown_report.exists()
+
+
+@pytest.mark.parametrize(
+    "destination",
+    ["mixed", "digitize", "synthetic", "pidqa", "predictions", "bundle", "same", "directory", "symlink"],
+)
+def test_unsafe_report_destinations_fail_before_scoring(destination: str, tmp_path: Path):
+    fixture = _tiny_report_fixture(tmp_path)
+    fixture["predictions"].write_bytes(b"{malformed")
+    if destination in {"mixed", "digitize", "synthetic", "pidqa", "predictions"}:
+        json_report = Path(fixture[destination]) / "nested" / "benchmark.json"
+    elif destination == "bundle":
+        json_report = fixture["predictions"]
+    elif destination == "directory":
+        json_report = tmp_path / "existing-directory"
+        json_report.mkdir()
+    elif destination == "symlink":
+        target = tmp_path / "symlink-target"
+        target.write_bytes(b"keep")
+        json_report = tmp_path / "symlink-report"
+        json_report.symlink_to(target)
+    else:
+        json_report = tmp_path / "same-report"
+    markdown_report = json_report if destination == "same" else tmp_path / "safe" / "benchmark.md"
+
+    completed = _run_tiny_evaluation(fixture, json_report, markdown_report)
+
+    assert completed.returncode != 0
+    assert "report destination" in completed.stderr
+    assert "invalid JSON" not in completed.stderr
+
+
+def test_real_source_gate_and_official_identity_pins_are_enforced(tmp_path: Path):
+    fixture = _tiny_report_fixture(tmp_path)
+    benchmark = _benchmark()
+
+    completed = _run_tiny_evaluation(
+        fixture,
+        tmp_path / "real-gate" / "benchmark.json",
+        tmp_path / "real-gate" / "benchmark.md",
+        real_selection=True,
+    )
+
+    assert completed.returncode != 0
+    assert "real source selection" in completed.stderr
+    assert benchmark.EXTERNAL_SELECTED_IDS_SHA256 == "cc7588fc2fbe3e185b39f12a01b180baec9186d7f5977cd51bd28d3435b6bc13"
+    assert benchmark.SYNTHETIC_SELECTED_IDS_SHA256 == "19027b28122116b57f4f4b9ea0b1aca09870f85109417e52f98da6866a4e5d3a"
+    assert benchmark.EXTERNAL_CSV_SHA256 == {
+        "simple_counting": "c948ca1b7970095eb719a13cf2bd207b9c70d25e76b3a7211c462df1872deec5",
+        "spatial_counting": "2227d1410d07082727f5c38988a164344cb465ed672247b1a6cfc59e29c01090",
+        "spatial_connections": "8a6a2d242e44379e95b77fc68f28a9878a866c0a41f6815096c3f0b38210ca40",
+        "value_tag_reading": "3e4277d9a23595deeb9b425d6b5b9200a5c177307f91d07fc93648d240989e04",
+    }
+
+
+def test_identical_fractional_boxes_have_unit_iou_without_float_overflow():
+    from agentcad.raster_reading_metrics import intersection_over_union
+
+    box = PixelBox(x=0.1, y=0.2, width=0.3, height=0.4)
+
+    assert intersection_over_union(box, box) == 1.0
+
+
+def test_candidate_graph_splits_t_junctions_but_not_crossings():
+    benchmark = _benchmark()
+    detections = tuple(
+        RasterDetection(
+            box=PixelBox(x=x - 2, y=y - 2, width=4, height=4),
+            class_key="gate_valve",
+            score=0.9,
+        )
+        for x, y in ((10, 10), (90, 10), (50, 50))
+    )
+    first = RasterRoute(points=((10, 10), (50, 10), (90, 10)))
+    second = RasterRoute(points=((50, 50), (50, 10)))
+    junction = RasterConnectionObservation(
+        kind="t_junction",
+        point=(50, 10),
+        route_ids=(first.observation_id, second.observation_id),
+    )
+    crossing = RasterConnectionObservation(
+        kind="crossing",
+        point=(50, 10),
+        route_ids=(first.observation_id, second.observation_id),
+    )
+    packet = RasterExtractionPackage(
+        schema="pid-agent.raster-extraction/1",
+        source_sha256="2" * 64,
+        image_sha256="2" * 64,
+        page=1,
+        width=100,
+        height=100,
+        extractor_version="fixture/1",
+        procedure_version="raster-orthogonal-runs/1",
+        registry_fingerprint=benchmark._ANSWER_CLASS_MAP.registry_fingerprint,
+        class_map_sha256=hashlib.sha256(MAP_PATH.read_bytes()).hexdigest(),
+        detections=detections,
+        routes=(first, second),
+        connections=(junction, crossing),
+    )
+
+    graph = benchmark.candidate_graph_from_packet(packet, benchmark._ANSWER_CLASS_MAP)
+
+    junctions = [node for node in graph.nodes if node.canonical_class == "junction"]
+    assert len(junctions) == 1
+    assert len(graph.edges) == 3
+    assert {edge.edge_class for edge in graph.edges} == {"unknown"}
+    assert all(edge.resolution_status == "resolved" for edge in graph.edges)
+    assert all(
+        junctions[0].candidate_id in {edge.source_candidate_id, edge.target_candidate_id}
+        for edge in graph.edges
+    )
+    assert not any("crossing" in node.candidate_id for node in graph.nodes)
+
+
+def test_candidate_graph_accepts_structured_external_and_synthetic_tags_only():
+    benchmark = _benchmark()
+    box = PixelBox(x=8, y=8, width=4, height=4)
+    detection = RasterDetection(box=box, class_key="position_switch", score=0.9)
+    packet = RasterExtractionPackage(
+        schema="pid-agent.raster-extraction/1",
+        source_sha256="2" * 64,
+        image_sha256="2" * 64,
+        page=1,
+        width=100,
+        height=100,
+        extractor_version="fixture/1",
+        procedure_version="raster-orthogonal-runs/1",
+        registry_fingerprint=benchmark._ANSWER_CLASS_MAP.registry_fingerprint,
+        class_map_sha256=hashlib.sha256(MAP_PATH.read_bytes()).hexdigest(),
+        detections=(detection,),
+        texts=tuple(
+            RasterTextObservation(box=box, text=text, score=0.9)
+            for text in ("ZLO 9", "GEN-0007-COV", "Pump")
+        ),
+    )
+
+    graph = benchmark.candidate_graph_from_packet(packet, benchmark._ANSWER_CLASS_MAP)
+
+    detection_node = next(
+        node for node in graph.nodes if node.candidate_id == detection.observation_id
+    )
+    assert detection_node.tags == ("ZLO 9", "GEN-0007-COV")
+    assert detection_node.name is None
+    assert not any(node.candidate_id.startswith("unbound-text:") for node in graph.nodes)
+
+
+def test_exact_symbol_ambiguity_counts_distinguish_missing_and_observed_evidence():
+    benchmark = _benchmark()
+    graphs = [
+        _candidate_graph(
+            [
+                _candidate_node("coarse", canonical_class="check_valve"),
+                _candidate_node(
+                    "exact",
+                    canonical_class="check_valve",
+                    exact_symbol_key="check_valve",
+                ),
+                _candidate_node("butterfly", canonical_class="butterfly_valve"),
+            ]
+        )
+    ]
+
+    counts = benchmark._candidate_ambiguity_counts(graphs, benchmark._ANSWER_CLASS_MAP)
+
+    assert counts == {
+        "exact_symbol_unresolved_candidates": 1,
+        "exact_symbol_observed_candidates": 1,
+        "butterfly_candidates": 1,
+    }
+
+
+def test_outer_external_value_comparator_uses_sorted_multiset_for_every_outcome():
+    benchmark = _benchmark()
+    question = benchmark.ExternalQuestion(
+        category="value_tag_reading",
+        sheet_id=7,
+        csv_row_number=2,
+        q_id=1,
+        question="Which position switch tags are shown?",
+        query={"symbol_class": 31, "prefix": "STA"},
+        ground_truth=["STA 9", "STA", "STA"],
+        cypher="not executed",
+    )
+    graph = _candidate_graph(
+        [
+            _candidate_node("one", canonical_class="position_switch", tags=("STA 9", "STA")),
+            _candidate_node("two", canonical_class="position_switch", tags=("STA",)),
+        ]
+    )
+
+    outcome = benchmark.score_external_question(question, graph)
+
+    assert outcome.status == "correct"
+    assert outcome.expected == ["STA 9", "STA", "STA"]
+
+
+def test_real_cli_help_exposes_the_frozen_benchmark_interface():
+    script = Path(__file__).parents[2] / "scripts" / "eval_pidqa_reading_benchmark.py"
+
+    completed = subprocess.run(
+        [sys.executable, str(script), "--help"], capture_output=True, text=True, timeout=30
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    for argument in (
+        "--mixed-root",
+        "--digitize-root",
+        "--synthetic-root",
+        "--pidqa-root",
+        "--predictions",
+        "--expected-detector-manifest-sha256",
+        "--expected-synthetic-manifest-sha256",
+        "--json-report",
+        "--markdown-report",
+    ):
+        assert argument in completed.stdout

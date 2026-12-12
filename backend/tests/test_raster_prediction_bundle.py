@@ -659,6 +659,7 @@ def _install_fake_mps_framework(
     monkeypatch: pytest.MonkeyPatch,
     *,
     output_device: str = "mps:0",
+    class_names: object | None = None,
 ) -> tuple[types.SimpleNamespace, types.SimpleNamespace, list[dict], _FakeNetwork]:
     import agentcad.raster_plugins as raster_plugins
     import agentcad.raster_predictions as raster_predictions
@@ -672,6 +673,16 @@ def _install_fake_mps_framework(
         def __init__(self, checkpoint: str) -> None:
             assert Path(checkpoint).read_bytes() == b"mps checkpoint"
             self.model = network
+            if class_names is None:
+                class_map = load_detection_class_map(CLASS_MAP_PATH)
+                self.names = {
+                    framework_id: entry.class_key
+                    for framework_id, entry in enumerate(
+                        sorted(class_map.classes, key=lambda entry: entry.class_id)
+                    )
+                }
+            else:
+                self.names = class_names
 
         def predict(self, **kwargs):
             predict_calls.append(kwargs)
@@ -835,3 +846,165 @@ def test_builder_rejects_identity_inputs_that_drift_during_inference(
 
     assert output_path.read_bytes() == b"existing frozen bundle"
     assert list(tmp_path.glob(".predictions.json.staging-*")) == []
+
+
+@pytest.mark.parametrize("alias", ("manifest", "class_map", "held_out_image", "nested"))
+def test_source_index_output_cannot_be_inside_dataset_root(
+    tmp_path: Path, alias: str
+) -> None:
+    image_root, manifest_path, _, _ = _make_source_tree(tmp_path)
+    targets = {
+        "manifest": manifest_path,
+        "class_map": image_root / "class-map.json",
+        "held_out_image": image_root
+        / "images/external_val/digitize-val-000000.png",
+        "nested": image_root / "nested/new-source-index.json",
+    }
+    destination = targets[alias]
+    original = destination.read_bytes() if destination.exists() else None
+
+    with pytest.raises(ValueError, match="dataset root|overwrite"):
+        build_prediction_source_index(manifest_path, destination)
+
+    if original is None:
+        assert not destination.exists()
+    else:
+        assert destination.read_bytes() == original
+
+
+@pytest.mark.parametrize("alias", ("manifest", "held_out_image", "nested"))
+def test_bundle_output_cannot_be_inside_dataset_root(
+    tmp_path: Path, alias: str
+) -> None:
+    image_root, manifest_path, source_index_path, checkpoint_path = _make_source_tree(
+        tmp_path
+    )
+    build_prediction_source_index(manifest_path, source_index_path)
+    targets = {
+        "manifest": manifest_path,
+        "held_out_image": image_root
+        / "images/external_val/digitize-val-000000.png",
+        "nested": image_root / "nested/new-predictions.json",
+    }
+    destination = targets[alias]
+    original = destination.read_bytes() if destination.exists() else None
+    detector = _FakeDetector(checkpoint_path)
+
+    with pytest.raises(ValueError, match="dataset root"):
+        build_prediction_bundle(
+            source_index_path=source_index_path,
+            image_root=image_root,
+            detector=detector,
+            ocr=_FakeOcr(),
+            out=destination,
+        )
+
+    assert detector.calls == []
+    if original is None:
+        assert not destination.exists()
+    else:
+        assert destination.read_bytes() == original
+
+
+@pytest.mark.parametrize("builder", ("source_index", "bundle"))
+def test_prediction_outputs_reject_symlink_destinations_before_work(
+    tmp_path: Path, builder: str
+) -> None:
+    image_root, manifest_path, source_index_path, checkpoint_path = _make_source_tree(
+        tmp_path
+    )
+    build_prediction_source_index(manifest_path, source_index_path)
+    protected = tmp_path / "protected.json"
+    protected.write_bytes(b"preserve target bytes")
+    destination = tmp_path / "output.json"
+    destination.symlink_to(protected)
+    detector = _FakeDetector(checkpoint_path)
+
+    with pytest.raises(ValueError, match="destination.*symlink|symlink.*destination"):
+        if builder == "source_index":
+            build_prediction_source_index(manifest_path, destination)
+        else:
+            build_prediction_bundle(
+                source_index_path=source_index_path,
+                image_root=image_root,
+                detector=detector,
+                ocr=_FakeOcr(),
+                out=destination,
+            )
+
+    assert protected.read_bytes() == b"preserve target bytes"
+    assert destination.is_symlink()
+    assert detector.calls == []
+
+
+def test_bundle_output_rejects_non_regular_destination_before_prediction(
+    tmp_path: Path,
+) -> None:
+    image_root, manifest_path, source_index_path, checkpoint_path = _make_source_tree(
+        tmp_path
+    )
+    build_prediction_source_index(manifest_path, source_index_path)
+    destination = tmp_path / "destination-directory"
+    destination.mkdir()
+    detector = _FakeDetector(checkpoint_path)
+
+    with pytest.raises(ValueError, match="destination.*regular"):
+        build_prediction_bundle(
+            source_index_path=source_index_path,
+            image_root=image_root,
+            detector=detector,
+            ocr=_FakeOcr(),
+            out=destination,
+        )
+
+    assert destination.is_dir()
+    assert list(destination.iterdir()) == []
+    assert detector.calls == []
+
+
+def _invalid_mps_class_names(case: str) -> dict[int, str]:
+    class_map = load_detection_class_map(CLASS_MAP_PATH)
+    names = {
+        framework_id: entry.class_key
+        for framework_id, entry in enumerate(
+            sorted(class_map.classes, key=lambda entry: entry.class_id)
+        )
+    }
+    if case == "wrong_count":
+        names.pop(148)
+    elif case == "wrong_order":
+        names[13], names[14] = names[14], names[13]
+    elif case == "wrong_name":
+        names[14] = "not_blind_flange"
+    else:
+        raise AssertionError(case)
+    return names
+
+
+@pytest.mark.parametrize("case", ("wrong_count", "wrong_order", "wrong_name"))
+def test_mps_detector_rejects_incompatible_checkpoint_classes_before_network_or_prediction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    checkpoint = tmp_path / "best.pt"
+    checkpoint.write_bytes(b"mps checkpoint")
+    _, _, predict_calls, network = _install_fake_mps_framework(
+        monkeypatch,
+        class_names=_invalid_mps_class_names(case),
+    )
+    detector = MpsUltralyticsRasterDetector(
+        checkpoint,
+        CLASS_MAP_PATH,
+        thresholds=RasterInferenceThresholds(
+            detector_confidence=0.25,
+            detector_iou=0.7,
+            low_confidence=0.5,
+        ),
+    )
+
+    with pytest.raises(ValueError, match="checkpoint class names"):
+        detector.prepare()
+
+    assert network.calls == []
+    assert predict_calls == []
+    assert detector.checkpoint_sha256 == _sha256(b"mps checkpoint")
+    assert detector.class_map_sha256 == _sha256(CLASS_MAP_PATH.read_bytes())

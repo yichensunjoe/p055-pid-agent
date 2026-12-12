@@ -81,6 +81,40 @@ def _tensor_values(value: Any) -> list[Any]:
     return value
 
 
+def _normalized_checkpoint_class_names(model: Any) -> tuple[Any, ...]:
+    names = getattr(model, "names", None)
+    if names is None:
+        names = getattr(getattr(model, "model", None), "names", None)
+    if isinstance(names, dict):
+        normalized: dict[int, Any] = {}
+        for key, value in names.items():
+            if isinstance(key, bool):
+                raise ValueError("checkpoint class names must use integer framework IDs")
+            if isinstance(key, int):
+                framework_id = key
+            elif isinstance(key, str) and key.isdecimal():
+                framework_id = int(key)
+            else:
+                raise ValueError("checkpoint class names must use integer framework IDs")
+            if framework_id in normalized:
+                raise ValueError("checkpoint class names contain duplicate framework IDs")
+            normalized[framework_id] = value
+        if set(normalized) != set(range(len(normalized))):
+            raise ValueError("checkpoint class names must use contiguous framework IDs")
+        return tuple(normalized[index] for index in range(len(normalized)))
+    if isinstance(names, (list, tuple)):
+        return tuple(names)
+    raise ValueError("checkpoint class names are unavailable or unsupported")
+
+
+def _validate_checkpoint_class_names(model: Any, expected: tuple[str, ...]) -> None:
+    actual = _normalized_checkpoint_class_names(model)
+    if actual != expected:
+        raise ValueError(
+            "checkpoint class names do not match the ordered class-map framework keys"
+        )
+
+
 class UltralyticsRasterDetector:
     def __init__(self, checkpoint: Path, class_map_path: Path) -> None:
         self.checkpoint = Path(checkpoint)
@@ -129,7 +163,9 @@ class UltralyticsRasterDetector:
         with tempfile.TemporaryDirectory(prefix="raster-ultralytics-") as directory:
             pinned_checkpoint = Path(directory) / "checkpoint.pt"
             pinned_checkpoint.write_bytes(checkpoint_bytes)
-            self._model = ultralytics.YOLO(str(pinned_checkpoint))
+            model = ultralytics.YOLO(str(pinned_checkpoint))
+        _validate_checkpoint_class_names(model, self._class_keys)
+        self._model = model
         self._checkpoint_model = f"ultralytics-yolo/{version}"
         return self._model
 

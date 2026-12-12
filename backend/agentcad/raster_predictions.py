@@ -251,6 +251,19 @@ def _json_object(payload: bytes, description: str) -> dict[str, Any]:
     return value
 
 
+def _validate_prediction_destination(out: Path, *, dataset_roots: tuple[Path, ...]) -> None:
+    resolved = out.resolve()
+    for dataset_root in dataset_roots:
+        resolved_root = dataset_root.resolve()
+        if resolved == resolved_root or resolved_root in resolved.parents:
+            raise ValueError("prediction output destination must be outside the dataset root")
+    if os.path.lexists(out):
+        if out.is_symlink():
+            raise ValueError("prediction output destination must not be a symlink")
+        if not out.is_file():
+            raise ValueError("prediction output destination must be a regular file")
+
+
 def _atomic_write_bytes(out: Path, payload: bytes) -> None:
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -369,6 +382,7 @@ def build_prediction_source_index(manifest_path: Path, out: Path) -> RasterPredi
     out = Path(out)
     if manifest_path.resolve() == out.resolve():
         raise ValueError("prediction source index must not overwrite the dataset manifest")
+    _validate_prediction_destination(out, dataset_roots=(manifest_path.parent,))
     manifest_bytes = manifest_path.read_bytes()
     manifest = _json_object(manifest_bytes, "detector dataset manifest")
     if manifest.get("schema") != "pid-agent.detector-dataset/1":
@@ -592,6 +606,7 @@ def build_prediction_bundle(
         input_path = getattr(detector, attribute, None)
         if input_path is not None and Path(input_path).resolve() == out.resolve():
             raise ValueError("prediction output must not overwrite an inference input")
+    _validate_prediction_destination(out, dataset_roots=(Path(image_root),))
     source_index, source_index_bytes = _load_source_index(source_index_path)
     images = _ImageBytesMapping(image_root, source_index.samples)
     images.validate_file_set()

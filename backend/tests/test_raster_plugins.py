@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 from PIL import Image, ImageDraw
 
+from agentcad.pid_detector_dataset import load_detection_class_map
 from agentcad.raster_models import (
     RASTER_PROCEDURE_VERSION,
     PixelBox,
@@ -250,11 +251,22 @@ class _FakeTensor:
         return self._values
 
 
+def _framework_class_names(*, string_keys: bool = False) -> dict[object, str]:
+    class_map = load_detection_class_map(CLASS_MAP_PATH)
+    return {
+        str(framework_id) if string_keys else framework_id: entry.class_key
+        for framework_id, entry in enumerate(
+            sorted(class_map.classes, key=lambda entry: entry.class_id)
+        )
+    }
+
+
 def _fake_ultralytics(
     monkeypatch: pytest.MonkeyPatch,
     *,
     class_ids: list[float],
     calls: list[tuple],
+    class_names: object | None = None,
 ) -> None:
     module = types.ModuleType("ultralytics")
     module.__version__ = "8.4.234-test"
@@ -268,6 +280,11 @@ def _fake_ultralytics(
     class YOLO:
         def __init__(self, checkpoint: str) -> None:
             calls.append(("load", Path(checkpoint).read_bytes()))
+            self.names = (
+                _framework_class_names(string_keys=True)
+                if class_names is None
+                else class_names
+            )
 
         def predict(self, *, source, verbose: bool):
             calls.append(("predict", source.size, verbose))
@@ -705,3 +722,39 @@ def test_vision_ml_extra_has_an_exact_ultralytics_requirement() -> None:
 
     requirements = project["project"]["optional-dependencies"]["vision-ml"]
     assert any(requirement.startswith("ultralytics==") for requirement in requirements)
+
+
+def _invalid_framework_class_names(case: str) -> dict[object, str]:
+    names = _framework_class_names()
+    if case == "wrong_count":
+        names.pop(148)
+    elif case == "wrong_order":
+        names[13], names[14] = names[14], names[13]
+    elif case == "wrong_name":
+        names[14] = "not_blind_flange"
+    else:
+        raise AssertionError(case)
+    return names
+
+
+@pytest.mark.parametrize("case", ("wrong_count", "wrong_order", "wrong_name"))
+def test_ultralytics_adapter_rejects_incompatible_checkpoint_class_names_before_prediction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    checkpoint = tmp_path / "detector.pt"
+    checkpoint.write_bytes(b"pinned checkpoint bytes")
+    calls: list[tuple] = []
+    _fake_ultralytics(
+        monkeypatch,
+        class_ids=[14.0],
+        calls=calls,
+        class_names=_invalid_framework_class_names(case),
+    )
+    detector = UltralyticsRasterDetector(checkpoint, CLASS_MAP_PATH)
+
+    with pytest.raises(ValueError, match="checkpoint class names"):
+        detector.detect(_png())
+
+    assert [call for call in calls if call[0] == "predict"] == []
+    assert detector.checkpoint_sha256 == _sha256(b"pinned checkpoint bytes")
+    assert detector.class_map_sha256 == _sha256(CLASS_MAP_PATH.read_bytes())

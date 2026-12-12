@@ -28,14 +28,14 @@
     "ml_freeze_path": ".superpowers/sdd/2026-12-11-phase5b-dual-path-raster-reading/task-5-evidence/ml-environment-freeze.txt",
     "ml_freeze_sha256": "465a9a8f2ddc68032f93fe0cfd711c99b5031e38be4fc948524e2298e5d17521",
     "prediction_script_sha256": "852f12a312d796b06bb8de1355325186c37ee6d488406a868e9500844f3ad0f9",
-    "prediction_source_sha256": "640901ad169a1fcd035b61a070b191ee2291a5f62438c85543cf657d3e24ed10",
+    "prediction_source_sha256": "abe764eeb2641d56039434e99fc260c4e28a10bf3fd561a73c940c50f864b5a1",
     "training_source_sha256": "297140adc3adefb6f02a831b140110ca413334771ca8c301f26e444328829dda"
   },
   "fresh_process_verification": {
     "bundle_reloaded": true,
     "checkpoint_reloaded": true,
     "coverage_hash_schema_validated": true,
-    "log": ".superpowers/sdd/2026-12-11-phase5b-dual-path-raster-reading/task-5-evidence/fresh-verify.log",
+    "log": ".superpowers/sdd/2026-12-11-phase5b-dual-path-raster-reading/final-review-real-fresh-verify.log",
     "log_sha256": "e85f6506022e49e04e919a3183f089903c3e68de78bc10359f178506516284fa",
     "result": {
       "bundle": "research_examples/phase5-raster-predictions/predictions.json",

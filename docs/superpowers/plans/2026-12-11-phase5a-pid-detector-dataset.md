@@ -1,6 +1,6 @@
 # Phase 5A P&ID Detector Dataset Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Build a deterministic, auditable detector dataset that combines the 500-image Digitize-PID YOLO mirror with all eight raster variants of the 500-sample Phase 4C corpus, while preserving exact-symbol provenance and strictly separated evaluation domains.
 
@@ -62,7 +62,7 @@ Also assert `Safety_Valve`, `Relief_Valve`, and `Pressure_Relief_Valve` remain t
 - [x] **Step 3: Run focused tests and observe RED.** Run `PYTHONPATH=backend .venv/bin/python -m pytest backend/tests/test_pid_detector_dataset.py -q`; expected failure is the missing module/map, not a relaxed assertion.
 - [x] **Step 4: Implement the explicit map and loader.** Give every class an explicit integer ID that future additions must not renumber. Each external entry stores `source_id`, `source_label`, `class_key`, and `exact_symbol_key=null`; each synthetic entry stores `symbol_key`, `class_key`, `exact_symbol_key=<the same real registry key>`, and `relation="exact"|"specialization"`. Record `usage_scope="research_only"` and the registry fingerprint in the JSON.
 - [x] **Step 5: Re-run focused tests and Ruff.** Expect the new tests and existing symbol-registry tests GREEN; verify that adding this data file does not change the registry fingerprint.
-- [ ] **Step 6: Commit checkpoint only after separate Owner authorization.** Proposed message: `feat: add versioned P&ID detection class map`.
+- [x] **Step 6: Commit checkpoint only after separate Owner authorization.** Proposed message: `feat: add versioned P&ID detection class map`.
 
 ### Task 2: Strict external and synthetic source adapters
 
@@ -83,7 +83,7 @@ Also assert `Safety_Valve`, `Relief_Valve`, and `Pressure_Relief_Valve` remain t
 - [x] **Step 4: Pin source-image binding.** Verify full image readability, actual dimensions, source PNG SHA from `transform.json`, per-sample file hashes, and root manifest hash when supplied. Every emitted exact key must belong to final `manifest.symbol_keys`, and the union across a sample's eight variants must equal that set. Same-size wrong images, stale hashes, unknown categories, missing annotations, and changed expected hashes must fail.
 - [x] **Step 5: Write leakage tests.** Reject identical source content across external train/val, across synthetic splits, or across family-exclusive split assignments. Variants of one synthetic sample are legal only inside that sample's original split. Assert no source sample can change its split during output naming.
 - [x] **Step 6: Run RED, implement the adapters, then run GREEN.** Use lazy Pillow imports inside image verification so normal `agentcad` runtime does not require Pillow. Use no YAML or ML dependency; external source IDs come from the explicit class map and `data.yaml` is hash-bound provenance.
-- [ ] **Step 7: Commit checkpoint only after separate Owner authorization.** Proposed message: `feat: validate detector corpus sources and split isolation`.
+- [x] **Step 7: Commit checkpoint only after separate Owner authorization.** Proposed message: `feat: validate detector corpus sources and split isolation`.
 
 ### Task 3: Atomic mixed-dataset builder, CLI, and provenance
 
@@ -105,7 +105,7 @@ Also assert `Safety_Valve`, `Relief_Valve`, and `Pressure_Relief_Valve` remain t
 - [x] **Step 4: Write atomic-output and replay tests.** Existing output without `--overwrite` fails; failure during staging leaves the old directory untouched; explicit overwrite creates a restorable backup; interrupted rename recovers deterministically. Two fixture builds in different roots produce byte-identical relative trees and manifests.
 - [x] **Step 5: Add hermetic CLI subprocess coverage.** Build tiny external+synthetic fixtures in `tmp_path`, invoke the real CLI in a fresh process, parse stdout/report JSON, then run `verify_pid_detector_dataset` against the delivered directory. No checked-in test reads the real research corpora or live database.
 - [x] **Step 6: Run focused RED, implement the minimal builder and ignore rules, then rerun focused tests and existing corpus tests GREEN.** Copy into a sibling staging directory, verify every staged file, and atomically install it. Do not refactor Phase 4C's frozen generator.
-- [ ] **Step 7: Commit checkpoint only after separate Owner authorization.** Proposed message: `feat: build isolated mixed P&ID detector dataset`.
+- [x] **Step 7: Commit checkpoint only after separate Owner authorization.** Proposed message: `feat: build isolated mixed P&ID detector dataset`.
 
 ### Task 4: Real 4,500-image build, independent audit, and visual review
 
@@ -138,7 +138,7 @@ Expected: 4,500 images and group counts 2,400/1,200/100/800. External counts mus
 - [x] **Step 4: Replay into a temporary directory and compare.** Require byte-identical root manifests and a recursive byte comparison of all image/label/config/map files. Record environment-dependent differences honestly; delete only the disposable replay after evidence is captured.
 - [x] **Step 5: Perform visual acceptance.** Render review overlays outside git under `.freebuff/phase5a-detector-dataset/`. Select external images deterministically until all 32 source labels have been seen, plus one `clean150` sample from each of ten synthetic families and all eight variants of one sample. Open the overlays, check boxes and visible class/exact-key labels, and list the actually reviewed files in the report. Do not treat this as model accuracy or engineering approval.
 - [x] **Step 6: Finish the summary.** Include actual totals, class map and manifest identities, replay result, source-license boundary, README/layout discrepancies, known domain gap, and the explicit statement that no training/mAP/F1/PIDQA evaluation has yet occurred.
-- [ ] **Step 7: Commit checkpoint only after separate Owner authorization.** Proposed message: `test: audit mixed P&ID detector corpus`.
+- [x] **Step 7: Commit checkpoint only after separate Owner authorization.** Proposed message: `test: audit mixed P&ID detector corpus`.
 
 ### Task 5: Non-regression, documentation, and Phase 5A closeout
 

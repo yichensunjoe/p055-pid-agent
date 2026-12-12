@@ -1,6 +1,6 @@
 # Phase 5C Independent Raster Reading Benchmark Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Deterministically evaluate frozen Phase 5B predictions with separate Symbol mAP@0.5, Tag OCR F1, Topology Edge F1 and four-category PIDQA Accuracy for Digitize external validation and Phase 4C synthetic test.
 
@@ -48,10 +48,10 @@
 - `load_synthetic_questions(source_root: Path, selected_sources: list[BenchmarkSource]) -> list[PublicQuestion]` validates the delivered balanced quiz/digest and compiles internal element/connector IDs to public visible-label references before answering.
 - `BlankValuePolicy = "blank_as_empty_list/v1"`; primary scoring treats the 162 blank external-validation Value cells as empty lists, reports sensitivity count, and records that this is a versioned interpretation.
 
-- [ ] Write hermetic fixtures for four CSV schemas, non-contiguous val IDs, train/val isolation, 32-row denominators, repeated Q_id/query identity, unsorted duplicate tag lists, blank cells and CSV/image-hash drift.
-- [ ] Cover internal `symbol_count`, `degree`, `direct_connections`, `directed_path`, `object_value`, `line_value`, `flow_direction` public compilation and prove internal IDs/answers do not leak into public payloads.
-- [ ] Run focused tests RED, implement strict adapters, then GREEN with Ruff. No scorer imports torch/Ultralytics or reads live state.
-- [ ] Commit after review: `feat: add leakage-safe PIDQA benchmark inputs`.
+- [x] Write hermetic fixtures for four CSV schemas, non-contiguous val IDs, train/val isolation, 32-row denominators, repeated Q_id/query identity, unsorted duplicate tag lists, blank cells and CSV/image-hash drift.
+- [x] Cover internal `symbol_count`, `degree`, `direct_connections`, `directed_path`, `object_value`, `line_value`, `flow_direction` public compilation and prove internal IDs/answers do not leak into public payloads.
+- [x] Run focused tests RED, implement strict adapters, then GREEN with Ruff. No scorer imports torch/Ultralytics or reads live state.
+- [x] Commit after review: `feat: add leakage-safe PIDQA benchmark inputs`.
 
 ### Task 2: Pure detection, tag and topology metric kernels
 
@@ -66,10 +66,10 @@
 - `topology_edge_f1(predictions: CandidateGraph, ground_truth: EdgeTruth) -> EdgeF1Result` compares undirected adjacency multisets after the same node alignment, preserving parallel edges and junction endpoints; port/direction exactness is a separate diagnostic.
 - Domain/variant/family aggregation returns explicit numerators/denominators and per-class support, including FP outside GT-bearing classes.
 
-- [ ] Write hand-computed tests for exact IoU 0.5, no prediction, duplicate prediction, wrong class, multiple GT classes, absent-GT FP, deterministic equal-score/equal-IoU ties and 101-point interpolation.
-- [ ] Write tag tests for correct host/tag, wrong host, missing/unresolved binding and extra tags; topology tests for parallel edges, junctions, unmatched endpoints, and separate direction/port errors.
-- [ ] Run RED, implement pure deterministic kernels without ML libraries, then focused tests/Ruff GREEN.
-- [ ] Commit after review: `feat: add deterministic raster reading metrics`.
+- [x] Write hand-computed tests for exact IoU 0.5, no prediction, duplicate prediction, wrong class, multiple GT classes, absent-GT FP, deterministic equal-score/equal-IoU ties and 101-point interpolation.
+- [x] Write tag tests for correct host/tag, wrong host, missing/unresolved binding and extra tags; topology tests for parallel edges, junctions, unmatched endpoints, and separate direction/port errors.
+- [x] Run RED, implement pure deterministic kernels without ML libraries, then focused tests/Ruff GREEN.
+- [x] Commit after review: `feat: add deterministic raster reading metrics`.
 
 ### Task 3: Candidate-graph answering without negative-truth laundering
 
@@ -83,11 +83,11 @@
 - `answer_synthetic_question(question: PublicQuestion, graph: CandidateGraph) -> AnswerOutcome` supports the seven public query subjects compiled in Task 1.
 - Candidate graph retains unresolved nodes/edges, source-specific secondary predictions only when genuinely produced, exact-symbol predictions only when genuinely available, and candidate-local IDs.
 
-- [ ] Write direct-relationship tests for multi-edges and `XX==YY`; path tests for same-neighbor classes and distinct witnesses; Value tests for unsorted duplicates and the declared blank policy.
-- [ ] Write unresolved/no-witness tests: a Boolean false or empty list is correct only when unresolved candidates/edges cannot supply a witness; unresolved possible count members produce an interval/unresolved status rather than a lower-bound score.
-- [ ] Cover Butterfly source-class ambiguity, seven exact-symbol multi-mapping classes, ambiguous visible labels, unresolved references and unsupported query fail-closed behavior.
-- [ ] Prove the answerer cannot import/read GT or source internal IDs and that repeated official questions are independently scored.
-- [ ] Run focused RED→GREEN and Ruff; commit after review: `feat: answer PIDQA against governed candidate graphs`.
+- [x] Write direct-relationship tests for multi-edges and `XX==YY`; path tests for same-neighbor classes and distinct witnesses; Value tests for unsorted duplicates and the declared blank policy.
+- [x] Write unresolved/no-witness tests: a Boolean false or empty list is correct only when unresolved candidates/edges cannot supply a witness; unresolved possible count members produce an interval/unresolved status rather than a lower-bound score.
+- [x] Cover Butterfly source-class ambiguity, seven exact-symbol multi-mapping classes, ambiguous visible labels, unresolved references and unsupported query fail-closed behavior.
+- [x] Prove the answerer cannot import/read GT or source internal IDs and that repeated official questions are independently scored.
+- [x] Run focused RED→GREEN and Ruff; commit after review: `feat: answer PIDQA against governed candidate graphs`.
 
 ### Task 4: Benchmark CLI, canonical reports and deterministic scoring replay
 
@@ -101,10 +101,10 @@
 - `RasterBenchmarkReport`, schema `pid-agent.raster-reading-benchmark/1`, with source/prediction/checkpoint/plugin identities, separate domain reports, metric availability/reasons, per-class/category/support/status counts, trivial baselines, per-sample hashes/statuses, and failure examples.
 - `evaluate_reading_benchmark(...)` and `verify_prediction_bundle(...)` validate complete coverage and hashes before scoring; reports write atomically outside all input/output dataset trees.
 
-- [ ] Write hermetic subprocess tests for correct tiny reports, missing/stale/duplicate/extra/cross-split predictions, unavailable external OCR/topology metrics, unsafe report destinations and malformed bundle schemas.
-- [ ] Require exact external 100/12,800 and synthetic 100/800/40,000 selection checks in real-source validation. Pin canonical selected-ID hashes `cc7588fc2fbe3e185b39f12a01b180baec9186d7f5977cd51bd28d3435b6bc13` (external val) and `19027b28122116b57f4f4b9ea0b1aca09870f85109417e52f98da6866a4e5d3a` (synthetic test), and PIDQA CSV SHA-256 values `c948ca1b7970095eb719a13cf2bd207b9c70d25e76b3a7211c462df1872deec5` (Simple), `2227d1410d07082727f5c38988a164344cb465ed672247b1a6cfc59e29c01090` (Spatial Counting), `8a6a2d242e44379e95b77fc68f28a9878a866c0a41f6815096c3f0b38210ca40` (Spatial Connections), `3e4277d9a23595deeb9b425d6b5b9200a5c177307f91d07fc93648d240989e04` (Value).
-- [ ] Prove two fresh scoring processes from the same frozen bundle produce byte-identical JSON and Markdown; no current time, absolute root or random identity enters either report.
-- [ ] Run focused RED→GREEN, real CLI help, Ruff and existing PIDQA/readback regressions. Commit after review: `feat: add deterministic independent PIDQA reading benchmark`.
+- [x] Write hermetic subprocess tests for correct tiny reports, missing/stale/duplicate/extra/cross-split predictions, unavailable external OCR/topology metrics, unsafe report destinations and malformed bundle schemas.
+- [x] Require exact external 100/12,800 and synthetic 100/800/40,000 selection checks in real-source validation. Pin canonical selected-ID hashes `cc7588fc2fbe3e185b39f12a01b180baec9186d7f5977cd51bd28d3435b6bc13` (external val) and `19027b28122116b57f4f4b9ea0b1aca09870f85109417e52f98da6866a4e5d3a` (synthetic test), and PIDQA CSV SHA-256 values `c948ca1b7970095eb719a13cf2bd207b9c70d25e76b3a7211c462df1872deec5` (Simple), `2227d1410d07082727f5c38988a164344cb465ed672247b1a6cfc59e29c01090` (Spatial Counting), `8a6a2d242e44379e95b77fc68f28a9878a866c0a41f6815096c3f0b38210ca40` (Spatial Connections), `3e4277d9a23595deeb9b425d6b5b9200a5c177307f91d07fc93648d240989e04` (Value).
+- [x] Prove two fresh scoring processes from the same frozen bundle produce byte-identical JSON and Markdown; no current time, absolute root or random identity enters either report.
+- [x] Run focused RED→GREEN, real CLI help, Ruff and existing PIDQA/readback regressions. Commit after review: `feat: add deterministic independent PIDQA reading benchmark`.
 
 ### Task 5: Real independent baseline and Phase 5C closeout
 
@@ -123,7 +123,7 @@
 - [x] Include the 1,372 Butterfly-affected external QA count, exact-symbol ambiguity counts, blank-Value sensitivity, trivial Boolean/zero baselines and correlated-variant warning. Do not hide poor scores or convert unresolved into success.
 - [x] Independently recompute headline numerators/denominators and rerun scoring into a temporary path; require byte-identical JSON/Markdown. Keep MPS inference replay separate.
 - [x] Run full Ruff/backend pytest, frontend unit/builds, isolated/shared browser, secrets and quality harness on final code; preserve the live inventory and zero Phase 5 writes.
-- [ ] Controller: obtain the final all-Phase-5 whole-branch review, close Critical/Important with RED→GREEN, and only then proceed to the authorized push/PR/main integration; no deployment. Task 5 owns the records and one reviewed-baseline commit before that controller review.
+- [x] Controller: obtain the final all-Phase-5 whole-branch review, close Critical/Important with RED→GREEN, and only then proceed to the authorized push/PR/main integration; no deployment. Task 5 owns the records and one reviewed-baseline commit before that controller review.
 
 ### Task 5 actual baseline evidence (2026-12-12)
 

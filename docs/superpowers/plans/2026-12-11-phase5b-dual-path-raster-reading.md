@@ -49,12 +49,12 @@
 - `quantized_point_rect_distance(point: tuple[float,float], box: PixelBox) -> float` rounds to six decimals; `nearest_observation_ids(...)` retains every equal minimum.
 - `trace_orthogonal_routes(image_bytes: bytes, *, detections: list[RasterDetection], texts: list[RasterTextObservation], min_run_length: int = 8, max_pixels: int = 40_000_000) -> RasterGeometryResult` masks detector/OCR boxes and returns deterministic orthogonal route/crossing/T observations plus explicit issues.
 
-- [ ] Write failing tests for shuffled-input identity, malformed/non-finite boxes/scores, duplicate IDs, source/raster hash drift, invalid page, non-orthogonal routes, dangling references, oversized input and corrupt images.
-- [ ] Hand-test six-decimal distance ties, points inside boxes, unique nearest host, thick horizontal/vertical runs, collinear merge, masked symbol/text, gaps, diagonal strokes, crossings and T observations.
-- [ ] Run both focused files and observe RED from missing modules/interfaces.
-- [ ] Implement strict Pydantic packet models and deterministic standard-library/Pillow run tracing. Use no GT annotations, ML package, database or engineering write. Treat all traced topology as observations, not authoritative engineering facts.
-- [ ] Re-run focused tests, fresh-process replay and Ruff GREEN; inspect tiny rendered masks/overlays.
-- [ ] Commit after review: `feat: add strict raster extraction and geometry contracts`.
+- [x] Write failing tests for shuffled-input identity, malformed/non-finite boxes/scores, duplicate IDs, source/raster hash drift, invalid page, non-orthogonal routes, dangling references, oversized input and corrupt images.
+- [x] Hand-test six-decimal distance ties, points inside boxes, unique nearest host, thick horizontal/vertical runs, collinear merge, masked symbol/text, gaps, diagonal strokes, crossings and T observations.
+- [x] Run both focused files and observe RED from missing modules/interfaces.
+- [x] Implement strict Pydantic packet models and deterministic standard-library/Pillow run tracing. Use no GT annotations, ML package, database or engineering write. Treat all traced topology as observations, not authoritative engineering facts.
+- [x] Re-run focused tests, fresh-process replay and Ruff GREEN; inspect tiny rendered masks/overlays.
+- [x] Commit after review: `feat: add strict raster extraction and geometry contracts`.
 
 ### Task 2: Optional detector/OCR plugins and packet-only CLI
 
@@ -72,11 +72,11 @@
 - `extract_raster_packet(image_bytes: bytes, *, source_bytes: bytes | None, page: int, detector: RasterDetector, ocr: RasterOcr) -> RasterExtractionPackage` runs both paths plus Task 1 geometry.
 - CLI accepts one image or one explicitly selected PDF page and atomic `--out`; PDF uses existing `pdftoppm` discovery and a temporary directory. The CLI has no service/store/database/approval arguments.
 
-- [ ] Write fake-detector/fake-OCR tests proving full packet output, stable ordering, optional import isolation, OCR malformed-row/timeouts, checkpoint mismatch, unknown class and PDF missing-tool/page failures.
-- [ ] Prove in fresh subprocesses that core packet/adapter imports do not import torch, Ultralytics, OpenCV, OCR Python packages, or read the live DB.
-- [ ] Implement the Protocols, lazy plugins, deterministic packet orchestration and atomic CLI. Add a `vision-ml` optional extra with an exact compatible Ultralytics version resolved during preflight; record exact versions in real evidence, not in core test requirements.
-- [ ] Run focused tests, a real one-image Tesseract+`pdftoppm` smoke without a detector claim, and Ruff GREEN.
-- [ ] Commit after review: `feat: add optional raster detector and OCR plugins`.
+- [x] Write fake-detector/fake-OCR tests proving full packet output, stable ordering, optional import isolation, OCR malformed-row/timeouts, checkpoint mismatch, unknown class and PDF missing-tool/page failures.
+- [x] Prove in fresh subprocesses that core packet/adapter imports do not import torch, Ultralytics, OpenCV, OCR Python packages, or read the live DB.
+- [x] Implement the Protocols, lazy plugins, deterministic packet orchestration and atomic CLI. Add a `vision-ml` optional extra with an exact compatible Ultralytics version resolved during preflight; record exact versions in real evidence, not in core test requirements.
+- [x] Run focused tests, a real one-image Tesseract+`pdftoppm` smoke without a detector claim, and Ruff GREEN.
+- [x] Commit after review: `feat: add optional raster detector and OCR plugins`.
 
 ### Task 3: M6 raster adapter and governed review/apply/revert
 
@@ -90,12 +90,12 @@
 - `ingest_raster(service: DocumentService, source: Document, image_bytes: bytes, packet: RasterExtractionPackage, *, target_document_id: str) -> RasterIngestionSummary`.
 - Summary includes artifact/source/target, sorted candidate IDs, filed/already-present counts, unresolved IDs, extraction digest and `engineering_write_performed=False`.
 
-- [ ] Write failing tests for full `m6reg_` selectors, text spans, `not_measured`, proposed filing, stable replay, same-ID content conflicts, packet/source drift and target/canvas mismatch. Assert zero target/source engineering revision changes before review.
-- [ ] Implement reverse class-map resolution with all competitors in evidence. Unique resolvable symbols may combine a uniquely bound tag in the same `symbol_class` candidate; standalone tag candidates are not used for new hosts. Use six-decimal nearest-host binding with a declared pixel reach of `max(24.0, 2 * max(box.width, box.height))`; ties are `unresolved(ambiguous)`.
-- [ ] File relationship candidates only when both symbols/tags and endpoints are unique and direction evidence is explicit. Otherwise file unresolved candidates; never infer direction from left/right position. Preserve traced routes as evidence only.
-- [ ] Exercise real existing M6 routes: file → human confirm symbols → compile/apply symbols → file/confirm/apply relationships → revert → replay/audit checks. Prove unresolved candidates cannot compile/apply, and a store failure rolls back the whole filing batch.
-- [ ] Run focused M6 raster plus existing SVG/M6 suites and Ruff GREEN.
-- [ ] Commit after review: `feat: ingest raster observations through M6 governance`.
+- [x] Write failing tests for full `m6reg_` selectors, text spans, `not_measured`, proposed filing, stable replay, same-ID content conflicts, packet/source drift and target/canvas mismatch. Assert zero target/source engineering revision changes before review.
+- [x] Implement reverse class-map resolution with all competitors in evidence. Unique resolvable symbols may combine a uniquely bound tag in the same `symbol_class` candidate; standalone tag candidates are not used for new hosts. Use six-decimal nearest-host binding with a declared pixel reach of `max(24.0, 2 * max(box.width, box.height))`; ties are `unresolved(ambiguous)`.
+- [x] File relationship candidates only when both symbols/tags and endpoints are unique and direction evidence is explicit. Otherwise file unresolved candidates; never infer direction from left/right position. Preserve traced routes as evidence only.
+- [x] Exercise real existing M6 routes: file → human confirm symbols → compile/apply symbols → file/confirm/apply relationships → revert → replay/audit checks. Prove unresolved candidates cannot compile/apply, and a store failure rolls back the whole filing batch.
+- [x] Run focused M6 raster plus existing SVG/M6 suites and Ruff GREEN.
+- [x] Commit after review: `feat: ingest raster observations through M6 governance`.
 
 ### Task 4: Reproducible MPS training runner and framework view
 
@@ -111,29 +111,33 @@
 - `prepare_training_view(dataset_root: Path, out: Path) -> TrainingViewReport` copies required images, rewrites labels to framework IDs, writes train=`mixed_train`, val=`synthetic_val`, and records the bidirectional mapping/hash and source manifest identity.
 - `train_pid_detector(..., epochs: int = 12, imgsz: int = 960, batch: int = 4, device: str = "mps", seed: int = 20261211) -> TrainingResult` lazily invokes pinned Ultralytics and records exact configuration, logs, weights and resulting best-checkpoint SHA.
 
-- [ ] Write hermetic tests for contiguous mapping round-trip, the intentional persistent gap, labels/config split membership, non-clobber/atomic outputs and absence of external-val/synthetic-test inputs. Fake the framework for unit tests; do not call it in CI.
-- [ ] Implement the framework view and runner. Reject unavailable MPS rather than silently falling back to CPU. Record `torch.backends.mps.is_available()`, an actual MPS tensor operation, and inference-time tensor/parameter devices.
-- [ ] Create an isolated worktree-local ML environment with `uv`; do not alter the main `.venv`. Resolve/pin compatible Ultralytics and reuse the available arm64 PyTorch 2.12.1 MPS runtime where compatible. Run a one-batch real preflight before the full run.
-- [ ] Run focused tests/Ruff GREEN and commit after review: `feat: add reproducible MPS detector training runner`.
+- [x] Write hermetic tests for contiguous mapping round-trip, the intentional persistent gap, labels/config split membership, non-clobber/atomic outputs and absence of external-val/synthetic-test inputs. Fake the framework for unit tests; do not call it in CI.
+- [x] Implement the framework view and runner. Reject unavailable MPS rather than silently falling back to CPU. Record `torch.backends.mps.is_available()`, an actual MPS tensor operation, and inference-time tensor/parameter devices.
+- [x] Create an isolated worktree-local ML environment with `uv`; do not alter the main `.venv`. Resolve/pin compatible Ultralytics and reuse the available arm64 PyTorch 2.12.1 MPS runtime where compatible. Run a one-batch real preflight before the full run.
+- [x] Run focused tests/Ruff GREEN and commit after review: `feat: add reproducible MPS detector training runner`.
 
 ### Task 5: Real training and frozen prediction-bundle production
 
 **Files:**
+- Create: `backend/agentcad/raster_predictions.py`
+- Create: `scripts/build_raster_prediction_bundle.py`
+- Create: `backend/tests/test_raster_prediction_bundle.py`
 - Create: `reports/m6-raster-qualification.json`
 - Create: `reports/m6-raster-qualification.md`
 - Create: ignored `research_examples/phase5-raster-predictions/predictions.json`
 - Create: ignored overlays/logs/checkpoints under the paths declared in `.gitignore`
 
 **Interfaces:**
+- `build_prediction_bundle(...)` and `verify_prediction_bundle(...)` validate coverage, output names, source/image hashes, checkpoint/plugin identities and atomic output without reading annotation/QA paths.
 - Prediction bundle schema `pid-agent.raster-prediction-bundle/1`, one extraction packet per required `output_name`, bound to image SHA, source split/group, checkpoint SHA, plugin versions and thresholds. No labels, QA, GT or internal IDs are inputs to inference.
 - Output covers exactly 100 `external_val` images and all 800 `synthetic_test` raster variants; no train/synthetic-val predictions may be substituted.
 
-- [ ] Run the actual 12-epoch, 960-pixel, batch-4, seed-20261211 MPS training from `mixed_train`; select best checkpoint only on `synthetic_val`. Preserve full logs, timing, failures, package/weights hashes and explicit non-daemon completion evidence.
-- [ ] Load the resulting checkpoint and produce real detector+Tesseract+geometry packets for all 900 required rasters. Prove inference device and per-sample source/image binding; do not read any annotation or QA file in the inference process.
-- [ ] Save atomic prediction-bundle and qualification reports. Include counts, low-confidence/unresolved distributions and real failure examples; do not calculate Phase 5C scores here.
-- [ ] Render and actually open representative overlays across external data, both test families and all eight variants. Record viewed paths and limitations. No candidate auto-approval or live target write.
-- [ ] Independently reload the checkpoint/bundle in a fresh process and validate coverage/hash/schema. Record any MPS nondeterminism separately from deterministic scoring replay.
-- [ ] Commit after review: `test: qualify real MPS raster reading pipeline`.
+- [x] Run the actual 12-epoch, 960-pixel, batch-4, seed-20261211 MPS training from `mixed_train`; select best checkpoint only on `synthetic_val`. Preserve full logs, timing, failures, package/weights hashes and explicit non-daemon completion evidence.
+- [x] Load the resulting checkpoint and produce real detector+Tesseract+geometry packets for all 900 required rasters. Prove inference device and per-sample source/image binding; do not read any annotation or QA file in the inference process.
+- [x] Save atomic prediction-bundle and qualification reports. Include counts, low-confidence/unresolved distributions and real failure examples; do not calculate Phase 5C scores here.
+- [x] Render and actually open representative overlays across external data, both test families and all eight variants. Record viewed paths and limitations. No candidate auto-approval or live target write.
+- [x] Independently reload the checkpoint/bundle in a fresh process and validate coverage/hash/schema. Record any MPS nondeterminism separately from deterministic scoring replay.
+- [x] Commit after review: `test: qualify real MPS raster reading pipeline`.
 
 ### Task 6: Phase 5B non-regression and handoff
 
@@ -142,7 +146,7 @@
 - Modify outside repo per project rules: `/Users/joe/ai/Astra/HANDOFF.md`, `/Users/joe/ai/Astra/踩坑日志.md`
 - Modify: this plan with actual evidence
 
-- [ ] Run full Ruff/backend pytest, frontend unit and both builds, isolated browser, shared browser after E2E rebuild, secret scan and quality harness on exact committed code.
-- [ ] Verify the current live inventory read-only by provenance and zero Phase 5 writes; preserve all external documents and never restore a stale numeric count.
-- [ ] Document packet/M6 boundaries, real MPS/checkpoint/prediction identities, unresolved behavior, optional dependencies, domain gaps and the fact that 5C metrics are not yet produced.
+- [x] Run full Ruff/backend pytest, frontend unit and both builds, isolated browser, shared browser after E2E rebuild, secret scan and quality harness on exact committed code.
+- [x] Verify the current live inventory read-only by provenance and zero Phase 5 writes; preserve all external documents and never restore a stale numeric count.
+- [x] Document packet/M6 boundaries, real MPS/checkpoint/prediction identities, unresolved behavior, optional dependencies, domain gaps and the fact that 5C metrics are not yet produced.
 - [ ] Obtain task and whole-5B reviews, close Critical/Important with RED→GREEN, and commit the reviewed documentation. Do not claim Phase 5C or deploy.

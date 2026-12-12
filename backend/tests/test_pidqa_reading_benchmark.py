@@ -1222,6 +1222,36 @@ def test_external_spatial_counting_same_class_counts_both_orientations():
     _assert_pending(_benchmark().answer_external_question(question, graph), 4)
 
 
+def test_external_spatial_counting_self_loop_counts_once():
+    graph = _candidate_graph(
+        [_candidate_node("angle", canonical_class="angle_valve")],
+        [_candidate_edge("self-loop", "angle", "angle")],
+    )
+    question = _external_question("spatial_counting", {"symbol_xx": 10, "symbol_yy": 10})
+
+    _assert_pending(_benchmark().answer_external_question(question, graph), 1)
+
+
+def test_external_spatial_counting_unresolved_self_loop_has_single_match_upper_bound():
+    graph = _candidate_graph(
+        [_candidate_node("angle", canonical_class="angle_valve")],
+        [
+            _candidate_edge(
+                "possible-self-loop",
+                "angle",
+                "angle",
+                resolution_status="unresolved",
+            )
+        ],
+    )
+    question = _external_question("spatial_counting", {"symbol_xx": 10, "symbol_yy": 10})
+
+    outcome = _benchmark().answer_external_question(question, graph)
+
+    assert outcome.status == "unresolved"
+    assert outcome.predicted == {"minimum": 0, "maximum": 1}
+
+
 def test_external_count_unresolved_possible_members_return_an_interval():
     benchmark = _benchmark()
     simple = _external_question("simple_counting", {"symbol_class": 1})

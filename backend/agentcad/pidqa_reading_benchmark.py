@@ -458,10 +458,10 @@ def _external_direct_count(
     for edge in graph.edges:
         source = nodes[edge.source_candidate_id]
         target = nodes[edge.target_candidate_id]
-        for left, right, left_class, right_class in (
-            (source, target, symbol_xx, symbol_yy),
-            (target, source, symbol_xx, symbol_yy),
-        ):
+        orientations = [(source, target, symbol_xx, symbol_yy)]
+        if edge.source_candidate_id != edge.target_candidate_id:
+            orientations.append((target, source, symbol_xx, symbol_yy))
+        for left, right, left_class, right_class in orientations:
             left_evidence = _external_class_evidence(left, left_class)
             right_evidence = _external_class_evidence(right, right_class)
             if left_evidence == "none" or right_evidence == "none":

@@ -1074,3 +1074,869 @@ def test_parallel_process_edges_reject_ambiguous_flow_direction_reference(tmp_pa
 
     with pytest.raises(ValueError, match="ambiguous public connector reference"):
         _benchmark().load_synthetic_questions(synthetic, selected)
+
+
+
+def _candidate_node(candidate_id: str, **overrides):
+    values = {
+        "candidate_id": candidate_id,
+        "canonical_class": None,
+        "exact_symbol_key": None,
+        "kind": "valve",
+        "tags": (),
+        "name": None,
+        "resolution_status": "resolved",
+    }
+    values.update(overrides)
+    return _benchmark().CandidateNode(**values)
+
+
+def _candidate_edge(
+    candidate_id: str,
+    source: str,
+    target: str,
+    **overrides,
+):
+    values = {
+        "candidate_id": candidate_id,
+        "source_candidate_id": source,
+        "target_candidate_id": target,
+        "edge_class": "process",
+        "resolution_status": "resolved",
+        "flow_direction": "forward",
+    }
+    values.update(overrides)
+    return _benchmark().CandidateEdge(**values)
+
+
+def _candidate_graph(nodes=(), edges=()):
+    return _benchmark().CandidateGraph(nodes=tuple(nodes), edges=tuple(edges))
+
+
+def _external_question(category: str, query: dict, *, csv_row_number: int = 2):
+    return _benchmark().PublicExternalQuestion(
+        category=category,
+        sheet_id=7,
+        csv_row_number=csv_row_number,
+        q_id=1,
+        question=f"Public {category} question",
+        query=query,
+    )
+
+
+def _synthetic_question(
+    subject: str,
+    query: dict | None = None,
+    *,
+    answer_kind: str | None = None,
+    category: str | None = None,
+):
+    categories = {
+        "symbol_count": "simple_counting",
+        "degree": "spatial_counting",
+        "direct_connections": "spatial_connections",
+        "directed_path": "spatial_connections",
+        "object_value": "value_tag_reading",
+        "line_value": "value_tag_reading",
+        "flow_direction": "value_tag_reading",
+    }
+    kinds = {
+        "symbol_count": "integer",
+        "degree": "integer",
+        "direct_connections": "string_list",
+        "directed_path": "string_list",
+        "object_value": "text",
+        "line_value": "text",
+        "flow_direction": "text",
+    }
+    return _benchmark().PublicQuestion(
+        sample_key="synthetic:mm_0007:clean150",
+        output_name="mm_0007-clean150",
+        source_sample_id="mm_0007",
+        variant="clean150",
+        question_index=0,
+        question_id=f"public_{subject}",
+        category=category or categories.get(subject, "simple_counting"),
+        prompt=f"Public {subject} question",
+        answer_kind=answer_kind or kinds.get(subject, "integer"),
+        query={"subject": subject, **(query or {})},
+    )
+
+
+def _assert_pending(outcome, predicted):
+    assert outcome.status == "unanswered"
+    assert outcome.reason_code == "prediction_ready"
+    assert outcome.predicted == predicted
+    assert outcome.expected is None
+
+
+def test_external_simple_count_uses_original_classes_and_candidate_multiplicity():
+    benchmark = _benchmark()
+    graph = _candidate_graph(
+        [
+            _candidate_node("gate-a", canonical_class="gate_valve"),
+            _candidate_node("gate-b", source_class_id=0),
+            _candidate_node("globe", canonical_class="globe_valve"),
+        ]
+    )
+    question = _external_question("simple_counting", {"symbol_class": 1})
+
+    outcome = benchmark.answer_external_question(question, graph)
+
+    _assert_pending(outcome, 2)
+    scored = outcome.with_expected(2)
+    assert scored.status == "correct"
+    assert scored.expected == 2
+    assert outcome.with_expected(1).status == "incorrect"
+
+
+def test_external_spatial_counting_preserves_parallel_relationships():
+    graph = _candidate_graph(
+        [
+            _candidate_node("gate", canonical_class="gate_valve"),
+            _candidate_node("globe", canonical_class="globe_valve"),
+        ],
+        [
+            _candidate_edge("edge-a", "gate", "globe"),
+            _candidate_edge("edge-b", "globe", "gate"),
+        ],
+    )
+    question = _external_question("spatial_counting", {"symbol_xx": 1, "symbol_yy": 2})
+
+    _assert_pending(_benchmark().answer_external_question(question, graph), 2)
+
+
+def test_external_spatial_counting_same_class_counts_both_orientations():
+    graph = _candidate_graph(
+        [
+            _candidate_node("angle-a", canonical_class="angle_valve"),
+            _candidate_node("angle-b", canonical_class="angle_valve"),
+        ],
+        [
+            _candidate_edge("edge-a", "angle-a", "angle-b"),
+            _candidate_edge("edge-b", "angle-b", "angle-a"),
+        ],
+    )
+    question = _external_question("spatial_counting", {"symbol_xx": 10, "symbol_yy": 10})
+
+    _assert_pending(_benchmark().answer_external_question(question, graph), 4)
+
+
+def test_external_count_unresolved_possible_members_return_an_interval():
+    benchmark = _benchmark()
+    simple = _external_question("simple_counting", {"symbol_class": 1})
+    simple_graph = _candidate_graph(
+        [
+            _candidate_node("known", canonical_class="gate_valve"),
+            _candidate_node(
+                "possible",
+                canonical_class="gate_valve",
+                resolution_status="unresolved",
+            ),
+            _candidate_node(
+                "excluded",
+                canonical_class="globe_valve",
+                resolution_status="unresolved",
+            ),
+        ]
+    )
+    interval = benchmark.answer_external_question(simple, simple_graph)
+    assert interval.status == "unresolved"
+    assert interval.reason_code == "unresolved_count_members"
+    assert interval.predicted == {"minimum": 1, "maximum": 2}
+    assert interval.expected is None
+
+    direct = _external_question("spatial_counting", {"symbol_xx": 1, "symbol_yy": 2})
+    direct_graph = _candidate_graph(
+        [
+            _candidate_node("gate", canonical_class="gate_valve"),
+            _candidate_node("globe", canonical_class="globe_valve"),
+        ],
+        [
+            _candidate_edge("known-edge", "gate", "globe"),
+            _candidate_edge(
+                "possible-edge",
+                "gate",
+                "globe",
+                resolution_status="unresolved",
+            ),
+        ],
+    )
+    direct_interval = benchmark.answer_external_question(direct, direct_graph)
+    assert direct_interval.status == "unresolved"
+    assert direct_interval.predicted == {"minimum": 1, "maximum": 2}
+
+
+def test_external_spatial_connections_requires_distinct_length_two_witnesses():
+    benchmark = _benchmark()
+    nodes = [
+        _candidate_node("center", canonical_class="check_valve"),
+        _candidate_node("neighbour", canonical_class="three_way_valve"),
+    ]
+    question = _external_question(
+        "spatial_connections",
+        {"symbol_xx": 8, "symbol_yy": 9, "symbol_zz": 9},
+    )
+    one_edge = _candidate_graph(
+        nodes, [_candidate_edge("one", "center", "neighbour")]
+    )
+    _assert_pending(benchmark.answer_external_question(question, one_edge), False)
+
+    parallel_edges = _candidate_graph(
+        nodes,
+        [
+            _candidate_edge("one", "center", "neighbour"),
+            _candidate_edge("two", "neighbour", "center"),
+        ],
+    )
+    _assert_pending(benchmark.answer_external_question(question, parallel_edges), True)
+
+
+def test_external_spatial_connections_uses_the_center_class_and_two_neighbours():
+    graph = _candidate_graph(
+        [
+            _candidate_node("wrong-center", canonical_class="gate_valve"),
+            _candidate_node("center", canonical_class="check_valve"),
+            _candidate_node("left", canonical_class="three_way_valve"),
+            _candidate_node("right", canonical_class="reducer"),
+        ],
+        [
+            _candidate_edge("wrong-left", "wrong-center", "left"),
+            _candidate_edge("wrong-right", "wrong-center", "right"),
+            _candidate_edge("known-left", "center", "left"),
+            _candidate_edge("known-right", "right", "center"),
+        ],
+    )
+    question = _external_question(
+        "spatial_connections",
+        {"symbol_xx": 8, "symbol_yy": 9, "symbol_zz": 20},
+    )
+
+    _assert_pending(_benchmark().answer_external_question(question, graph), True)
+
+
+def test_unresolved_is_not_negative_truth():
+    benchmark = _benchmark()
+    boolean_question = _external_question(
+        "spatial_connections",
+        {"symbol_xx": 8, "symbol_yy": 9, "symbol_zz": 20},
+    )
+    nodes = [
+        _candidate_node("center", canonical_class="check_valve"),
+        _candidate_node("left", canonical_class="three_way_valve"),
+        _candidate_node("right", canonical_class="reducer"),
+    ]
+    known_edge = _candidate_edge("known", "center", "left")
+    possible_edge = _candidate_edge(
+        "possible", "center", "right", resolution_status="unresolved"
+    )
+    possible = benchmark.answer_external_question(
+        boolean_question, _candidate_graph(nodes, [known_edge, possible_edge])
+    )
+    assert possible.status == "unresolved"
+    assert possible.predicted is None
+    _assert_pending(
+        benchmark.answer_external_question(
+            boolean_question, _candidate_graph(nodes, [known_edge])
+        ),
+        False,
+    )
+
+    value_question = _external_question(
+        "value_tag_reading", {"symbol_class": 31, "prefix": "STA"}
+    )
+    possible_value = benchmark.answer_external_question(
+        value_question,
+        _candidate_graph(
+            [
+                _candidate_node(
+                    "possible-tag",
+                    canonical_class="position_switch",
+                    resolution_status="unresolved",
+                )
+            ]
+        ),
+    )
+    assert possible_value.status == "unresolved"
+    assert possible_value.predicted is None
+    _assert_pending(
+        benchmark.answer_external_question(value_question, _candidate_graph()), []
+    )
+
+
+def test_external_multiset_and_duplicate_questions(pidqa_root: Path):
+    benchmark = _benchmark()
+    private = benchmark.ExternalQuestion(
+        category="value_tag_reading",
+        sheet_id=7,
+        csv_row_number=2,
+        q_id=1,
+        question="Which STA tags are shown?",
+        query={"symbol_class": 31, "prefix": "STA"},
+        ground_truth=["STA 9", "STA", "STA"],
+        cypher="MATCH private truth",
+    )
+    graph = _candidate_graph(
+        [
+            _candidate_node(
+                "one", canonical_class="position_switch", tags=("STA 9", "STA")
+            ),
+            _candidate_node("two", canonical_class="position_switch", tags=("STA",)),
+        ]
+    )
+    outcome = benchmark.answer_external_question(private.public_payload(), graph)
+    _assert_pending(outcome, ["STA", "STA", "STA 9"])
+    assert outcome.with_expected(private.ground_truth, sorted_multiset=True).status == "correct"
+    assert outcome.with_expected(["STA", "STA 9"], sorted_multiset=True).status == "incorrect"
+
+    officials = [
+        question
+        for question in benchmark.load_external_questions(pidqa_root, {7})
+        if question.category == "simple_counting"
+    ][:2]
+    assert officials[0].query == officials[1].query
+    assert officials[0].q_id == officials[1].q_id
+    outcomes = [
+        benchmark.answer_external_question(question.public_payload(), _candidate_graph()).with_expected(
+            question.ground_truth
+        )
+        for question in officials
+    ]
+    assert [outcome.status for outcome in outcomes] == ["correct", "correct"]
+    assert [outcome.expected for outcome in outcomes] == [0, 0]
+    assert outcomes[0] is not outcomes[1]
+
+
+def test_external_blank_value_policy_is_applied_only_by_the_outer_comparator():
+    benchmark = _benchmark()
+    private = benchmark.ExternalQuestion(
+        category="value_tag_reading",
+        sheet_id=7,
+        csv_row_number=3,
+        q_id=2,
+        question="Which GI tags are shown?",
+        query={"symbol_class": 26, "prefix": "GI"},
+        ground_truth=[],
+        cypher="MATCH private blank truth",
+        blank_value_policy=benchmark.BlankValuePolicy,
+    )
+
+    public = private.public_payload()
+    outcome = benchmark.answer_external_question(public, _candidate_graph())
+
+    assert "blank_value_policy" not in public.model_dump()
+    _assert_pending(outcome, [])
+    scored = outcome.with_expected(private.ground_truth, sorted_multiset=True)
+    assert scored.status == "correct"
+    assert scored.expected == []
+
+
+def test_class_space_ambiguity_is_not_laundered():
+    benchmark = _benchmark()
+    coarse_graph = _candidate_graph(
+        [_candidate_node("butterfly", canonical_class="butterfly_valve")]
+    )
+    for original_class in (5, 15):
+        question = _external_question("simple_counting", {"symbol_class": original_class})
+        outcome = benchmark.answer_external_question(question, coarse_graph)
+        assert outcome.status == "unresolved"
+        assert outcome.reason_code == "unresolved_count_members"
+        assert outcome.predicted == {"minimum": 0, "maximum": 1}
+
+    primary_graph = _candidate_graph(
+        [
+            _candidate_node(
+                "primary",
+                canonical_class="butterfly_valve",
+                source_class_id=4,
+                source_label="Butterfly_Valve",
+            )
+        ]
+    )
+    _assert_pending(
+        benchmark.answer_external_question(
+            _external_question("simple_counting", {"symbol_class": 5}), primary_graph
+        ),
+        1,
+    )
+    _assert_pending(
+        benchmark.answer_external_question(
+            _external_question("simple_counting", {"symbol_class": 15}), primary_graph
+        ),
+        0,
+    )
+    alternate_graph = _candidate_graph(
+        [
+            _candidate_node(
+                "alternate",
+                canonical_class="butterfly_valve",
+                source_class_id=14,
+                source_label="Butterfly_Valve_Alt",
+            )
+        ]
+    )
+    _assert_pending(
+        benchmark.answer_external_question(
+            _external_question("simple_counting", {"symbol_class": 15}), alternate_graph
+        ),
+        1,
+    )
+
+
+def test_conflicting_secondary_class_evidence_is_unresolved():
+    graph = _candidate_graph(
+        [
+            _candidate_node(
+                "conflict",
+                canonical_class="butterfly_valve",
+                source_class_id=4,
+                source_label="Butterfly_Valve_Alt",
+            )
+        ]
+    )
+    for original_class in (5, 15):
+        outcome = _benchmark().answer_external_question(
+            _external_question("simple_counting", {"symbol_class": original_class}), graph
+        )
+        assert outcome.status == "unresolved"
+
+
+@pytest.mark.parametrize(
+    ("symbol_key", "canonical_class", "kind"),
+    [
+        ("check_valve", "check_valve", "valve"),
+        ("dwg_gas_control_valve_6q1c15", "control_valve", "valve"),
+        ("dwg_gas_vertical_diaphragm_valve", "diaphragm_valve", "valve"),
+        ("dwg_gas_globe_valve", "globe_valve", "valve"),
+        ("concentric_reducer", "reducer", "equipment"),
+        ("spectacle_blind_open", "spectacle_blind", "equipment"),
+        ("dwg_gas_angle_three_way_valve", "three_way_valve", "valve"),
+    ],
+)
+def test_all_seven_exact_symbol_multi_mapping_classes_require_real_exact_evidence(
+    symbol_key: str, canonical_class: str, kind: str
+):
+    benchmark = _benchmark()
+    question = _synthetic_question(
+        "symbol_count", {"kind": kind, "symbol_key": symbol_key}
+    )
+    coarse = _candidate_graph(
+        [_candidate_node("coarse", canonical_class=canonical_class, kind=kind)]
+    )
+    assert benchmark.answer_synthetic_question(question, coarse).status == "unresolved"
+
+    exact = _candidate_graph(
+        [
+            _candidate_node(
+                "exact",
+                canonical_class=canonical_class,
+                exact_symbol_key=symbol_key,
+                kind=kind,
+            )
+        ]
+    )
+    _assert_pending(benchmark.answer_synthetic_question(question, exact), 1)
+
+
+def test_unique_canonical_class_can_answer_exact_symbol_count():
+    question = _synthetic_question(
+        "symbol_count", {"kind": "equipment", "symbol_key": "orifice_plate"}
+    )
+    graph = _candidate_graph(
+        [_candidate_node("orifice", canonical_class="orifice", kind="equipment")]
+    )
+
+    _assert_pending(_benchmark().answer_synthetic_question(question, graph), 1)
+
+
+def test_synthetic_symbol_count_unresolved_members_return_an_interval():
+    question = _synthetic_question(
+        "symbol_count", {"kind": "valve", "symbol_key": "gate_valve"}
+    )
+    graph = _candidate_graph(
+        [
+            _candidate_node(
+                "known",
+                canonical_class="gate_valve",
+                exact_symbol_key="gate_valve",
+            ),
+            _candidate_node(
+                "possible",
+                canonical_class="gate_valve",
+                resolution_status="unresolved",
+            ),
+        ]
+    )
+
+    outcome = _benchmark().answer_synthetic_question(question, graph)
+
+    assert outcome.status == "unresolved"
+    assert outcome.predicted == {"minimum": 1, "maximum": 2}
+
+
+def test_synthetic_degree_counts_parallel_process_edges_only():
+    question = _synthetic_question("degree", {"element_label": "P-101"})
+    graph = _candidate_graph(
+        [
+            _candidate_node("a", tags=("P-101",), kind="equipment"),
+            _candidate_node("b", tags=("B",), kind="equipment"),
+            _candidate_node("c", tags=("C",), kind="equipment"),
+        ],
+        [
+            _candidate_edge("one", "a", "b"),
+            _candidate_edge("two", "b", "a"),
+            _candidate_edge("three", "a", "c"),
+            _candidate_edge("signal", "a", "c", edge_class="signal"),
+        ],
+    )
+
+    _assert_pending(_benchmark().answer_synthetic_question(question, graph), 3)
+
+
+def test_synthetic_degree_unresolved_incident_edges_return_an_interval():
+    question = _synthetic_question("degree", {"element_label": "P-101"})
+    graph = _candidate_graph(
+        [
+            _candidate_node("a", tags=("P-101",)),
+            _candidate_node("b", tags=("B",)),
+        ],
+        [
+            _candidate_edge("known", "a", "b"),
+            _candidate_edge("possible", "a", "b", resolution_status="unresolved"),
+        ],
+    )
+
+    outcome = _benchmark().answer_synthetic_question(question, graph)
+
+    assert outcome.status == "unresolved"
+    assert outcome.predicted == {"minimum": 1, "maximum": 2}
+
+
+def test_synthetic_direct_connections_are_sorted_unique_visible_labels():
+    question = _synthetic_question("direct_connections", {"element_label": "A"})
+    graph = _candidate_graph(
+        [
+            _candidate_node("a", tags=("A",)),
+            _candidate_node("b", tags=("B",)),
+            _candidate_node("c", tags=("C",)),
+        ],
+        [
+            _candidate_edge("one", "a", "b"),
+            _candidate_edge("two", "b", "a"),
+            _candidate_edge("three", "c", "a"),
+        ],
+    )
+
+    _assert_pending(_benchmark().answer_synthetic_question(question, graph), ["B", "C"])
+
+
+def test_synthetic_direct_connections_unresolved_peer_is_not_an_empty_list():
+    question = _synthetic_question("direct_connections", {"element_label": "A"})
+    graph = _candidate_graph(
+        [
+            _candidate_node("a", tags=("A",)),
+            _candidate_node(
+                "b", tags=("B",), resolution_status="unresolved"
+            ),
+        ],
+        [_candidate_edge("possible", "a", "b", resolution_status="unresolved")],
+    )
+
+    outcome = _benchmark().answer_synthetic_question(question, graph)
+
+    assert outcome.status == "unresolved"
+    assert outcome.predicted is None
+
+
+def test_synthetic_directed_path_returns_the_unique_shortest_ordered_labels():
+    question = _synthetic_question(
+        "directed_path", {"source_label": "IN", "target_label": "OUT"}
+    )
+    graph = _candidate_graph(
+        [
+            _candidate_node("in", tags=("IN",), kind="off_page_connector"),
+            _candidate_node("a", tags=("A",)),
+            _candidate_node("out", tags=("OUT",), kind="off_page_connector"),
+        ],
+        [
+            _candidate_edge("one", "in", "a"),
+            _candidate_edge("two", "out", "a", flow_direction="reverse"),
+        ],
+    )
+
+    _assert_pending(
+        _benchmark().answer_synthetic_question(question, graph), ["IN", "A", "OUT"]
+    )
+
+
+def test_synthetic_directed_path_rejects_multiple_or_unresolved_shortest_paths():
+    benchmark = _benchmark()
+    question = _synthetic_question(
+        "directed_path", {"source_label": "IN", "target_label": "OUT"}
+    )
+    nodes = [
+        _candidate_node("in", tags=("IN",)),
+        _candidate_node("a", tags=("A",)),
+        _candidate_node("b", tags=("B",)),
+        _candidate_node("out", tags=("OUT",)),
+    ]
+    multiple = _candidate_graph(
+        nodes,
+        [
+            _candidate_edge("in-a", "in", "a"),
+            _candidate_edge("a-out", "a", "out"),
+            _candidate_edge("in-b", "in", "b"),
+            _candidate_edge("b-out", "b", "out"),
+        ],
+    )
+    assert benchmark.answer_synthetic_question(question, multiple).status == "unresolved"
+
+    shortcut = _candidate_graph(
+        nodes,
+        [
+            _candidate_edge("in-a", "in", "a"),
+            _candidate_edge("a-out", "a", "out"),
+            _candidate_edge(
+                "possible-shortcut", "in", "out", resolution_status="unresolved"
+            ),
+        ],
+    )
+    assert benchmark.answer_synthetic_question(question, shortcut).status == "unresolved"
+
+
+def test_synthetic_object_value_reads_tag_and_multiline_name_by_public_reference():
+    benchmark = _benchmark()
+    graph = _candidate_graph(
+        [_candidate_node("pump", tags=("P-101",), name="Feed\nPump", kind="equipment")]
+    )
+    tag = _synthetic_question(
+        "object_value", {"field": "tag", "subject_name": "Feed\nPump"}
+    )
+    name = _synthetic_question(
+        "object_value", {"field": "name", "subject_tag": "P-101"}
+    )
+
+    _assert_pending(benchmark.answer_synthetic_question(tag, graph), "P-101")
+    _assert_pending(benchmark.answer_synthetic_question(name, graph), "Feed\nPump")
+
+
+@pytest.mark.parametrize(
+    ("field", "expected"),
+    [
+        ("line_number", "L-100"),
+        ("nominal_diameter", "DN50"),
+        ("medium", "cooling_air"),
+    ],
+)
+def test_synthetic_line_value_reads_the_only_ordered_public_edge(field: str, expected: str):
+    question = _synthetic_question(
+        "line_value", {"field": field, "source_label": "A", "target_label": "B"}
+    )
+    graph = _candidate_graph(
+        [
+            _candidate_node("a", tags=("A",)),
+            _candidate_node("b", tags=("B",)),
+        ],
+        [
+            _candidate_edge(
+                "line",
+                "a",
+                "b",
+                line_number="L-100",
+                nominal_diameter="DN50",
+                medium="cooling_air",
+            )
+        ],
+    )
+
+    _assert_pending(_benchmark().answer_synthetic_question(question, graph), expected)
+
+
+@pytest.mark.parametrize("direction", ["forward", "reverse"])
+def test_synthetic_flow_direction_uses_declared_direction(direction: str):
+    question = _synthetic_question(
+        "flow_direction", {"source_label": "A", "target_label": "B"}
+    )
+    graph = _candidate_graph(
+        [
+            _candidate_node("a", tags=("A",)),
+            _candidate_node("b", tags=("B",)),
+        ],
+        [_candidate_edge("line", "a", "b", flow_direction=direction)],
+    )
+
+    _assert_pending(_benchmark().answer_synthetic_question(question, graph), direction)
+
+
+def test_synthetic_parallel_public_edges_fail_closed_for_line_queries():
+    benchmark = _benchmark()
+    graph = _candidate_graph(
+        [
+            _candidate_node("a", tags=("A",)),
+            _candidate_node("b", tags=("B",)),
+        ],
+        [
+            _candidate_edge("one", "a", "b", line_number="L-1"),
+            _candidate_edge("two", "a", "b", line_number="L-1"),
+        ],
+    )
+    line = _synthetic_question(
+        "line_value",
+        {"field": "line_number", "source_label": "A", "target_label": "B"},
+    )
+    flow = _synthetic_question(
+        "flow_direction", {"source_label": "A", "target_label": "B"}
+    )
+
+    assert benchmark.answer_synthetic_question(line, graph).status == "unresolved"
+    assert benchmark.answer_synthetic_question(flow, graph).status == "unresolved"
+
+
+def test_ambiguous_visible_labels_and_unresolved_references_fail_closed():
+    benchmark = _benchmark()
+    degree = _synthetic_question("degree", {"element_label": "P-101"})
+    ambiguous = _candidate_graph(
+        [
+            _candidate_node("one", tags=("P-101",)),
+            _candidate_node("two", tags=("P-101",)),
+        ]
+    )
+    assert benchmark.answer_synthetic_question(degree, ambiguous).status == "unresolved"
+
+    unresolved = _candidate_graph(
+        [_candidate_node("one", tags=("P-101",), resolution_status="unresolved")]
+    )
+    assert benchmark.answer_synthetic_question(degree, unresolved).status == "unresolved"
+
+    missing = benchmark.answer_synthetic_question(degree, _candidate_graph())
+    assert missing.status == "unanswered"
+    assert missing.predicted is None
+    assert missing.expected is None
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        _external_question("simple_counting", {"symbol_class": 0}),
+        _synthetic_question("unknown_subject", {"element_label": "A"}),
+        _synthetic_question("object_value", {"field": "secret", "subject_tag": "A"}),
+        _synthetic_question(
+            "line_value", {"field": "secret", "source_label": "A", "target_label": "B"}
+        ),
+        _synthetic_question("degree", {"element_label": "A"}, answer_kind="text"),
+    ],
+)
+def test_unsupported_queries_fail_closed(question):
+    answerer = (
+        _benchmark().answer_external_question
+        if isinstance(question, _benchmark().PublicExternalQuestion)
+        else _benchmark().answer_synthetic_question
+    )
+
+    outcome = answerer(question, _candidate_graph())
+
+    assert outcome.status == "unsupported"
+    assert outcome.predicted is None
+    assert outcome.expected is None
+
+
+def test_answerers_have_only_public_inputs_and_make_no_runtime_imports_or_reads():
+    benchmark = _benchmark()
+    import inspect
+    import subprocess
+    import sys
+
+    for answerer in (benchmark.answer_external_question, benchmark.answer_synthetic_question):
+        assert list(inspect.signature(answerer).parameters) == ["question", "graph"]
+
+    program = r'''
+import json
+import sys
+from agentcad import pidqa_reading_benchmark as b
+
+node_a = b.CandidateNode(
+    candidate_id="candidate-a",
+    canonical_class="gate_valve",
+    exact_symbol_key="gate_valve",
+    kind="valve",
+    tags=("A",),
+    name="Alpha",
+    resolution_status="resolved",
+)
+node_b = b.CandidateNode(
+    candidate_id="el_private_source_identity",
+    canonical_class="globe_valve",
+    exact_symbol_key="globe_valve",
+    kind="valve",
+    tags=("B",),
+    name="Beta",
+    resolution_status="resolved",
+)
+edge = b.CandidateEdge(
+    candidate_id="candidate-edge",
+    source_candidate_id="candidate-a",
+    target_candidate_id="el_private_source_identity",
+    edge_class="process",
+    resolution_status="resolved",
+    flow_direction="forward",
+    line_number="L-1",
+)
+graph = b.CandidateGraph(nodes=(node_a, node_b), edges=(edge,))
+
+def external(category, query):
+    return b.PublicExternalQuestion(
+        category=category,
+        sheet_id=7,
+        csv_row_number=2,
+        q_id=1,
+        question="public",
+        query=query,
+    )
+
+def synthetic(subject, answer_kind, category, **query):
+    return b.PublicQuestion(
+        sample_key="synthetic:s:clean150",
+        output_name="s-clean150",
+        source_sample_id="s",
+        variant="clean150",
+        question_index=0,
+        question_id="public-" + subject,
+        category=category,
+        prompt="public",
+        answer_kind=answer_kind,
+        query={"subject": subject, **query},
+    )
+
+calls = [
+    (b.answer_external_question, external("simple_counting", {"symbol_class": 1})),
+    (b.answer_external_question, external("spatial_counting", {"symbol_xx": 1, "symbol_yy": 2})),
+    (b.answer_external_question, external("spatial_connections", {"symbol_xx": 1, "symbol_yy": 2, "symbol_zz": 3})),
+    (b.answer_external_question, external("value_tag_reading", {"symbol_class": 1, "prefix": "A"})),
+    (b.answer_synthetic_question, synthetic("symbol_count", "integer", "simple_counting", kind="valve", symbol_key="gate_valve")),
+    (b.answer_synthetic_question, synthetic("degree", "integer", "spatial_counting", element_label="A")),
+    (b.answer_synthetic_question, synthetic("direct_connections", "string_list", "spatial_connections", element_label="A")),
+    (b.answer_synthetic_question, synthetic("directed_path", "string_list", "spatial_connections", source_label="A", target_label="B")),
+    (b.answer_synthetic_question, synthetic("object_value", "text", "value_tag_reading", field="tag", subject_name="Alpha")),
+    (b.answer_synthetic_question, synthetic("line_value", "text", "value_tag_reading", field="line_number", source_label="A", target_label="B")),
+    (b.answer_synthetic_question, synthetic("flow_direction", "text", "value_tag_reading", source_label="A", target_label="B")),
+    (b.answer_synthetic_question, synthetic("degree", "integer", "spatial_counting", element_id="el_private_source_identity")),
+]
+
+def guard(event, args):
+    if event in {"open", "import"}:
+        raise RuntimeError("forbidden answerer side effect: " + event)
+
+sys.addaudithook(guard)
+statuses = [answerer(question, graph).status for answerer, question in calls]
+print(json.dumps(statuses))
+'''
+    completed = subprocess.run(
+        [sys.executable, "-c", program],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    statuses = json.loads(completed.stdout)
+    assert len(statuses) == 12
+    assert statuses[-1] == "unsupported"

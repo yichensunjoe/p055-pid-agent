@@ -5,7 +5,7 @@ import csv
 import hashlib
 import io
 import json
-from collections import Counter
+from collections import Counter, deque
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
 
@@ -312,6 +312,636 @@ class PublicQuestion(_StrictModel):
     prompt: StrictStr = Field(min_length=1)
     answer_kind: PidqaAnswerKind
     query: dict[str, StrictStr]
+
+
+AnswerStatus = Literal["correct", "incorrect", "unresolved", "unanswered", "unsupported"]
+_Evidence = Literal["definite", "possible", "none"]
+
+
+class AnswerOutcome(_StrictModel):
+    status: AnswerStatus
+    predicted: Any = None
+    expected: Any = None
+    reason_code: StrictStr = Field(min_length=1)
+
+    def with_expected(
+        self, expected: Any, *, sorted_multiset: bool = False
+    ) -> AnswerOutcome:
+        if self.expected is not None:
+            raise ValueError("expected truth has already been paired with this outcome")
+        status = self.status
+        if status == "unanswered" and self.predicted is not None:
+            if sorted_multiset:
+                if (
+                    not isinstance(self.predicted, (list, tuple))
+                    or not isinstance(expected, (list, tuple))
+                    or any(not isinstance(item, str) for item in self.predicted)
+                    or any(not isinstance(item, str) for item in expected)
+                ):
+                    raise TypeError("sorted-multiset comparison requires string lists")
+                matches = Counter(self.predicted) == Counter(expected)
+            else:
+                matches = self.predicted == expected
+            status = "correct" if matches else "incorrect"
+        return AnswerOutcome(
+            status=status,
+            predicted=self.predicted,
+            expected=expected,
+            reason_code=self.reason_code,
+        )
+
+
+def _prediction(predicted: Any) -> AnswerOutcome:
+    return AnswerOutcome(
+        status="unanswered", predicted=predicted, reason_code="prediction_ready"
+    )
+
+
+def _unresolved(reason_code: str, predicted: Any = None) -> AnswerOutcome:
+    return AnswerOutcome(status="unresolved", predicted=predicted, reason_code=reason_code)
+
+
+def _unanswered(reason_code: str) -> AnswerOutcome:
+    return AnswerOutcome(status="unanswered", reason_code=reason_code)
+
+
+def _unsupported(reason_code: str = "unsupported_query") -> AnswerOutcome:
+    return AnswerOutcome(status="unsupported", reason_code=reason_code)
+
+
+_ANSWER_CLASS_MAP = load_detection_class_map(
+    Path(__file__).parent / "data" / "symbol_detection_class_map.json"
+)
+_EXTERNAL_CLASSES = {
+    mapping.source_id + 1: mapping for mapping in _ANSWER_CLASS_MAP.external_mappings
+}
+_EXTERNAL_LABELS = {
+    mapping.source_label: source_id + 1
+    for source_id, mapping in enumerate(_ANSWER_CLASS_MAP.external_mappings)
+}
+_SYNTHETIC_SYMBOLS = {
+    mapping.symbol_key: mapping for mapping in _ANSWER_CLASS_MAP.symbol_mappings
+}
+_SYNTHETIC_CLASS_SIZES = Counter(
+    mapping.class_key for mapping in _ANSWER_CLASS_MAP.symbol_mappings
+)
+
+
+def _resolved_evidence(node: CandidateNode) -> _Evidence:
+    return "definite" if node.resolution_status == "resolved" else "possible"
+
+
+def _external_class_evidence(node: CandidateNode, original_class: int) -> _Evidence:
+    mapping = _EXTERNAL_CLASSES[original_class]
+    source_originals: list[int | None] = []
+    if node.source_class_id is not None:
+        source_originals.append(
+            node.source_class_id + 1 if node.source_class_id + 1 in _EXTERNAL_CLASSES else None
+        )
+    if node.source_label is not None:
+        source_originals.append(_EXTERNAL_LABELS.get(node.source_label))
+    canonical_matches = node.canonical_class == mapping.class_key
+    if source_originals:
+        if any(original is None for original in source_originals):
+            source_evidence = "possible"
+        elif all(original == original_class for original in source_originals):
+            source_evidence = "definite"
+        elif len(set(source_originals)) == 1:
+            source_evidence = "none"
+        elif original_class in source_originals:
+            source_evidence = "possible"
+        else:
+            source_evidence = "none"
+        if source_evidence == "definite":
+            if node.canonical_class is not None and not canonical_matches:
+                return "possible"
+            return _resolved_evidence(node)
+        if source_evidence == "possible":
+            return "possible"
+        source_original = source_originals[0]
+        if canonical_matches and source_original in _EXTERNAL_CLASSES:
+            source_class = _EXTERNAL_CLASSES[source_original].class_key
+            if source_class != mapping.class_key:
+                return "possible"
+        return "none"
+    if node.canonical_class is not None:
+        if not canonical_matches:
+            return "none"
+        canonical_originals = [
+            original
+            for original, candidate in _EXTERNAL_CLASSES.items()
+            if candidate.class_key == node.canonical_class
+        ]
+        if len(canonical_originals) != 1:
+            return "possible"
+        return _resolved_evidence(node)
+    return "possible" if node.resolution_status == "unresolved" else "none"
+
+
+def _count_outcome(evidence: list[_Evidence]) -> AnswerOutcome:
+    definite = evidence.count("definite")
+    possible = evidence.count("possible")
+    if possible:
+        return _unresolved(
+            "unresolved_count_members",
+            {"minimum": definite, "maximum": definite + possible},
+        )
+    return _prediction(definite)
+
+
+def _external_direct_count(
+    graph: CandidateGraph, symbol_xx: int, symbol_yy: int
+) -> AnswerOutcome:
+    nodes = {node.candidate_id: node for node in graph.nodes}
+    definite = 0
+    possible = 0
+    for edge in graph.edges:
+        source = nodes[edge.source_candidate_id]
+        target = nodes[edge.target_candidate_id]
+        for left, right, left_class, right_class in (
+            (source, target, symbol_xx, symbol_yy),
+            (target, source, symbol_xx, symbol_yy),
+        ):
+            left_evidence = _external_class_evidence(left, left_class)
+            right_evidence = _external_class_evidence(right, right_class)
+            if left_evidence == "none" or right_evidence == "none":
+                continue
+            if (
+                edge.resolution_status == "resolved"
+                and left_evidence == "definite"
+                and right_evidence == "definite"
+            ):
+                definite += 1
+            else:
+                possible += 1
+    if possible:
+        return _unresolved(
+            "unresolved_count_members",
+            {"minimum": definite, "maximum": definite + possible},
+        )
+    return _prediction(definite)
+
+
+def _external_path_witness(graph: CandidateGraph, query: dict[str, Any]) -> AnswerOutcome:
+    center_class = query["symbol_xx"]
+    left_class = query["symbol_yy"]
+    right_class = query["symbol_zz"]
+    nodes = {node.candidate_id: node for node in graph.nodes}
+    incidence: dict[str, list[tuple[CandidateEdge, str]]] = {
+        candidate_id: [] for candidate_id in nodes
+    }
+    for edge in graph.edges:
+        incidence[edge.source_candidate_id].append((edge, edge.target_candidate_id))
+        if edge.target_candidate_id != edge.source_candidate_id:
+            incidence[edge.target_candidate_id].append((edge, edge.source_candidate_id))
+    possible = False
+    for center_id, center in nodes.items():
+        center_evidence = _external_class_evidence(center, center_class)
+        if center_evidence == "none":
+            continue
+        incident = incidence[center_id]
+        for first_index, (first_edge, first_other_id) in enumerate(incident):
+            for second_edge, second_other_id in incident[first_index + 1 :]:
+                if first_edge.candidate_id == second_edge.candidate_id:
+                    continue
+                first_other = nodes[first_other_id]
+                second_other = nodes[second_other_id]
+                for left, right in ((first_other, second_other), (second_other, first_other)):
+                    left_evidence = _external_class_evidence(left, left_class)
+                    right_evidence = _external_class_evidence(right, right_class)
+                    if left_evidence == "none" or right_evidence == "none":
+                        continue
+                    if (
+                        center_evidence == "definite"
+                        and left_evidence == "definite"
+                        and right_evidence == "definite"
+                        and first_edge.resolution_status == "resolved"
+                        and second_edge.resolution_status == "resolved"
+                    ):
+                        return _prediction(True)
+                    possible = True
+    if possible:
+        return _unresolved("unresolved_witness")
+    return _prediction(False)
+
+
+def answer_external_question(
+    question: PublicExternalQuestion, graph: CandidateGraph
+) -> AnswerOutcome:
+    if not isinstance(question, PublicExternalQuestion) or not isinstance(graph, CandidateGraph):
+        return _unsupported("unsupported_public_input")
+    if question.category == "simple_counting":
+        original_class = question.query["symbol_class"]
+        if original_class not in _EXTERNAL_CLASSES:
+            return _unsupported("unsupported_external_class")
+        return _count_outcome(
+            [_external_class_evidence(node, original_class) for node in graph.nodes]
+        )
+    if question.category == "spatial_counting":
+        if any(question.query[field] not in _EXTERNAL_CLASSES for field in ("symbol_xx", "symbol_yy")):
+            return _unsupported("unsupported_external_class")
+        return _external_direct_count(
+            graph, question.query["symbol_xx"], question.query["symbol_yy"]
+        )
+    if question.category == "spatial_connections":
+        if any(
+            question.query[field] not in _EXTERNAL_CLASSES
+            for field in ("symbol_xx", "symbol_yy", "symbol_zz")
+        ):
+            return _unsupported("unsupported_external_class")
+        return _external_path_witness(graph, question.query)
+    if question.category == "value_tag_reading":
+        original_class = question.query["symbol_class"]
+        if original_class not in _EXTERNAL_CLASSES:
+            return _unsupported("unsupported_external_class")
+        prefix = question.query["prefix"]
+        tags: list[str] = []
+        possible = False
+        for node in graph.nodes:
+            evidence = _external_class_evidence(node, original_class)
+            if evidence == "definite":
+                tags.extend(tag for tag in node.tags if tag.startswith(prefix))
+            elif evidence == "possible":
+                possible = True
+        if possible:
+            return _unresolved("unresolved_value_members")
+        return _prediction(sorted(tags))
+    return _unsupported()
+
+
+def _synthetic_class_evidence(
+    node: CandidateNode, *, kind: str, symbol_key: str
+) -> _Evidence:
+    mapping = _SYNTHETIC_SYMBOLS[symbol_key]
+    kind_possible = False
+    if node.kind != kind:
+        if node.kind is None and node.resolution_status == "unresolved":
+            kind_possible = True
+        else:
+            return "none"
+    canonical_matches = node.canonical_class == mapping.class_key
+    if node.exact_symbol_key is not None:
+        if node.exact_symbol_key == symbol_key:
+            if node.canonical_class is not None and not canonical_matches:
+                return "possible"
+            evidence = _resolved_evidence(node)
+        elif canonical_matches and node.resolution_status == "unresolved":
+            evidence = "possible"
+        else:
+            return "none"
+    elif node.canonical_class is not None:
+        if not canonical_matches:
+            return "none"
+        if _SYNTHETIC_CLASS_SIZES[mapping.class_key] != 1:
+            evidence = "possible"
+        else:
+            evidence = _resolved_evidence(node)
+    elif node.resolution_status == "unresolved":
+        evidence = "possible"
+    else:
+        return "none"
+    if evidence == "definite" and kind_possible:
+        return "possible"
+    return evidence
+
+
+def _reference_labels(node: CandidateNode, mode: str) -> set[str]:
+    if mode == "name":
+        return {node.name} if node.name else set()
+    if mode == "tag":
+        return {tag for tag in node.tags if tag}
+    if node.resolution_status == "resolved":
+        if len(node.tags) == 1 and node.tags[0]:
+            return {node.tags[0]}
+        if len(node.tags) > 1:
+            return {tag for tag in node.tags if tag}
+        return {node.name} if node.name else set()
+    return {value for value in (*node.tags, node.name) if value}
+
+
+def _reference_is_definite(node: CandidateNode, mode: str) -> bool:
+    if node.resolution_status != "resolved":
+        return False
+    if mode == "name":
+        return bool(node.name)
+    if mode == "tag":
+        return len(node.tags) == 1 and bool(node.tags[0])
+    if len(node.tags) == 1:
+        return bool(node.tags[0])
+    return not node.tags and bool(node.name)
+
+
+def _resolve_reference(
+    graph: CandidateGraph, value: str, mode: str = "label"
+) -> tuple[CandidateNode | None, AnswerOutcome | None]:
+    matches = [node for node in graph.nodes if value in _reference_labels(node, mode)]
+    if not matches:
+        return None, _unanswered("reference_not_found")
+    if len(matches) != 1:
+        return None, _unresolved("ambiguous_visible_reference")
+    node = matches[0]
+    if not _reference_is_definite(node, mode):
+        return None, _unresolved("unresolved_reference")
+    return node, None
+
+
+def _unique_node_label(graph: CandidateGraph, node: CandidateNode) -> str | None:
+    if not _reference_is_definite(node, "label"):
+        return None
+    labels = _reference_labels(node, "label")
+    if len(labels) != 1:
+        return None
+    label = next(iter(labels))
+    if any(
+        other.candidate_id != node.candidate_id and label in _reference_labels(other, "label")
+        for other in graph.nodes
+    ):
+        return None
+    return label
+
+
+def _process_edge_evidence(edge: CandidateEdge) -> _Evidence:
+    if edge.edge_class == "signal":
+        return "none"
+    if edge.edge_class == "unknown":
+        return "possible"
+    return "definite" if edge.resolution_status == "resolved" else "possible"
+
+
+def _synthetic_degree(graph: CandidateGraph, node: CandidateNode) -> AnswerOutcome:
+    definite = 0
+    possible = 0
+    for edge in graph.edges:
+        if node.candidate_id not in {edge.source_candidate_id, edge.target_candidate_id}:
+            continue
+        evidence = _process_edge_evidence(edge)
+        if evidence == "definite":
+            definite += 1
+        elif evidence == "possible":
+            possible += 1
+    if possible:
+        return _unresolved(
+            "unresolved_count_members",
+            {"minimum": definite, "maximum": definite + possible},
+        )
+    return _prediction(definite)
+
+
+def _synthetic_direct_connections(
+    graph: CandidateGraph, node: CandidateNode
+) -> AnswerOutcome:
+    nodes = {candidate.candidate_id: candidate for candidate in graph.nodes}
+    peers: set[str] = set()
+    possible_labels: set[str] = set()
+    unknown_possible = False
+    for edge in graph.edges:
+        evidence = _process_edge_evidence(edge)
+        if evidence == "none":
+            continue
+        if edge.source_candidate_id == node.candidate_id:
+            peer = nodes[edge.target_candidate_id]
+        elif edge.target_candidate_id == node.candidate_id:
+            peer = nodes[edge.source_candidate_id]
+        else:
+            continue
+        label = _unique_node_label(graph, peer)
+        if evidence == "definite" and label is not None:
+            peers.add(label)
+        elif label is None:
+            unknown_possible = True
+        else:
+            possible_labels.add(label)
+    if unknown_possible or possible_labels - peers:
+        return _unresolved("unresolved_connections")
+    return _prediction(sorted(peers))
+
+
+def _add_directions(
+    adjacency: dict[str, set[str]], edge: CandidateEdge, *, possible: bool
+) -> None:
+    source = edge.source_candidate_id
+    target = edge.target_candidate_id
+    if edge.flow_direction == "forward":
+        adjacency[source].add(target)
+    elif edge.flow_direction == "reverse":
+        adjacency[target].add(source)
+    elif edge.flow_direction == "none":
+        adjacency[source].add(target)
+        adjacency[target].add(source)
+    elif possible:
+        adjacency[source].add(target)
+        adjacency[target].add(source)
+
+
+def _path_adjacency(
+    graph: CandidateGraph, *, possible: bool
+) -> dict[str, set[str]]:
+    nodes = {node.candidate_id: node for node in graph.nodes}
+    adjacency = {candidate_id: set() for candidate_id in nodes}
+    for edge in graph.edges:
+        evidence = _process_edge_evidence(edge)
+        if evidence == "none" or (not possible and evidence != "definite"):
+            continue
+        if not possible and any(
+            nodes[candidate_id].resolution_status != "resolved"
+            for candidate_id in (edge.source_candidate_id, edge.target_candidate_id)
+        ):
+            continue
+        if not possible and edge.flow_direction == "unknown":
+            continue
+        _add_directions(adjacency, edge, possible=possible)
+    return adjacency
+
+
+def _shortest_node_path(
+    adjacency: dict[str, set[str]], start: str, target: str
+) -> tuple[str, list[str] | None]:
+    distance = {start: 0}
+    path_counts = {start: 1}
+    parents: dict[str, list[str]] = {start: []}
+    queue = deque([start])
+    while queue:
+        node = queue.popleft()
+        for neighbour in sorted(adjacency.get(node, set())):
+            next_distance = distance[node] + 1
+            if neighbour not in distance:
+                distance[neighbour] = next_distance
+                path_counts[neighbour] = path_counts[node]
+                parents[neighbour] = [node]
+                queue.append(neighbour)
+            elif distance[neighbour] == next_distance:
+                path_counts[neighbour] = min(2, path_counts[neighbour] + path_counts[node])
+                parents[neighbour].append(node)
+    if path_counts.get(target, 0) == 0:
+        return "none", None
+    if path_counts[target] != 1:
+        return "ambiguous", None
+    path = [target]
+    while path[-1] != start:
+        path.append(parents[path[-1]][0])
+    path.reverse()
+    return "unique", path
+
+
+def _synthetic_directed_path(
+    graph: CandidateGraph, source: CandidateNode, target: CandidateNode
+) -> AnswerOutcome:
+    definite_status, definite_path = _shortest_node_path(
+        _path_adjacency(graph, possible=False), source.candidate_id, target.candidate_id
+    )
+    if definite_status == "ambiguous":
+        return _unresolved("ambiguous_shortest_path")
+    possible_status, possible_path = _shortest_node_path(
+        _path_adjacency(graph, possible=True), source.candidate_id, target.candidate_id
+    )
+    if definite_path is None:
+        if possible_status == "none":
+            return _prediction([])
+        return _unresolved("unresolved_path")
+    if possible_status != "unique" or possible_path != definite_path:
+        return _unresolved("unresolved_path")
+    nodes = {node.candidate_id: node for node in graph.nodes}
+    labels = [_unique_node_label(graph, nodes[candidate_id]) for candidate_id in definite_path]
+    if any(label is None for label in labels):
+        return _unresolved("ambiguous_path_label")
+    return _prediction(labels)
+
+
+def _ordered_public_edge(
+    graph: CandidateGraph, source: CandidateNode, target: CandidateNode
+) -> tuple[CandidateEdge | None, AnswerOutcome | None]:
+    definite: list[CandidateEdge] = []
+    possible: list[CandidateEdge] = []
+    for edge in graph.edges:
+        if (
+            edge.source_candidate_id != source.candidate_id
+            or edge.target_candidate_id != target.candidate_id
+        ):
+            continue
+        evidence = _process_edge_evidence(edge)
+        if evidence == "definite":
+            definite.append(edge)
+        elif evidence == "possible":
+            possible.append(edge)
+    if possible or len(definite) > 1:
+        return None, _unresolved("ambiguous_public_connector")
+    if not definite:
+        return None, _unanswered("connector_not_found")
+    return definite[0], None
+
+
+def _synthetic_object_value(
+    graph: CandidateGraph, query: dict[str, str]
+) -> AnswerOutcome:
+    field = query.get("field")
+    if field == "tag":
+        if set(query) != {"subject", "field", "subject_name"}:
+            return _unsupported()
+        node, error = _resolve_reference(graph, query["subject_name"], "name")
+        if error is not None:
+            return error
+        assert node is not None
+        if len(node.tags) != 1 or not node.tags[0]:
+            return _unanswered("object_tag_not_observed")
+        return _prediction(node.tags[0])
+    if field == "name":
+        if set(query) != {"subject", "field", "subject_tag"}:
+            return _unsupported()
+        node, error = _resolve_reference(graph, query["subject_tag"], "tag")
+        if error is not None:
+            return error
+        assert node is not None
+        if not node.name:
+            return _unanswered("object_name_not_observed")
+        return _prediction(node.name)
+    return _unsupported()
+
+
+_SYNTHETIC_QUERY_CONTRACTS = {
+    "symbol_count": ("simple_counting", "integer"),
+    "degree": ("spatial_counting", "integer"),
+    "direct_connections": ("spatial_connections", "string_list"),
+    "directed_path": ("spatial_connections", "string_list"),
+    "object_value": ("value_tag_reading", "text"),
+    "line_value": ("value_tag_reading", "text"),
+    "flow_direction": ("value_tag_reading", "text"),
+}
+
+
+def answer_synthetic_question(question: PublicQuestion, graph: CandidateGraph) -> AnswerOutcome:
+    if not isinstance(question, PublicQuestion) or not isinstance(graph, CandidateGraph):
+        return _unsupported("unsupported_public_input")
+    subject = question.query.get("subject")
+    if subject not in _SYNTHETIC_QUERY_CONTRACTS:
+        return _unsupported()
+    category, answer_kind = _SYNTHETIC_QUERY_CONTRACTS[subject]
+    if question.category != category or question.answer_kind != answer_kind:
+        return _unsupported()
+    query = question.query
+    if subject == "symbol_count":
+        if set(query) != {"subject", "kind", "symbol_key"}:
+            return _unsupported()
+        if query["kind"] not in {"equipment", "valve", "instrument", "off_page_connector"}:
+            return _unsupported()
+        if query["symbol_key"] not in _SYNTHETIC_SYMBOLS:
+            return _unsupported()
+        return _count_outcome(
+            [
+                _synthetic_class_evidence(
+                    node, kind=query["kind"], symbol_key=query["symbol_key"]
+                )
+                for node in graph.nodes
+            ]
+        )
+    if subject in {"degree", "direct_connections"}:
+        if set(query) != {"subject", "element_label"}:
+            return _unsupported()
+        node, error = _resolve_reference(graph, query["element_label"])
+        if error is not None:
+            return error
+        assert node is not None
+        if subject == "degree":
+            return _synthetic_degree(graph, node)
+        return _synthetic_direct_connections(graph, node)
+    if subject == "directed_path":
+        if set(query) != {"subject", "source_label", "target_label"}:
+            return _unsupported()
+        source, source_error = _resolve_reference(graph, query["source_label"])
+        if source_error is not None:
+            return source_error
+        target, target_error = _resolve_reference(graph, query["target_label"])
+        if target_error is not None:
+            return target_error
+        assert source is not None and target is not None
+        return _synthetic_directed_path(graph, source, target)
+    if subject == "object_value":
+        return _synthetic_object_value(graph, query)
+    if subject == "line_value":
+        if set(query) != {"subject", "field", "source_label", "target_label"}:
+            return _unsupported()
+        if query["field"] not in {"line_number", "nominal_diameter", "medium"}:
+            return _unsupported()
+    elif set(query) != {"subject", "source_label", "target_label"}:
+        return _unsupported()
+    source, source_error = _resolve_reference(graph, query["source_label"])
+    if source_error is not None:
+        return source_error
+    target, target_error = _resolve_reference(graph, query["target_label"])
+    if target_error is not None:
+        return target_error
+    assert source is not None and target is not None
+    edge, edge_error = _ordered_public_edge(graph, source, target)
+    if edge_error is not None:
+        return edge_error
+    assert edge is not None
+    if subject == "line_value":
+        value = getattr(edge, query["field"])
+        if not value:
+            return _unanswered("line_value_not_observed")
+        return _prediction(value)
+    if edge.flow_direction not in {"forward", "reverse"}:
+        return _unresolved("unresolved_flow_direction")
+    return _prediction(edge.flow_direction)
 
 
 def _json_object(payload: bytes, description: str) -> dict[str, Any]:
@@ -856,6 +1486,7 @@ def load_synthetic_questions(
 
 
 __all__ = [
+    "AnswerOutcome",
     "BenchmarkSource",
     "BenchmarkSources",
     "BlankValuePolicy",
@@ -865,6 +1496,8 @@ __all__ = [
     "ExternalQuestion",
     "PublicExternalQuestion",
     "PublicQuestion",
+    "answer_external_question",
+    "answer_synthetic_question",
     "load_benchmark_sources",
     "load_external_questions",
     "load_synthetic_questions",

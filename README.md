@@ -52,8 +52,16 @@ WIP / Alpha — 核心文档引擎、浏览器编辑器、REST/Python/MCP 接入
 - JSON、SVG、PNG、标准图幅 PDF 与工程 DXF 导出；
 - 版本化单文档 JSON 与原子项目包导入/导出，可在导入后继续编辑、撤销和重做；
 - **DWG / DXF 图纸导入**：把外部 CAD 图面复现成原生文档（几何、图层、文字、块出处），并在导入报告里逐条列出未能复现的内容；只复现图面，不推断工艺语义；
+- **Clean-Room DEXPI / Proteus XML 双向互操作**：按公开 DEXPI 词汇确定性导出 `PlantModel`（设备、管件、仪表功能、管网段与跨页连接器，双进程字节一致），并支持经 M6 受治理语义摄取流水线（`proposed` 候选→人工确认→受控编译事务）安全读入外部 DEXPI XML；
+- **Clean-Room ISA-5.1 与工艺工程校验规则包（`process-engineering`）**：在 M4 38 条确定性基线规则之上增量提供 ISA 位号规范、回路测量变量一致性、容器测压与泄放保护、泵出口止回阀配置、止回阀三层方向（端口/流向/图形尖端）冲突及管线号格式检查；
 - 从结构化图纸生成设备表、管线表、仪表索引和确定性工程规则检查；
 - 场景摘要包含符号端口、连接节点和管线 source/target。
+
+### DTTN 院标工程制图与 1:100 厂房平面布置
+
+- **`国家电投 SPIC · 电投钍能 DTTN` 物理毫米级图框族（`cad_profile="dttn"`）**：原生支持 `A0 / A1 / A2 / A3` 横版与 `A4` 竖版标准工程图框（外细 `0.25 mm` / 内粗 `0.75 mm` 3:1 反差双层边框、右→左 `1..16` 与下→上 `A..M`［跳 `I`］双居中分区环、左侧旋转会签栏、右下 `180×76 mm` 五层全封闭标题栏与向上生长版次表；正式签审栏受 `ToolApproval` 治理保护）；
+- **设计院级 PFD / P&ID 视觉表达**：纯黑 `#000000` 五级线宽（`0.75 / 0.55 / 0.35 / 0.25 / 0.20 mm`）、正交交叉 `2.5 mm` 主连次断跳空（Line-Gap）、双层套管（`E-1`）与电伴热（`H1`）、贴管平行/`-90°` 旋转管线号、容器腔内位号、`51×10 mm` 窄旗标分区 GPS（`/002.15L`）跨页与本图跨层接续符，以及管口双短线法兰 `||`、同心变径大小头、`FO/FC` 故障位、`H/L` 报警标与嵌入式 3 列联锁动作微表格；配套 A4《图样目录》与 A1《图形符号及线型说明图》专属合成器；
+- **`1:100` 厂房设备平面布置图合成器（`plant_layout_composer`）**：支持声明式闭合建筑轴网（圆圈轴号 `①~⑦` / `Ⓐ~Ⓓ`）、外围三道 `45°` 短斜线闭合尺寸链、实心钢筋混凝土框架柱、双平行线真实厚度辐射屏蔽墙与迷宫门/防火门、房间三位一体标注（编号名称/面积/标高 `±0.000`）、真实物理外径/长宽投影与 `rows × cols` 矩阵阵列（如 `3×3` 九台衰变箱阵列）、双平行线工艺管廊与穿墙套管、指北针及确定性防碰撞几何门禁（严禁抽象 `OPC` 混入物理房间）。详见 [`.agents/skills/dttn-cad-drawing/SKILL.md`](.agents/skills/dttn-cad-drawing/SKILL.md) 与 [`docs/agent-drawing-guide.md`](docs/agent-drawing-guide.md)。
 
 ### 浏览器编辑器
 
@@ -307,6 +315,10 @@ GET    /api/v2/documents/{document_id}/export.png
 GET    /api/v2/documents/{document_id}/print-preview.svg
 GET    /api/v2/documents/{document_id}/export-v2.pdf
 GET    /api/v2/documents/{document_id}/export-v2.dxf
+GET    /api/v2/documents/{document_id}/export.dexpi.xml
+GET    /api/v2/agent/drawing-guide
+POST   /api/v2/agent/draw-spec
+GET    /api/v2/documents/{document_id}/agent/verified.svg
 GET    /api/v2/documents/{document_id}/engineering-report
 GET    /api/v2/documents/{document_id}/engineering-report/{kind}.csv
 GET    /api/v2/documents/{document_id}/engineering-graph
@@ -360,17 +372,27 @@ reports/                # 本地质量/模型运行产物
 
 真实密钥只放在本地环境或秘密管理系统，不能写入数据库、项目文件、报告或提交。完整安全配置和网络 allowlist 见 `docs/shared-deployment-security.md`。
 
-## Local Verification
+## Local Verification & Isolated Testing
+
+> **现场隔离红线**：本机 `8000` 端口服务与 `data/pid-agent.db` 为在线现场环境。运行任何本地测试、CLI、`create_app()`、图册实渲脚本或浏览器 E2E 时，**必须**显式指定独立临时 SQLite 路径 `PID_AGENT_DATABASE_PATH=/tmp/pid_test_$$.db`（在 `git worktree` 中还须加上 `PYTHONPATH="$PWD/backend"`），严禁读写现场库。
 
 本地可独立运行核心检查，无需依赖 GitHub Actions：
 
 ```bash
-pid-agent quality-harness
-pytest -q
-ruff check backend
-pid-agent audit verify
-pid-agent project-index rebuild
-pid-agent drafting report <document_id> --summary
+# 后端代码风格与隔离库全量测试（推荐加 -q --tb=short）
+PYTHONPATH="$PWD/backend" ruff check backend scripts
+PYTHONPATH="$PWD/backend" PID_AGENT_DATABASE_PATH="/tmp/pid_test_$$.db" pytest backend/tests -q --tb=short
+rm -f /tmp/pid_test_$$.db*
+
+# 离线质量门、审计校验与工程图谱（同样绑定临时库）
+PID_AGENT_DATABASE_PATH="/tmp/pid_verify_$$.db" pid-agent quality-harness
+PID_AGENT_DATABASE_PATH="/tmp/pid_verify_$$.db" pid-agent audit verify
+rm -f /tmp/pid_verify_$$.db*
+
+# DTTN 院标套图实渲（内部自建 TemporaryDirectory 临时库，零现场写入）
+PYTHONPATH="$PWD/backend" python scripts/render_dttn_offgas_showcase.py
+
+# 前端单测、构建与隔离端口浏览器验收
 cd frontend
 npm test
 npm run build

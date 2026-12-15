@@ -55,10 +55,10 @@ from .m7_layout_contract import (
 #: Published by the engine, not by the contract: a rules change is an engine edit that carries
 #: a visible version, and the digest reads both through these names.
 LAYOUT_ENGINE_VERSION = "auto_layout/1"
-#: v7: functional bands (relief/instrument/main/utility), shared parallel-train
-#: symmetry, and the guarded top relief/recycle corridor. Pagination advice is read-only
-#: and deliberately does not alter layout identity.
-LAYOUT_RULES_VERSION = "deterministic-layout-rules/8"
+#: v9: barycenter crossing minimization, track-offset anti-collinear routing, horizontal
+#: spine straightening across vertical-branched vessels, numeric/serial-valve parallel
+#: train symmetry, and 2-3 tier S-fold horizontal wrapping for long chains.
+LAYOUT_RULES_VERSION = "deterministic-layout-rules/9"
 
 #: The plan's own digest version, so a plan identity cannot be confused with the canonical
 #: layout digest that step 5 will produce. Deliberately absent from ``LAYOUT_DIGEST_INPUTS``.
@@ -815,6 +815,71 @@ def system_rank_lanes(
     lanes: dict[int, list[str]] = {}
     for node_id in sorted(node_ids):
         lanes.setdefault(ranks[node_id], []).append(node_id)
+
+    sorted_ranks = sorted(lanes)
+    if len(sorted_ranks) >= 2 and any(len(members) >= 2 for members in lanes.values()):
+        node_set = set(node_ids)
+        valid_edges = [
+            (source, target)
+            for source, target in edges
+            if source in node_set and target in node_set and ranks[source] != ranks[target]
+        ]
+        # Forward sweep (upstream barycenter), backward sweep (neighbor barycenter),
+        # and final forward polish, tie-breaking deterministically by canonical node_id.
+        for direction in ("forward", "backward", "forward_all"):
+            iterable = (
+                sorted_ranks[1:]
+                if direction in ("forward", "forward_all")
+                else list(reversed(sorted_ranks[:-1]))
+            )
+            pos = {
+                member: idx
+                for members in lanes.values()
+                for idx, member in enumerate(members)
+            }
+            for rank in iterable:
+                members = lanes[rank]
+                if len(members) < 2:
+                    continue
+                scored: list[tuple[float, str]] = []
+                for nid in members:
+                    if direction == "forward":
+                         linked = [
+                            pos[u]
+                            for u, v in valid_edges
+                            if v == nid and ranks[u] < rank
+                        ]
+                    elif direction == "backward":
+                        linked = [
+                            pos[v]
+                            for u, v in valid_edges
+                            if u == nid and ranks[v] > rank
+                        ] + [
+                            pos[u]
+                            for u, v in valid_edges
+                            if v == nid and ranks[u] < rank
+                        ]
+                    else:
+                        linked = [
+                            pos[u]
+                            for u, v in valid_edges
+                            if v == nid and ranks[u] < rank
+                        ] + [
+                            pos[v]
+                            for u, v in valid_edges
+                            if u == nid and ranks[v] > rank
+                        ]
+                    bary = (
+                        round(sum(linked) / len(linked), 6)
+                        if linked
+                        else float(pos[nid])
+                    )
+                    scored.append((bary, nid))
+                scored.sort(key=lambda item: (item[0], item[1]))
+                lanes[rank] = [nid for _, nid in scored]
+                for idx, member in enumerate(lanes[rank]):
+                    pos[member] = idx
+
     rows: list[tuple[str, int, int]] = []
     for rank, members in sorted(lanes.items()):
         for lane, node_id in enumerate(members):

@@ -229,6 +229,34 @@ def crossing_point(first: Segment, second: Segment) -> Point | None:
     return Point(x=x, y=y)
 
 
+def collinear_overlap_segment(
+    first: Segment, second: Segment, tolerance: float = 1e-3
+) -> tuple[str, float, Point, Point] | None:
+    """Positive-length coaxial horizontal or vertical overlap between two segments."""
+
+    if first.horizontal and second.horizontal:
+        if abs(first.start.y - second.start.y) > tolerance:
+            return None
+        low = max(min(first.start.x, first.end.x), min(second.start.x, second.end.x))
+        high = min(max(first.start.x, first.end.x), max(second.start.x, second.end.x))
+        overlap = high - low
+        if overlap <= tolerance:
+            return None
+        y = round((first.start.y + second.start.y) / 2, 6)
+        return ("horizontal", round(overlap, 6), Point(x=round(low, 6), y=y), Point(x=round(high, 6), y=y))
+    if first.vertical and second.vertical:
+        if abs(first.start.x - second.start.x) > tolerance:
+            return None
+        low = max(min(first.start.y, first.end.y), min(second.start.y, second.end.y))
+        high = min(max(first.start.y, first.end.y), max(second.start.y, second.end.y))
+        overlap = high - low
+        if overlap <= tolerance:
+            return None
+        x = round((first.start.x + second.start.x) / 2, 6)
+        return ("vertical", round(overlap, 6), Point(x=x, y=round(low, 6)), Point(x=x, y=round(high, 6)))
+    return None
+
+
 def element_rect(element: Element) -> Rect | None:
     """Axis-aligned bounds of a node-like element (rotation-aware for symbols)."""
 
@@ -1162,6 +1190,43 @@ def unresolvable_element_ids(
     return unusable
 
 
+def collinear_overlap_findings(document: Document) -> list[DraftingFinding]:
+    """Report distinct connectors sharing a positive-length collinear segment."""
+
+    connectors = [element for element in canonical_elements(document) if element.type == "connector"]
+    findings: list[DraftingFinding] = []
+    for index, first in enumerate(connectors):
+        first_segs = segments(simplify(first.points), first.id)
+        for second in connectors[index + 1 :]:
+            second_segs = segments(simplify(second.points), second.id)
+            best: tuple[str, float, Point, Point] | None = None
+            for seg_a in first_segs:
+                for seg_b in second_segs:
+                    hit = collinear_overlap_segment(seg_a, seg_b)
+                    if hit is not None and (best is None or hit[1] > best[1]):
+                        best = hit
+            if best is not None:
+                axis, overlap_len, p_start, p_end = best
+                findings.append(
+                    DraftingFinding(
+                        severity="error",
+                        code="DRAFT_COLLINEAR_OVERLAP",
+                        message=(
+                            f"管线 {first.id} 与 {second.id} 存在正长度同轴共段重叠 "
+                            f"({axis}, {overlap_len:g}px)"
+                        ),
+                        element_ids=[first.id, second.id],
+                        details={
+                            "axis": axis,
+                            "overlap_length": overlap_len,
+                            "start": {"x": p_start.x, "y": p_start.y},
+                            "end": {"x": p_end.x, "y": p_end.y},
+                        },
+                    )
+                )
+    return findings
+
+
 def structural_findings(
     document: Document,
     registry: SymbolRegistry,
@@ -1171,6 +1236,7 @@ def structural_findings(
 
     findings = [
         *crossing_findings(detect_crossings(document)),
+        *collinear_overlap_findings(document),
         *junction_findings(classify_junctions(document)),
         *reserved_region_intrusions(document, registry),
         *port_findings(document, registry),

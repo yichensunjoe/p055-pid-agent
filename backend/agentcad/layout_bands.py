@@ -1,47 +1,138 @@
-"""Deterministic functional bands and parallel-train symmetry for semantic layouts.
+"""Deterministic functional bands, parallel-train symmetry, and S-fold wrapping.
 
 This is a bounded post-processing step, not a second layout engine. Existing main-chain
-positions stay in place unless a relief/instrument/utility band or a genuinely shared
-parallel train gives a concrete reason to move them.
+positions stay in place unless a relief/instrument/utility band, a genuinely shared
+parallel train, or an ultra-long horizontal chain (>10 ranks) gives a concrete reason
+to organize them.
 """
 
 from __future__ import annotations
 
 import re
 from dataclasses import replace
+from math import ceil
 
 from .auto_layout_semantic import SemanticLayoutPlan, _quantize
 
 _RELIEF_TOKENS = ("safety", "relief", "rupture", "psv", "prv")
 _UTILITY_TOKENS = ("drain", "utility", "cooling_water", "instrument_air", "flare")
 _BYPASS_TOKENS = ("bypass",)
+_S_FOLD_MIN_COLUMNS = 11
+_S_FOLD_MIN_FLOW_WIDTH = 2200.0
+_S_FOLD_TIER_CORRIDOR_GAP = 220.0
 
 
-def _parallel_groups(plan: SemanticLayoutPlan) -> list[list[str]]:
+def _train_tag_stem(tag: str) -> tuple[str, str] | None:
+    """Extract ``(stem, train_token)`` for A/B or -01/-02 parallel unit tags."""
+
+    cleaned = tag.strip()
+    if not cleaned:
+        return None
+    alpha_tail = re.match(r"^(.+?)[-_]?([A-Z])$", cleaned)
+    if alpha_tail and alpha_tail.group(1) and any(ch.isdigit() or ch in "-_" for ch in alpha_tail.group(1)):
+        return (alpha_tail.group(1).rstrip("-_"), alpha_tail.group(2))
+    numeric_tail = re.match(r"^(.+?)[-_]0*(\d{1,2})$", cleaned)
+    if numeric_tail and numeric_tail.group(1):
+        return (numeric_tail.group(1).rstrip("-_"), f"{int(numeric_tail.group(2)):02d}")
+    embedded_alpha = re.match(r"^(.+?)[-_]([A-Z])[-_](.+)$", cleaned)
+    if embedded_alpha:
+        return (f"{embedded_alpha.group(1)}-{embedded_alpha.group(3)}", embedded_alpha.group(2))
+    return None
+
+
+def _serial_train_anchors(
+    node_id: str,
+    incoming: dict[str, set[str]],
+    outgoing: dict[str, set[str]],
+    equipment_ids: set[str],
+) -> tuple[tuple[str, ...], tuple[str, ...], int]:
+    """Walk through 1-in-1-out serial inline equipment/valves to find shared manifold anchors."""
+
+    def is_serial_link(candidate: str) -> bool:
+        return (
+            candidate in equipment_ids
+            and len(incoming.get(candidate, set())) == 1
+            and len(outgoing.get(candidate, set())) == 1
+        )
+
+    steps_up = 0
+    curr = node_id
+    visited_up = {node_id}
+    while len(incoming.get(curr, set())) == 1:
+        pred = next(iter(incoming[curr]))
+        if pred in visited_up or not is_serial_link(pred) or steps_up >= 6:
+            break
+        visited_up.add(pred)
+        curr = pred
+        steps_up += 1
+    up_anchors = tuple(sorted(incoming.get(curr, set())))
+
+    steps_down = 0
+    curr_d = node_id
+    visited_down = {node_id}
+    while len(outgoing.get(curr_d, set())) == 1:
+        succ = next(iter(outgoing[curr_d]))
+        if succ in visited_down or not is_serial_link(succ) or steps_down >= 6:
+            break
+        visited_down.add(succ)
+        curr_d = succ
+        steps_down += 1
+    down_anchors = tuple(sorted(outgoing.get(curr_d, set())))
+    return (up_anchors, down_anchors, steps_up)
+
+
+def _parallel_groups_with_anchors(
+    plan: SemanticLayoutPlan,
+) -> list[tuple[tuple[tuple[str, ...], tuple[str, ...]], int, list[str]]]:
+    kinds = dict(plan.node_kinds)
+    equipment_ids = {node_id for node_id, kind in plan.node_kinds if kind == "equipment"}
     incoming: dict[str, set[str]] = {}
     outgoing: dict[str, set[str]] = {}
-    for edge in plan.flow_edges:
-        source, target = edge
+    for source, target in plan.flow_edges:
+        if kinds.get(source) == "instrument" or kinds.get(target) == "instrument":
+            continue
         outgoing.setdefault(source, set()).add(target)
         incoming.setdefault(target, set()).add(source)
-    groups: dict[tuple, list[str]] = {}
+
+    tags = {fact.engineering_id: fact.tag for fact in plan.engineering_entities}
     symbols = dict(plan.node_symbols)
+    groups: dict[tuple, list[tuple[str, str]]] = {}
     for node_id, kind in plan.node_kinds:
         if kind != "equipment":
             continue
-        match = re.match(r"^(.*?)([A-Z])$", dict((fact.engineering_id, fact.tag) for fact in plan.engineering_entities).get(node_id, ""))
-        if not match or not match.group(1):
+        parsed = _train_tag_stem(tags.get(node_id, ""))
+        if parsed is None:
+            continue
+        stem, train_token = parsed
+        up_anchors, down_anchors, stage_offset = _serial_train_anchors(
+            node_id, incoming, outgoing, equipment_ids
+        )
+        if not up_anchors and not down_anchors:
             continue
         key = (
             symbols.get(node_id, ""),
-            match.group(1),
-            tuple(sorted(incoming.get(node_id, set()))),
-            tuple(sorted(outgoing.get(node_id, set()))),
+            stem,
+            up_anchors,
+            down_anchors,
+            stage_offset,
         )
-        if not key[2] and not key[3]:
+        groups.setdefault(key, []).append((train_token, node_id))
+
+    result: list[tuple[tuple[tuple[str, ...], tuple[str, ...]], int, list[str]]] = []
+    for key, members in sorted(groups.items(), key=lambda item: (item[0][4], item[0][1], item[0][0])):
+        if len(members) < 2:
             continue
-        groups.setdefault(key, []).append(node_id)
-    return [sorted(members) for members in groups.values() if len(members) >= 2]
+        ordered_members = [
+            nid for _, nid in sorted(members, key=lambda item: (item[0], item[1]))
+        ]
+        if len(set(ordered_members)) < 2:
+            continue
+        result.append(((key[2], key[3]), key[4], ordered_members))
+    return result
+
+
+def _parallel_groups(plan: SemanticLayoutPlan) -> list[list[str]]:
+    return [sorted(members) for _anchors, _stage, members in _parallel_groups_with_anchors(plan)]
 
 
 def _overlap(rows: list[dict]) -> bool:
@@ -57,10 +148,108 @@ def _overlap(rows: list[dict]) -> bool:
     return False
 
 
+def _apply_s_fold_wrapping(plan: SemanticLayoutPlan, rows: list[dict]) -> list[dict]:
+    """Fold ultra-long left-to-right chains (>10 columns & >2200px) into 2-3 horizontal spines."""
+
+    if (
+        plan.intent.primary_flow_direction != "left_to_right"
+        or plan.intent.preferred_aspect_class == "extra_wide"
+        or len(plan.systems_in_reading_order) != 1
+        or len(rows) < _S_FOLD_MIN_COLUMNS
+    ):
+        return rows
+
+    by_id = {row["engineering_id"]: row for row in rows}
+    hosts = {
+        fact.engineering_id: fact.host_engineering_id
+        for fact in plan.engineering_entities
+        if fact.host_engineering_id and fact.host_engineering_id in by_id
+    }
+    anchor_nodes = [row for row in rows if row["engineering_id"] not in hosts]
+    if not anchor_nodes:
+        return rows
+
+    min_x = min(row["x"] for row in anchor_nodes)
+    max_right = max(row["x"] + row["width"] for row in anchor_nodes)
+    if max_right - min_x < _S_FOLD_MIN_FLOW_WIDTH:
+        return rows
+
+    # Cluster non-hosted nodes into x-rank columns (within 40px x-origin tolerance).
+    sorted_anchors = sorted(anchor_nodes, key=lambda r: (r["x"], r["engineering_id"]))
+    columns: list[list[str]] = []
+    column_xs: list[float] = []
+    for row in sorted_anchors:
+        if not columns or abs(row["x"] - column_xs[-1]) > 40.0:
+            columns.append([row["engineering_id"]])
+            column_xs.append(row["x"])
+        else:
+            columns[-1].append(row["engineering_id"])
+
+    for child_id, host_id in sorted(hosts.items()):
+        for col in columns:
+            if host_id in col:
+                col.append(child_id)
+                break
+
+    num_cols = len(columns)
+    if num_cols < _S_FOLD_MIN_COLUMNS:
+        return rows
+
+    num_tiers = 2 if num_cols <= 16 else 3
+    chunk_size = ceil(num_cols / num_tiers)
+    symbols = dict(plan.node_symbols)
+
+    # Partition columns into 2 or 3 tiers, avoiding splitting immediately before an inline valve
+    # when a cleaner adjacent equipment boundary is available.
+    tier_slices: list[list[list[str]]] = []
+    start_idx = 0
+    for tier_idx in range(num_tiers):
+        if tier_idx == num_tiers - 1:
+            tier_slices.append(columns[start_idx:])
+            break
+        split_idx = min(num_cols - (num_tiers - 1 - tier_idx), start_idx + chunk_size)
+        if 1 < split_idx < num_cols - 1:
+            first_next = columns[split_idx][0]
+            if "valve" in symbols.get(first_next, "").casefold() and split_idx + 1 < num_cols:
+                split_idx += 1
+        tier_slices.append(columns[start_idx:split_idx])
+        start_idx = split_idx
+
+    tier_slices = [sl for sl in tier_slices if sl]
+    if len(tier_slices) < 2:
+        return rows
+
+    candidate_rows = [dict(row) for row in rows]
+    cand_by_id = {row["engineering_id"]: row for row in candidate_rows}
+    base_left = min(cand_by_id[nid]["x"] for col in tier_slices[0] for nid in col)
+    prev_bottom = max(
+        cand_by_id[nid]["y"] + cand_by_id[nid]["height"]
+        for col in tier_slices[0]
+        for nid in col
+    )
+
+    for tier_cols in tier_slices[1:]:
+        tier_ids = [nid for col in tier_cols for nid in col]
+        tier_left = min(cand_by_id[nid]["x"] for nid in tier_ids)
+        tier_top = min(cand_by_id[nid]["y"] for nid in tier_ids)
+        dx = _quantize(base_left - tier_left)
+        dy = _quantize(prev_bottom + _S_FOLD_TIER_CORRIDOR_GAP - tier_top)
+        for nid in tier_ids:
+            cand_by_id[nid]["x"] = _quantize(cand_by_id[nid]["x"] + dx)
+            cand_by_id[nid]["y"] = _quantize(cand_by_id[nid]["y"] + dy)
+        prev_bottom = max(
+            cand_by_id[nid]["y"] + cand_by_id[nid]["height"] for nid in tier_ids
+        )
+
+    if _overlap(candidate_rows):
+        return rows
+    return candidate_rows
+
+
 def apply_layout_bands(
     plan: SemanticLayoutPlan, _snapshot: object = None
 ) -> SemanticLayoutPlan:
-    """Apply relief/instrument/utility bands and parallel-train symmetry in place."""
+    """Apply relief/instrument/utility bands, parallel-train symmetry, and S-fold wrapping."""
 
     kinds = dict(plan.node_kinds)
     relief: set[str] = set()
@@ -106,99 +295,129 @@ def apply_layout_bands(
     instruments = {
         node_id for node_id, kind in plan.node_kinds if kind == "instrument"
     } - hosted - connected_instruments
-    groups = _parallel_groups(plan)
-    if not relief and not instruments and not utility and not bypass and not groups:
-        return plan
+    anchored_groups = _parallel_groups_with_anchors(plan)
 
     rows = [dict(row) for row in plan.placement]
-    by_id = {row["engineering_id"]: row for row in rows}
-    if not by_id:
+    if not rows:
         return plan
-    gap = 40.0
-    all_instruments = {node_id for node_id, kind in plan.node_kinds if kind == "instrument"}
-    main_rows = [
-        row
-        for row in rows
-        if row["engineering_id"] not in relief | utility | bypass | all_instruments
-    ]
-    main_top = min((row["y"] for row in main_rows), default=0.0)
-    main_bottom = max((row["y"] + row["height"] for row in main_rows), default=0.0)
 
-    def stack_above(node_ids: set[str], upper_bottom: float) -> float:
-        if not node_ids:
-            return upper_bottom
-        max_height = max(by_id[node_id]["height"] for node_id in node_ids)
-        y = _quantize(upper_bottom - max_height - gap)
-        ordered = sorted(node_ids, key=lambda item: (by_id[item]["x"], item))
-        total_width = sum(by_id[node_id]["width"] for node_id in ordered) + gap * (len(ordered) - 1)
-        center_x = sum(
-            by_id[node_id]["x"] + by_id[node_id]["width"] / 2 for node_id in ordered
-        ) / len(ordered)
-        x = center_x - total_width / 2
-        for node_id in ordered:
-            row = by_id[node_id]
-            row["x"] = _quantize(x)
-            row["y"] = y
-            x += row["width"] + gap
-        return y
+    if relief or instruments or utility or bypass or anchored_groups:
+        by_id = {row["engineering_id"]: row for row in rows}
+        gap = 40.0
+        all_instruments = {node_id for node_id, kind in plan.node_kinds if kind == "instrument"}
+        main_rows = [
+            row
+            for row in rows
+            if row["engineering_id"] not in relief | utility | bypass | all_instruments
+        ]
+        main_top = min((row["y"] for row in main_rows), default=0.0)
+        main_bottom = max((row["y"] + row["height"] for row in main_rows), default=0.0)
 
-    def restore(node_ids: set[str], snapshot: dict[str, dict]) -> None:
-        for node_id in node_ids:
-            by_id[node_id].update(snapshot[node_id])
+        def stack_above(
+            node_ids: set[str], upper_bottom: float, *, min_band_span: float = 0.0
+        ) -> float:
+            if not node_ids:
+                return upper_bottom
+            max_height = max(by_id[node_id]["height"] for node_id in node_ids)
+            y = _quantize(upper_bottom - max(max_height + gap, min_band_span))
+            ordered = sorted(node_ids, key=lambda item: (by_id[item]["x"], item))
+            total_width = sum(by_id[node_id]["width"] for node_id in ordered) + gap * (
+                len(ordered) - 1
+            )
+            center_x = sum(
+                by_id[node_id]["x"] + by_id[node_id]["width"] / 2 for node_id in ordered
+            ) / len(ordered)
+            x = center_x - total_width / 2
+            for node_id in ordered:
+                row = by_id[node_id]
+                row["x"] = _quantize(x)
+                row["y"] = y
+                x += row["width"] + gap
+            return y
 
-    instrument_ids = instruments - relief
-    before = {node_id: dict(by_id[node_id]) for node_id in instrument_ids}
-    upper = stack_above(instrument_ids, main_top)
-    if _overlap(rows):
-        restore(instrument_ids, before)
-        upper = main_top
-    before = {node_id: dict(by_id[node_id]) for node_id in bypass}
-    upper = stack_above(bypass, upper)
-    if _overlap(rows):
-        restore(bypass, before)
-        upper = main_top
-    before = {node_id: dict(by_id[node_id]) for node_id in relief}
-    stack_above(relief, upper)
-    if _overlap(rows):
-        restore(relief, before)
-    before = {node_id: dict(by_id[node_id]) for node_id in utility}
-    if utility:
-        ordered = sorted(utility, key=lambda item: (by_id[item]["x"], item))
-        total_width = sum(by_id[node_id]["width"] for node_id in ordered) + gap * (len(ordered) - 1)
-        center_rows = main_rows or [by_id[node_id] for node_id in ordered]
-        center_x = sum(
-            row["x"] + row["width"] / 2 for row in center_rows
-        ) / len(center_rows)
-        x = center_x - total_width / 2
-        y = _quantize(main_bottom + gap)
-        for node_id in ordered:
-            row = by_id[node_id]
-            row["x"] = _quantize(x)
-            row["y"] = y
-            x += row["width"] + gap
+        def restore(node_ids: set[str], snapshot: dict[str, dict]) -> None:
+            for node_id in node_ids:
+                by_id[node_id].update(snapshot[node_id])
+
+        instrument_ids = instruments - relief
+        before = {node_id: dict(by_id[node_id]) for node_id in instrument_ids}
+        upper = stack_above(instrument_ids, main_top)
         if _overlap(rows):
-            restore(utility, before)
-
-    for group in groups:
-        members = [by_id[node_id] for node_id in group if node_id in by_id]
-        if len(members) < 2:
-            continue
-        members.sort(key=lambda row: row["engineering_id"])
-        before = {row["engineering_id"]: dict(row) for row in members}
-        x = min(row["x"] for row in members)
-        total_height = sum(row["height"] for row in members) + gap * (len(members) - 1)
-        center = sum(row["y"] + row["height"] / 2 for row in members) / len(members)
-        y = center - total_height / 2
-        for row in members:
-            row["x"] = _quantize(x)
-            row["y"] = _quantize(y)
-            y += row["height"] + gap
+            restore(instrument_ids, before)
+            upper = main_top
+        before = {node_id: dict(by_id[node_id]) for node_id in bypass}
+        upper = stack_above(bypass, upper)
         if _overlap(rows):
-            restore(set(before), before)
+            restore(bypass, before)
+            upper = main_top
+        before = {node_id: dict(by_id[node_id]) for node_id in relief}
+        stack_above(relief, upper, min_band_span=125.0)
+        if _overlap(rows):
+            restore(relief, before)
+        before = {node_id: dict(by_id[node_id]) for node_id in utility}
+        if utility:
+            ordered = sorted(utility, key=lambda item: (by_id[item]["x"], item))
+            total_width = sum(by_id[node_id]["width"] for node_id in ordered) + gap * (
+                len(ordered) - 1
+            )
+            center_rows = main_rows or [by_id[node_id] for node_id in ordered]
+            center_x = sum(
+                row["x"] + row["width"] / 2 for row in center_rows
+            ) / len(center_rows)
+            x = center_x - total_width / 2
+            y = _quantize(main_bottom + gap)
+            for node_id in ordered:
+                row = by_id[node_id]
+                row["x"] = _quantize(x)
+                row["y"] = y
+                x += row["width"] + gap
+            if _overlap(rows):
+                restore(utility, before)
 
+        # Group co-trains sharing manifold anchors & train arity so serial valves and
+        # main units in each parallel train share clean horizontal train centerlines.
+        trains_by_manifold: dict[tuple, list[list[str]]] = {}
+        for anchors, _stage, members in anchored_groups:
+            present = [nid for nid in members if nid in by_id]
+            if len(present) >= 2:
+                trains_by_manifold.setdefault((anchors, len(present)), []).append(present)
+
+        for (_anchors, train_count), stages in trains_by_manifold.items():
+            involved = {nid for stage in stages for nid in stage}
+            before = {nid: dict(by_id[nid]) for nid in involved}
+            train_heights = [
+                max(by_id[stage[t_idx]]["height"] for stage in stages)
+                for t_idx in range(train_count)
+            ]
+            anchor_stage = max(
+                stages,
+                key=lambda st: sum(by_id[nid]["height"] for nid in st),
+            )
+            center = sum(
+                by_id[nid]["y"] + by_id[nid]["height"] / 2 for nid in anchor_stage
+            ) / train_count
+            total_height = sum(train_heights) + gap * (train_count - 1)
+            cursor_y = center - total_height / 2
+            train_centers: list[float] = []
+            for t_height in train_heights:
+                train_centers.append(cursor_y + t_height / 2)
+                cursor_y += t_height + gap
+
+            for stage in stages:
+                stage_x = _quantize(min(by_id[nid]["x"] for nid in stage))
+                for t_idx, nid in enumerate(stage):
+                    row = by_id[nid]
+                    row["x"] = stage_x
+                    row["y"] = _quantize(train_centers[t_idx] - row["height"] / 2)
+            if _overlap(rows):
+                restore(set(before), before)
+
+    rows = _apply_s_fold_wrapping(plan, rows)
     if _overlap(rows):
+        return plan
+    if tuple(rows) == plan.placement:
         return plan
     return replace(plan, placement=tuple(rows))
 
 
-__all__ = ["apply_layout_bands"]
+__all__ = ["_parallel_groups", "apply_layout_bands"]

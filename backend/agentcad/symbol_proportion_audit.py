@@ -22,10 +22,31 @@ _MAIN_CATEGORIES = {
     "风机",
 }
 _VALVE_CATEGORIES = {"阀门", "阀门附件", "安全附件"}
+_INLINE_VALVE_TO_MAIN_MAX_RATIO = 0.55
+_VALVE_ASSEMBLY_TO_MAIN_MAX_RATIO = 0.75
+_OPC_MAX_HEIGHT = 32.0
+_OPC_MIN_ASPECT_RATIO = 3.0
+_CATALOG_NAMES = (
+    "symbols.json",
+    "standard_symbols.json",
+    "flow_symbols.json",
+    "gas_system_symbols.json",
+)
+
+
+def _is_opc_symbol(symbol: dict[str, Any]) -> bool:
+    key = str(symbol.get("key", ""))
+    metadata = symbol.get("metadata") or {}
+    return key.startswith("off_page_connector") or metadata.get("capability") == "opc"
 
 
 def _groups(symbols: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
-    groups: dict[str, list[dict[str, Any]]] = {"main": [], "valve": [], "instrument": [], "other": []}
+    groups: dict[str, list[dict[str, Any]]] = {
+        "main": [],
+        "valve": [],
+        "instrument": [],
+        "other": [],
+    }
     for symbol in symbols:
         category = symbol.get("category", "")
         if category in _MAIN_CATEGORIES:
@@ -55,7 +76,9 @@ def _audit_catalog(path: Path) -> dict[str, Any]:
     for item in symbols:
         category = item.get("category", "")
         dimension = max(item["width"], item["height"])
-        current = by_category.setdefault(category, {"count": 0, "min": dimension, "max": dimension})
+        current = by_category.setdefault(
+            category, {"count": 0, "min": dimension, "max": dimension}
+        )
         current["count"] += 1
         current["min"] = min(current["min"], dimension)
         current["max"] = max(current["max"], dimension)
@@ -76,6 +99,26 @@ def _audit_catalog(path: Path) -> dict[str, Any]:
                         "migration_required": True,
                     }
                 )
+            elif group == "valve" and main_max:
+                ratio_cap = (
+                    _INLINE_VALVE_TO_MAIN_MAX_RATIO
+                    if item.get("category") == "阀门"
+                    else _VALVE_ASSEMBLY_TO_MAIN_MAX_RATIO
+                )
+                if dimension > main_max * ratio_cap:
+                    outliers.append(
+                        {
+                            "symbol_key": item["key"],
+                            "category": item.get("category", ""),
+                            "dimension": dimension,
+                            "main_equipment_max": main_max,
+                            "reason": (
+                                f"valve dimension exceeds {int(ratio_cap * 100)}% "
+                                "of the largest main-equipment dimension"
+                            ),
+                            "migration_required": True,
+                        }
+                    )
     if valve_max:
         for item in groups["instrument"]:
             dimension = max(item["width"], item["height"])
@@ -90,6 +133,27 @@ def _audit_catalog(path: Path) -> dict[str, Any]:
                         "migration_required": True,
                     }
                 )
+    for item in symbols:
+        if not _is_opc_symbol(item):
+            continue
+        width = float(item["width"])
+        height = float(item["height"])
+        aspect = width / max(height, 1e-6)
+        if height > _OPC_MAX_HEIGHT or aspect < _OPC_MIN_ASPECT_RATIO:
+            outliers.append(
+                {
+                    "symbol_key": item["key"],
+                    "category": item.get("category", ""),
+                    "dimension": max(width, height),
+                    "width": width,
+                    "height": height,
+                    "aspect_ratio": round(aspect, 3),
+                    "reason": (
+                        "off-page connector exceeds compact flag height or slender aspect ratio"
+                    ),
+                    "migration_required": True,
+                }
+            )
     return {
         "catalog": path.name,
         "dimensions": dimensions,
@@ -100,10 +164,7 @@ def _audit_catalog(path: Path) -> dict[str, Any]:
 
 def audit_symbol_proportions() -> dict[str, Any]:
     root = Path(__file__).with_name("data")
-    catalogs = [
-        _audit_catalog(root / "standard_symbols.json"),
-        _audit_catalog(root / "gas_system_symbols.json"),
-    ]
+    catalogs = [_audit_catalog(root / name) for name in _CATALOG_NAMES]
     return {
         "read_only": True,
         "catalogs": catalogs,

@@ -68,6 +68,27 @@ DECLARATION_EXTENSIONS: dict[str, dict[str, Any]] = {
         "default_severity": "error",
         "threshold": None,
     },
+    "diagram-quality.ANNOTATION_FOREIGN_HOST_PROXIMITY": {
+        "rule_id": "diagram-quality.ANNOTATION_FOREIGN_HOST_PROXIMITY",
+        "validator_id": "diagram-quality",
+        "code": "ANNOTATION_FOREIGN_HOST_PROXIMITY",
+        "default_severity": "error",
+        "threshold": None,
+    },
+    "diagram-quality.CONNECTOR_COLLINEAR_OVERLAP": {
+        "rule_id": "diagram-quality.CONNECTOR_COLLINEAR_OVERLAP",
+        "validator_id": "diagram-quality",
+        "code": "CONNECTOR_COLLINEAR_OVERLAP",
+        "default_severity": "error",
+        "threshold": None,
+    },
+    "diagram-quality.SYMBOL_TEXT_OVERFLOW": {
+        "rule_id": "diagram-quality.SYMBOL_TEXT_OVERFLOW",
+        "validator_id": "diagram-quality",
+        "code": "SYMBOL_TEXT_OVERFLOW",
+        "default_severity": "error",
+        "threshold": None,
+    },
     "process-engineering.ISA_INSTRUMENT_TAG_FORMAT": {
         "rule_id": "process-engineering.ISA_INSTRUMENT_TAG_FORMAT",
         "validator_id": "process-engineering",

@@ -11,32 +11,122 @@
       "name": "OPC IN（跨图入口）",
       "category": "边界与跨图连接",
       "description": "介质从另一张 P&ID 进入当前图。properties.target_document_id 保存关联 P&ID，双击可跳转。",
-      "width": 100,
-      "height": 50,
+      "width": 108,
+      "height": 26,
       "ports": [
-        {"id": "process", "name": "当前图工艺接口", "x": 100, "y": 25, "direction": "out", "medium": "process"}
+        {
+          "id": "process",
+          "name": "当前图工艺接口",
+          "x": 108,
+          "y": 13,
+          "direction": "out",
+          "medium": "process"
+        }
       ],
       "shapes": [
-        {"type": "polyline", "points": [[0, 5], [75, 5], [100, 25], [75, 45], [0, 45]], "closed": true},
-        {"type": "text", "x": 47, "y": 30, "text": "IN", "font_size": 13, "anchor": "middle"}
+        {
+          "type": "polyline",
+          "points": [
+            [
+              0,
+              2
+            ],
+            [
+              90,
+              2
+            ],
+            [
+              108,
+              13
+            ],
+            [
+              90,
+              24
+            ],
+            [
+              0,
+              24
+            ],
+            [
+              10,
+              13
+            ]
+          ],
+          "closed": true,
+          "fill": "#FFFFFF"
+        },
+        {
+          "type": "text",
+          "x": 50,
+          "y": 16.5,
+          "text": "IN",
+          "font_size": 9.5,
+          "anchor": "middle"
+        }
       ],
-      "metadata": {"capability": "opc", "opc_direction": "in"}
+      "metadata": {
+        "capability": "opc",
+        "opc_direction": "in"
+      }
     },
     {
       "key": "off_page_connector_out",
       "name": "OPC OUT（跨图出口）",
       "category": "边界与跨图连接",
       "description": "介质从当前图流向另一张 P&ID。properties.target_document_id 保存关联 P&ID，双击可跳转。",
-      "width": 100,
-      "height": 50,
+      "width": 108,
+      "height": 26,
       "ports": [
-        {"id": "process", "name": "当前图工艺接口", "x": 0, "y": 25, "direction": "in", "medium": "process"}
+        {
+          "id": "process",
+          "name": "当前图工艺接口",
+          "x": 0,
+          "y": 13,
+          "direction": "in",
+          "medium": "process"
+        }
       ],
       "shapes": [
-        {"type": "polyline", "points": [[0, 5], [75, 5], [100, 25], [75, 45], [0, 45]], "closed": true},
-        {"type": "text", "x": 47, "y": 30, "text": "OUT", "font_size": 12, "anchor": "middle"}
+        {
+          "type": "polyline",
+          "points": [
+            [
+              0,
+              2
+            ],
+            [
+              90,
+              2
+            ],
+            [
+              108,
+              13
+            ],
+            [
+              90,
+              24
+            ],
+            [
+              0,
+              24
+            ]
+          ],
+          "closed": true,
+          "fill": "#FFFFFF"
+        },
+        {
+          "type": "text",
+          "x": 46,
+          "y": 16.5,
+          "text": "OUT",
+          "font_size": 9.0,
+          "anchor": "middle"
+        }
       ],
-      "metadata": {"capability": "opc", "opc_direction": "out"}
+      "metadata": {
+        "capability": "opc",
+        "opc_direction": "out"
+      }
     }
   ]
 }

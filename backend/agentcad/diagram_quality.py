@@ -225,7 +225,7 @@ def _simplify(points: list[Point]) -> list[Point]:
     deduped: list[Point] = []
     for point in points:
         if not deduped or not _same_point(deduped[-1], point):
-            deduped.append(Point.model_validate(point.model_dump(mode="python")))
+            deduped.append(Point(x=point.x, y=point.y))
     if len(deduped) < 3:
         return deduped
     result: list[Point] = [deduped[0]]
@@ -388,21 +388,32 @@ def _point_rect_distance(point: Point, rect: _Rect) -> float:
     return hypot(dx, dy)
 
 
+def _extract_leader_candidates(
+    document: Document,
+) -> list[tuple[Point, Point, dict[str, Any]]]:
+    candidates: list[tuple[Point, Point, dict[str, Any]]] = []
+    for element in document.elements:
+        if element.type == "line":
+            candidates.append((element.start, element.end, element.metadata))
+        elif element.type == "polyline" and len(element.points) >= 2 and not element.closed:
+            candidates.append((element.points[0], element.points[-1], element.metadata))
+    return candidates
+
+
 def _has_leader_to_host(
     document: Document,
     text: TextElement,
     text_rect: _Rect,
     host_id: str,
     host_rect: _Rect,
+    leader_candidates: list[tuple[Point, Point, dict[str, Any]]] | None = None,
 ) -> bool:
-    for element in document.elements:
-        if element.type == "line":
-            start, end = element.start, element.end
-        elif element.type == "polyline" and len(element.points) >= 2 and not element.closed:
-            start, end = element.points[0], element.points[-1]
-        else:
-            continue
-        meta = element.metadata
+    pool = (
+        leader_candidates
+        if leader_candidates is not None
+        else _extract_leader_candidates(document)
+    )
+    for start, end, meta in pool:
         if meta.get("text_element_id") == text.id or meta.get("leader_for") == text.id:
             return True
         if meta.get("annotation_role") == "leader_line" and (
@@ -577,6 +588,36 @@ def _symbol_text_overflow_issues(
                 )
                 break
 
+        cavity = symbol.metadata.get("cavity_label")
+        if isinstance(cavity, dict):
+            raw_lines = cavity.get("lines")
+            cav_text = (
+                "\n".join(str(ln) for ln in raw_lines if str(ln).strip())
+                if isinstance(raw_lines, list)
+                else str(cavity.get("text", "")).strip()
+            )
+            if cav_text:
+                cav_box = _glyph_ink_box(
+                    float(cavity.get("x", definition.width / 2)) * scale_x,
+                    float(cavity.get("y", definition.height / 2)) * scale_y,
+                    cav_text,
+                    float(cavity.get("font_size", 11.0)) * font_scale,
+                    str(cavity.get("anchor", "middle")),
+                )
+                if not _box_fits_symbol_contour(cav_box, symbol, definition):
+                    issues.append(
+                        DiagramQualityIssue(
+                            severity="error",
+                            code="SYMBOL_TEXT_OVERFLOW",
+                            message=(
+                                f"cavity label {cav_text!r} in symbol {symbol.id} "
+                                f"({symbol.symbol_key}) overflows its outer frame"
+                            ),
+                            element_ids=[symbol.id],
+                            details={"cavity_text": cav_text},
+                        )
+                    )
+
     for element in document.elements:
         if element.type != "text" or not element.text.strip():
             continue
@@ -644,6 +685,7 @@ def _foreign_host_proximity_issues(
 ) -> list[DiagramQualityIssue]:
     issues: list[DiagramQualityIssue] = []
     symbol_map = {item.id: item for item in symbols}
+    leader_candidates = _extract_leader_candidates(document)
     for element in document.elements:
         if element.type != "text" or not element.text.strip():
             continue
@@ -667,7 +709,7 @@ def _foreign_host_proximity_issues(
             )
         ):
             continue
-        if _has_leader_to_host(document, element, t_rect, host_id, host_rect):
+        if _has_leader_to_host(document, element, t_rect, host_id, host_rect, leader_candidates):
             continue
         d_host = _rect_distance(t_rect, host_rect)
         if d_host <= 24.0:
@@ -1071,20 +1113,35 @@ def analyze_diagram_quality(
     grid = max(5.0, document.canvas.grid_size)
     node_overlaps = 0
     crowded_pairs = 0
-    for index, first in enumerate(rects):
-        for second in rects[index + 1 :]:
-            if _rects_overlap(first, second):
-                node_overlaps += 1
-                issues.append(
-                    DiagramQualityIssue(
-                        severity="error",
-                        code="NODE_OVERLAP",
-                        message=f"symbols/nodes overlap: {first.element_id}, {second.element_id}",
-                        element_ids=[first.element_id, second.element_id],
-                    )
+    if len(rects) >= 2:
+        indexed_rects = sorted(enumerate(rects), key=lambda pair: pair[1].x1 - grid)
+        overlap_hits: list[tuple[int, int]] = []
+        n_rects = len(indexed_rects)
+        for pos_a in range(n_rects):
+            orig_i, first = indexed_rects[pos_a]
+            first_crowded = first.expanded(grid)
+            max_reach_x = first_crowded.x2
+            for pos_b in range(pos_a + 1, n_rects):
+                orig_j, second = indexed_rects[pos_b]
+                if second.x1 - grid >= max_reach_x + EPSILON:
+                    break
+                if _rects_overlap(first, second):
+                    pair_ij = (orig_i, orig_j) if orig_i < orig_j else (orig_j, orig_i)
+                    overlap_hits.append(pair_ij)
+                elif _rects_overlap(first_crowded, second.expanded(grid)):
+                    crowded_pairs += 1
+        overlap_hits.sort()
+        node_overlaps = len(overlap_hits)
+        for orig_i, orig_j in overlap_hits:
+            first, second = rects[orig_i], rects[orig_j]
+            issues.append(
+                DiagramQualityIssue(
+                    severity="error",
+                    code="NODE_OVERLAP",
+                    message=f"symbols/nodes overlap: {first.element_id}, {second.element_id}",
+                    element_ids=[first.element_id, second.element_id],
                 )
-            elif _rects_overlap(first.expanded(grid), second.expanded(grid)):
-                crowded_pairs += 1
+            )
 
     non_orthogonal = 0
     micro_segments = 0
@@ -1099,10 +1156,26 @@ def analyze_diagram_quality(
     out_of_bounds_connector_points = 0
     element_map = {element.id: element for element in document.elements}
     all_rects = {rect.element_id: rect for rect in rects}
+    expanded_4_obstacles: list[tuple[str, _Rect]] = [
+        (key, rect.expanded(4.0)) for key, rect in all_rects.items()
+    ]
+    precomputed_segments: list[list[_Segment]] = []
+    precomputed_aabbs: list[tuple[float, float, float, float] | None] = []
+
     for connector in connectors:
         instrument_branch = connector.metadata.get("connection_role") == "instrument_branch"
         points = _simplify(connector.points)
         segments = _segments(points, connector.id)
+        precomputed_segments.append(segments)
+        if points:
+            c_min_x = min(pt.x for pt in points)
+            c_max_x = max(pt.x for pt in points)
+            c_min_y = min(pt.y for pt in points)
+            c_max_y = max(pt.y for pt in points)
+            precomputed_aabbs.append((c_min_x, c_min_y, c_max_x, c_max_y))
+        else:
+            c_min_x = c_min_y = c_max_x = c_max_y = 0.0
+            precomputed_aabbs.append(None)
         outside_count = sum(
             point.x < -EPSILON
             or point.y < -EPSILON
@@ -1173,21 +1246,25 @@ def analyze_diagram_quality(
             )
             == 0
         )
-        direct_obstacles = [
-            rect.expanded(4.0)
-            for key, rect in all_rects.items()
-            if key
-            not in {
-                connector.source.element_id if connector.source else None,
-                connector.target.element_id if connector.target else None,
-            }
-        ]
+        excluded = {
+            connector.source.element_id if connector.source else None,
+            connector.target.element_id if connector.target else None,
+        }
+        direct_seg = _Segment(connector.points[0], connector.points[-1], connector.id)
+        dx1 = min(direct_seg.first.x, direct_seg.second.x)
+        dx2 = max(direct_seg.first.x, direct_seg.second.x)
+        dy1 = min(direct_seg.first.y, direct_seg.second.y)
+        dy2 = max(direct_seg.first.y, direct_seg.second.y)
         direct_route_is_clear = not any(
-            _segment_intersects_rect(
-                _Segment(connector.points[0], connector.points[-1], connector.id),
-                rect,
+            not (
+                rect.x2 <= dx1 + EPSILON
+                or rect.x1 >= dx2 - EPSILON
+                or rect.y2 <= dy1 + EPSILON
+                or rect.y1 >= dy2 - EPSILON
             )
-            for rect in direct_obstacles
+            and _segment_intersects_rect(direct_seg, rect)
+            for key, rect in expanded_4_obstacles
+            if key not in excluded
         )
         if len(points) > 2 and (
             abs(points[0].x - points[-1].x) <= EPSILON
@@ -1213,15 +1290,25 @@ def analyze_diagram_quality(
                     details={"bend_count": bends},
                 )
             )
-        excluded = {
-            connector.source.element_id if connector.source else None,
-            connector.target.element_id if connector.target else None,
-        }
-        obstacles = [rect.expanded(4.0) for key, rect in all_rects.items() if key not in excluded]
-        hits = sum(
-            1
-            for segment in segments
-            if any(_segment_intersects_rect(segment, rect) for rect in obstacles)
+        candidate_obstacles = [
+            rect
+            for key, rect in expanded_4_obstacles
+            if key not in excluded
+            and not (
+                rect.x2 <= c_min_x + EPSILON
+                or rect.x1 >= c_max_x - EPSILON
+                or rect.y2 <= c_min_y + EPSILON
+                or rect.y1 >= c_max_y - EPSILON
+            )
+        ]
+        hits = (
+            sum(
+                1
+                for segment in segments
+                if any(_segment_intersects_rect(segment, rect) for rect in candidate_obstacles)
+            )
+            if candidate_obstacles
+            else 0
         )
         if hits:
             obstacle_hits += hits
@@ -1355,10 +1442,30 @@ def analyze_diagram_quality(
     unbridged_crossings = 0
     collinear_overlaps = 0
     seen_crossings: set[tuple[str, str, float, float]] = set()
-    for index, first in enumerate(connectors):
-        first_segments = _segments(_simplify(first.points), first.id)
-        for second in connectors[index + 1 :]:
-            second_segments = _segments(_simplify(second.points), second.id)
+    n_conns = len(connectors)
+    for index in range(n_conns):
+        first = connectors[index]
+        first_segments = precomputed_segments[index]
+        first_aabb = precomputed_aabbs[index]
+        if not first_segments or first_aabb is None:
+            continue
+        fx1, fy1, fx2, fy2 = first_aabb
+        for j in range(index + 1, n_conns):
+            second_aabb = precomputed_aabbs[j]
+            if second_aabb is None:
+                continue
+            sx1, sy1, sx2, sy2 = second_aabb
+            if (
+                fx2 + COLLINEAR_TOLERANCE < sx1
+                or sx2 + COLLINEAR_TOLERANCE < fx1
+                or fy2 + COLLINEAR_TOLERANCE < sy1
+                or sy2 + COLLINEAR_TOLERANCE < fy1
+            ):
+                continue
+            second = connectors[j]
+            second_segments = precomputed_segments[j]
+            if not second_segments:
+                continue
             best_collinear: tuple[str, float, Point, Point] | None = None
             for first_segment in first_segments:
                 for second_segment in second_segments:

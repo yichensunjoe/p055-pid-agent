@@ -12,10 +12,13 @@ Drawing Index sheet and the A1/A2 Symbol & Line-Type Legend sheet.
 
 from __future__ import annotations
 
+import os
 import re
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from math import hypot
+from functools import lru_cache
+from math import cos, floor, hypot, pi, sin
 from typing import Any, Literal
 
 from .agent_drawing import AgentDrawingRequest
@@ -24,17 +27,20 @@ from .annotation_layout import (
     _connector_intersects_rect,
     _parent_candidates,
     _rects_overlap,
+    _segment_intersects_rect,
     annotation_text_width,
     symbol_bounds,
     text_bounds,
     wrap_annotation_lines,
 )
+from .diagram_quality import _box_fits_symbol_contour, _glyph_ink_box, port_outward_normal
 from .m7_diagram_spec import DiagramConnection, DiagramSpec
 from .m7_layout_materialization import MaterializedLayout
 from .models import (
     AddElementOperation,
     CircleElement,
     ConnectorElement,
+    ConnectorEndpoint,
     Document,
     Element,
     JunctionElement,
@@ -117,18 +123,155 @@ OPC_FLAG_WIDTH = 193.0
 OPC_FLAG_HEIGHT = 38.0
 OPC_NOSE_WIDTH = 22.0
 OPC_OUT_ANCHOR_WIDTH = 18.0
+OPC_ANCHOR_W = 8.0
+OPC_ANCHOR_H = 6.0
+OPC_TOP_FONT_SIZE = 11.4
+OPC_TOP_MIN_FONT_SIZE = 10.5
+OPC_GPS_FONT_SIZE = 10.4
+
+# Intra-sheet zone continuation & P&ID micro-primitive standard dimensions (@96 DPI)
+INTRA_CONTINUATION_STUB_PX = 52.0
+NOZZLE_FLANGE_SPAN_MM = 6.0
+NOZZLE_FLANGE_GAP_MM = 1.8
+REDUCER_SIZE_MM = 6.0
+INTERLOCK_BOX_WIDTH = 227.0
+INTERLOCK_BOX_ROW_HEIGHT = 38.0
 
 _INTERNAL_ARTIFACT_RE = re.compile(
     r"(?:\b(?:JT|OPC)-[0-9a-fA-F]{4,}[A-Za-z0-9_-]*|\.[Cc]onnection_[A-Za-z0-9_]+)"
 )
+_WHITESPACE_RE = re.compile(r"\s+")
+_NUMBERED_PREFIX_RE = re.compile(r"^\d+[.、)]")
+_TAIL_DIGITS_RE = re.compile(r"(\d{1,3})$")
+_ASCII_TOKEN_RE = re.compile(r"[A-Za-z0-9\"×/-]{2,18}")
+_JT_OPC_HEX_HEAD_RE = re.compile(r"^(?:JT|OPC)-[0-9a-fA-F]{4,}")
+_NC_TOKEN_RE = re.compile(r"\bNC\b")
+_ISA_TAG_RE = re.compile(r"^([A-Z]{2,5})[-_ ]?([0-9]{2,4}[A-Z]?)$")
+_PAREN_STRIP_RE = re.compile(r"[（(].*?[)）]")
+_SENTENCE_SPLIT_RE = re.compile(r"[。；;]")
+_DOT_FIELD_RE = re.compile(r"[A-Za-z_]+\.[A-Za-z_]+")
+_REDUCER_HINT_RE = re.compile(
+    r"(?:\bDN\s*(\d{2,4})\s*[×xX/]\s*(?:DN\s*)?(\d{2,4})\b|\b(\d{2,3})\s*×\s*(\d{2,3})\b)",
+    re.IGNORECASE,
+)
+_VALVE_FAIL_RE = re.compile(r"\b(FO|FC|FL)\b")
+_ALARM_HINT_RE = re.compile(r"\b(HH|LL|HL|PAH|PAL|PAHH|PALL|FAH|FAL|TAH|TAL|AAH|AAHH)\b")
+
 _GENERIC_EDGE_ID_RE = re.compile(
     r"^(?:conn|connection|edge|link|line|pipe|route|seg|tap|branch)[-_]?\d*$",
     re.IGNORECASE,
 )
-_DN_RE = re.compile(r"\b(DN\s*\d{1,4}|(?:\d+/\d+|\d+)\s*\")", re.IGNORECASE)
+_DN_RE = re.compile(
+    r"\b(DN\s*\d{1,4}(?:\s*[×xX]\s*(?:DN\s*)?\d{1,4})?|(?:\d+/\d+|\d+)\s*\")",
+    re.IGNORECASE,
+)
 _LINE_CODE_RE = re.compile(r"\b([A-Z]{1,5}\d{0,3}-[A-Z0-9-]{1,14}|[A-Z]{2,5}\d{3}[A-Z]?)\b")
-_EXPLICIT_GPS_RE = re.compile(r"/(\d{3})\.(\d{1,2}[A-HJ-Z])")
+_EXPLICIT_GPS_RE = re.compile(r"/(\d{3}|本图)\.(\d{1,2}[A-HJ-Z])")
 _SHEET_NUM_HINT_RE = re.compile(r"(?:/(\d{2,3})\b|第\s*(\d{1,2})\s*[张幅页]|-(\d{3})\b)")
+
+
+@lru_cache(maxsize=4)
+def _cached_symbol_registry_for_env(symbol_paths_env: str) -> SymbolRegistry:
+    del symbol_paths_env
+    return SymbolRegistry()
+
+
+def _get_cached_symbol_registry() -> SymbolRegistry:
+    return _cached_symbol_registry_for_env(os.environ.get("PID_AGENT_SYMBOL_PATHS", ""))
+
+
+class _SpatialRectGrid:
+    """Fast 2D bucketed AABB spatial index eliminating O(N^2) linear obstacle scans."""
+
+    __slots__ = ("_cell_size", "_cells", "_rects")
+
+    def __init__(self, cell_size: float = 160.0) -> None:
+        self._cell_size = cell_size
+        self._cells: dict[tuple[int, int], list[Rect]] = defaultdict(list)
+        self._rects: list[Rect] = []
+
+    @property
+    def rects(self) -> list[Rect]:
+        return self._rects
+
+    def add(self, rect: Rect) -> None:
+        self._rects.append(rect)
+        cs = self._cell_size
+        cx1 = floor(rect.x1 / cs)
+        cx2 = floor(rect.x2 / cs)
+        cy1 = floor(rect.y1 / cs)
+        cy2 = floor(rect.y2 / cs)
+        cells = self._cells
+        for gx in range(cx1, cx2 + 1):
+            for gy in range(cy1, cy2 + 1):
+                cells[(gx, gy)].append(rect)
+
+    def extend(self, rects: Sequence[Rect]) -> None:
+        for rect in rects:
+            self.add(rect)
+
+    def overlaps_any(self, query: Rect) -> bool:
+        cs = self._cell_size
+        cx1 = floor(query.x1 / cs)
+        cx2 = floor(query.x2 / cs)
+        cy1 = floor(query.y1 / cs)
+        cy2 = floor(query.y2 / cs)
+        cells = self._cells
+        for gx in range(cx1, cx2 + 1):
+            for gy in range(cy1, cy2 + 1):
+                bucket = cells.get((gx, gy))
+                if not bucket:
+                    continue
+                for obs in bucket:
+                    if _rects_overlap(query, obs):
+                        return True
+        return False
+
+
+class _ConnectorSegmentGrid:
+    """Fast 2D bucketed segment index accelerating connector-vs-rect collision checks."""
+
+    __slots__ = ("_cell_size", "_cells")
+
+    def __init__(self, cell_size: float = 160.0) -> None:
+        self._cell_size = cell_size
+        self._cells: dict[tuple[int, int], list[tuple[Point, Point]]] = defaultdict(list)
+
+    def add_points(self, points: Sequence[Point]) -> None:
+        cs = self._cell_size
+        cells = self._cells
+        for p1, p2 in zip(points, points[1:], strict=False):
+            if abs(p1.x - p2.x) <= 1e-9 and abs(p1.y - p2.y) <= 1e-9:
+                continue
+            cx1 = floor(min(p1.x, p2.x) / cs)
+            cx2 = floor(max(p1.x, p2.x) / cs)
+            cy1 = floor(min(p1.y, p2.y) / cs)
+            cy2 = floor(max(p1.y, p2.y) / cs)
+            seg = (p1, p2)
+            for gx in range(cx1, cx2 + 1):
+                for gy in range(cy1, cy2 + 1):
+                    cells[(gx, gy)].append(seg)
+
+    def add_connector(self, connector: ConnectorElement) -> None:
+        self.add_points(connector.points)
+
+    def intersects_rect(self, rect: Rect, *, expand: float = 2.0) -> bool:
+        expanded = rect.expanded(expand) if expand != 0.0 else rect
+        cs = self._cell_size
+        cx1 = floor(expanded.x1 / cs)
+        cx2 = floor(expanded.x2 / cs)
+        cy1 = floor(expanded.y1 / cs)
+        cy2 = floor(expanded.y2 / cs)
+        cells = self._cells
+        for gx in range(cx1, cx2 + 1):
+            for gy in range(cy1, cy2 + 1):
+                bucket = cells.get((gx, gy))
+                if not bucket:
+                    continue
+                for p1, p2 in bucket:
+                    if _segment_intersects_rect(p1, p2, expanded):
+                        return True
+        return False
 
 _SECONDARY_KEYWORDS = (
     "回流",
@@ -317,24 +460,36 @@ def _bounds(text: TextElement) -> Rect:
 
 
 def _visual_text_rect(text: TextElement) -> Rect:
-    """Visual bounding box accounting for optional metadata ``rotation`` (e.g. -90 deg)."""
+    """Visual bounding box accounting for optional metadata ``rotation`` (e.g. ±90 deg)."""
 
     unrotated = text_bounds(text)
     rot = text.metadata.get("rotation")
-    if not isinstance(rot, (int, float)) or abs(float(rot)) < 1e-6:
+    if not isinstance(rot, (int, float)) or isinstance(rot, bool):
         return unrotated
-    if abs(float(rot) + 90.0) <= 1e-3:
-        px, py = text.position.x, text.position.y
-        dx1 = unrotated.x1 - px
-        dx2 = unrotated.x2 - px
-        dy1 = unrotated.y1 - py
-        dy2 = unrotated.y2 - py
+    norm_rot = float(rot) % 360.0
+    if norm_rot < 1e-6 or abs(norm_rot - 360.0) < 1e-6:
+        return unrotated
+    px, py = text.position.x, text.position.y
+    dx1 = unrotated.x1 - px
+    dx2 = unrotated.x2 - px
+    dy1 = unrotated.y1 - py
+    dy2 = unrotated.y2 - py
+    if abs(norm_rot - 270.0) <= 1e-3:
         # (dx, dy) rotated -90 deg around (px, py) -> (px + dy, py - dx)
         return Rect(
             x1=px + min(dy1, dy2),
             y1=py - max(dx1, dx2),
             x2=px + max(dy1, dy2),
             y2=py - min(dx1, dx2),
+            element_id=text.id,
+        )
+    if abs(norm_rot - 90.0) <= 1e-3:
+        # (dx, dy) rotated +90 deg around (px, py) -> (px - dy, py + dx)
+        return Rect(
+            x1=px - max(dy1, dy2),
+            y1=py + min(dx1, dx2),
+            x2=px - min(dy1, dy2),
+            y2=py + max(dx1, dx2),
             element_id=text.id,
         )
     return unrotated
@@ -345,12 +500,12 @@ def _move(point: Point) -> Point:
 
 
 def _one_line(value: str) -> str:
-    return " ".join(value.split())
+    return " ".join(value[:1024].split())
 
 
 def _sanitize_engineering_text(value: str) -> str:
-    cleaned = _INTERNAL_ARTIFACT_RE.sub("", value)
-    cleaned = re.sub(r"\s+", " ", cleaned).strip(" -_/·,，;；")
+    cleaned = _INTERNAL_ARTIFACT_RE.sub("", value[:1024])
+    cleaned = _WHITESPACE_RE.sub(" ", cleaned).strip(" -_/·,，;；")
     return cleaned
 
 
@@ -615,6 +770,7 @@ def _frame_text(
     font_size: float = 10.0,
     anchor: Literal["start", "middle", "end"] = "start",
     rotation: float | None = None,
+    font_weight: str | int | None = None,
     role: str = "engineering_text",
 ) -> TextElement:
     meta: dict[str, Any] = {
@@ -623,6 +779,8 @@ def _frame_text(
     }
     if rotation is not None:
         meta["rotation"] = float(rotation)
+    if font_weight is not None:
+        meta["font_weight"] = str(font_weight)
     return TextElement(
         id=element_id,
         position=Point(x=round(position.x, 4), y=round(position.y, 4)),
@@ -634,18 +792,32 @@ def _frame_text(
     )
 
 
-def _fit_single_line(text: str, font_size: float, max_width: float) -> tuple[str, float]:
-    clean = _one_line(text)
+def _fit_single_line(
+    text: str,
+    font_size: float,
+    max_width: float,
+    *,
+    min_font_size: float = 7.0,
+) -> tuple[str, float]:
+    clean = _one_line(text)[:512]
     if not clean:
         return "", font_size
     fs = font_size
-    while fs > 7.0 and _width(clean, fs) > max_width:
-        fs = round(fs - 0.5, 2)
+    while fs > min_font_size and _width(clean, fs) > max_width:
+        fs = round(max(min_font_size, fs - 0.5), 2)
     if _width(clean, fs) <= max_width:
         return clean, fs
-    trimmed = clean
-    while len(trimmed) > 1 and _width(trimmed + "…", fs) > max_width:
-        trimmed = trimmed[:-1]
+    low = 1
+    high = len(clean)
+    best = 1
+    while low <= high:
+        mid = (low + high) // 2
+        if _width(clean[:mid] + "…", fs) <= max_width:
+            best = mid
+            low = mid + 1
+        else:
+            high = mid - 1
+    trimmed = clean[:best]
     return (trimmed + "…" if len(trimmed) < len(clean) else trimmed), fs
 
 
@@ -705,7 +877,7 @@ def _dttn_general_notes_layout(
         cleaned = _sanitize_engineering_text(_one_line(raw_note))
         if not cleaned:
             continue
-        prefix = f"{idx}. " if not re.match(r"^\d+[.、)]", cleaned) else ""
+        prefix = f"{idx}. " if not _NUMBERED_PREFIX_RE.match(cleaned) else ""
         wrapped = wrap_annotation_lines(f"{prefix}{cleaned}", font_size, max_width)
         lines.extend(wrapped)
     return lines if len(lines) > 1 else []
@@ -734,16 +906,50 @@ def dttn_right_stack_top_y(
     return round(top_y, 3)
 
 
+def _ellipse_orbit_points(
+    cx: float,
+    cy: float,
+    rx: float,
+    ry: float,
+    angle_deg: float,
+    *,
+    steps: int = 24,
+) -> list[Point]:
+    rad = angle_deg * pi / 180.0
+    ca, sa = cos(rad), sin(rad)
+    pts: list[Point] = []
+    for i in range(steps):
+        theta = 2.0 * pi * i / steps
+        lx = rx * cos(theta)
+        ly = ry * sin(theta)
+        pts.append(
+            Point(
+                x=round(cx + lx * ca - ly * sa, 4),
+                y=round(cy + lx * sa + ly * ca, 4),
+            )
+        )
+    return pts
+
+
 def _dttn_emblem_operations(prefix: str, cx: float, cy: float) -> list[Operation]:
-    """Crisp pure-black vector geometric DTTN/SPIC nuclear energy emblem."""
+    """Crisp pure-black vector double-ring & elliptical-orbit DTTN/SPIC nuclear emblem."""
 
     ops: list[Operation] = [
         AddElementOperation(
             element=CircleElement(
                 id=f"{prefix}_emblem_outer",
                 center=Point(x=round(cx, 4), y=round(cy, 4)),
-                radius=14.5,
-                style=Style(stroke=PURE_BLACK, fill="none", stroke_width=STROKE_SECONDARY),
+                radius=15.0,
+                style=Style(stroke=PURE_BLACK, fill="none", stroke_width=STROKE_PRIMARY_PIPE),
+                metadata={"annotation_role": "engineering_frame"},
+            )
+        ),
+        AddElementOperation(
+            element=CircleElement(
+                id=f"{prefix}_emblem_inner_ring",
+                center=Point(x=round(cx, 4), y=round(cy, 4)),
+                radius=11.6,
+                style=Style(stroke=PURE_BLACK, fill="none", stroke_width=STROKE_FINE),
                 metadata={"annotation_role": "engineering_frame"},
             )
         ),
@@ -751,7 +957,7 @@ def _dttn_emblem_operations(prefix: str, cx: float, cy: float) -> list[Operation
             element=CircleElement(
                 id=f"{prefix}_emblem_core",
                 center=Point(x=round(cx, 4), y=round(cy, 4)),
-                radius=3.8,
+                radius=3.4,
                 style=Style(stroke=PURE_BLACK, fill=PURE_BLACK, stroke_width=STROKE_THIN_FRAME),
                 metadata={"annotation_role": "engineering_frame"},
             )
@@ -759,14 +965,7 @@ def _dttn_emblem_operations(prefix: str, cx: float, cy: float) -> list[Operation
         AddElementOperation(
             element=_frame_poly(
                 f"{prefix}_emblem_orbit_h",
-                [
-                    Point(x=cx - 13.0, y=cy),
-                    Point(x=cx - 6.0, y=cy - 5.5),
-                    Point(x=cx + 6.0, y=cy - 5.5),
-                    Point(x=cx + 13.0, y=cy),
-                    Point(x=cx + 6.0, y=cy + 5.5),
-                    Point(x=cx - 6.0, y=cy + 5.5),
-                ],
+                _ellipse_orbit_points(cx, cy, 13.4, 4.8, -32.0),
                 closed=True,
                 stroke_width=STROKE_THIN_FRAME,
             )
@@ -774,14 +973,7 @@ def _dttn_emblem_operations(prefix: str, cx: float, cy: float) -> list[Operation
         AddElementOperation(
             element=_frame_poly(
                 f"{prefix}_emblem_orbit_v",
-                [
-                    Point(x=cx, y=cy - 13.0),
-                    Point(x=cx + 5.5, y=cy - 6.0),
-                    Point(x=cx + 5.5, y=cy + 6.0),
-                    Point(x=cx, y=cy + 13.0),
-                    Point(x=cx - 5.5, y=cy + 6.0),
-                    Point(x=cx - 5.5, y=cy - 6.0),
-                ],
+                _ellipse_orbit_points(cx, cy, 13.4, 4.8, 32.0),
                 closed=True,
                 stroke_width=STROKE_THIN_FRAME,
             )
@@ -1180,21 +1372,22 @@ def engineering_frame(
     # Layer 5 (Top 9 mm): Project Full Name Banner
     project_name = str(metadata.get("project_name", "")).strip()
     if project_name:
-        proj_txt, proj_fs = _fit_single_line(project_name, 13.5, TITLE_BLOCK_WIDTH - 24.0)
+        proj_txt, proj_fs = _fit_single_line(project_name, 13.5, TITLE_BLOCK_WIDTH - 28.0)
         operations.append(
             AddElementOperation(
                 element=_frame_text(
                     "title_project",
                     proj_txt,
-                    Point(x=(tb_x1 + tb_x2) / 2, y=(y_l5_top + y_l4_brand) / 2 + proj_fs * 0.35),
+                    Point(x=(tb_x1 + tb_x2) / 2, y=(y_l5_top + y_l4_brand) / 2 + proj_fs * 0.34),
                     font_size=proj_fs,
                     anchor="middle",
+                    font_weight="600",
                 )
             )
         )
 
-    # Layer 4 (13 mm): Vector Emblem + 国家电投 SPIC | 电投钍能 DTTN
-    brand_split_x = round(tb_x1 + 78.0 * MM_TO_PX, 3)
+    # Layer 4 (13 mm): Vector Emblem + 国家电投 SPIC | 电投钍能 DTTN (sculpted weight contrast & optical balance)
+    brand_split_x = round(tb_x1 + 80.0 * MM_TO_PX, 3)
     brand_mid_y = (y_l4_brand + y_l3_index) / 2
     operations.append(
         AddElementOperation(
@@ -1206,26 +1399,34 @@ def engineering_frame(
             )
         )
     )
-    operations.extend(_dttn_emblem_operations("tb", tb_x1 + 34.0, brand_mid_y))
+    grp_fs = 14.2
+    grp_w = _width(DTTN_GROUP_BRAND, grp_fs)
+    unit_total_w = 30.0 + 11.0 + grp_w
+    unit_left = tb_x1 + max(14.0, ((brand_split_x - tb_x1) - unit_total_w) / 2)
+    emblem_cx = unit_left + 15.0
+    operations.extend(_dttn_emblem_operations("tb", emblem_cx, brand_mid_y))
     operations.append(
         AddElementOperation(
             element=_frame_text(
                 "tb_brand_group",
                 DTTN_GROUP_BRAND,
-                Point(x=tb_x1 + 60.0, y=brand_mid_y + 14.5 * 0.35),
-                font_size=14.5,
+                Point(x=emblem_cx + 26.0, y=brand_mid_y + grp_fs * 0.34),
+                font_size=grp_fs,
                 anchor="start",
+                font_weight="600",
             )
         )
     )
+    inst_fs = 16.8
     operations.append(
         AddElementOperation(
             element=_frame_text(
                 "tb_brand_institute",
                 DTTN_INSTITUTE_BRAND,
-                Point(x=(brand_split_x + tb_x2) / 2, y=brand_mid_y + 16.5 * 0.35),
-                font_size=16.5,
+                Point(x=(brand_split_x + tb_x2) / 2, y=brand_mid_y + inst_fs * 0.34),
+                font_size=inst_fs,
                 anchor="middle",
+                font_weight="700",
             )
         )
     )
@@ -1420,6 +1621,7 @@ def engineering_frame(
                     Point(x=(sig_x2 + title_x2) / 2, y=first_baseline + t_idx * line_step),
                     font_size=title_fs,
                     anchor="middle",
+                    font_weight="700",
                 )
             )
         )
@@ -1496,14 +1698,14 @@ def engineering_frame(
             )
         )
 
-    # Layer 1 (Bottom 9 mm): DTTN Bilingual IP Declaration Banner (2 non-overlapping lines, clear of bottom zone numbers)
+    # Layer 1 (Bottom 9 mm): DTTN Bilingual IP Declaration Banner (optically centered 2 lines with >=6.5px zone clearance)
     operations.append(
         AddElementOperation(
             element=_frame_text(
                 "tb_ip_cn",
                 DTTN_IP_DECLARATION_CN,
-                Point(x=(tb_x1 + tb_x2) / 2, y=tb_y2 - 23.0),
-                font_size=7.6,
+                Point(x=(tb_x1 + tb_x2) / 2, y=tb_y2 - 22.4),
+                font_size=7.5,
                 anchor="middle",
             )
         )
@@ -1513,7 +1715,7 @@ def engineering_frame(
             element=_frame_text(
                 "tb_ip_en",
                 DTTN_IP_DECLARATION_EN,
-                Point(x=(tb_x1 + tb_x2) / 2, y=tb_y2 - 8.4),
+                Point(x=(tb_x1 + tb_x2) / 2, y=tb_y2 - 8.8),
                 font_size=6.5,
                 anchor="middle",
             )
@@ -1681,7 +1883,7 @@ def _extract_engineering_line_tag(
 
     if raw_tag and not _GENERIC_EDGE_ID_RE.match(raw_tag):
         # Keep only compact alphanumeric/hyphen engineering tokens, never long Chinese sentences
-        ascii_parts = re.findall(r"[A-Za-z0-9\"/-]{2,18}", raw_tag)
+        ascii_parts = _ASCII_TOKEN_RE.findall(raw_tag)
         if ascii_parts:
             for part in ascii_parts[:2]:
                 if part.upper() not in {t.upper() for t in tokens}:
@@ -1737,10 +1939,14 @@ def _resolve_opc_gps_lines(
             sheet_code = f"{int(digits):03d}"
             short_dest = _SHEET_NUM_HINT_RE.sub("", clean_dest).strip(" -_/·,，")
         else:
-            tail_match = re.search(r"(\d{1,3})$", drawing_number.strip())
+            tail_match = _TAIL_DIGITS_RE.search(drawing_number.strip())
             if tail_match:
                 curr_num = int(tail_match.group(1))
-                peer_num = max(1, curr_num - 1) if direction == "in" and curr_num > 1 else (curr_num + 1 if direction == "out" else curr_num)
+                peer_num = (
+                    max(1, curr_num - 1)
+                    if direction == "in" and curr_num > 1
+                    else (curr_num + 1 if direction == "out" else curr_num)
+                )
                 sheet_code = f"{peer_num:03d}"
             else:
                 sheet_code = "001" if direction == "in" else "002"
@@ -1749,6 +1955,1619 @@ def _resolve_opc_gps_lines(
     if not short_dest:
         short_dest = "上游来料" if direction == "in" else "下游接续"
     return short_dest, f"/{sheet_code}.{zone_code}"
+
+
+def compose_dttn_narrow_opc_flag(
+    opc_symbol: SymbolElement,
+    *,
+    paper_size: str,
+    direction: Literal["in", "out"],
+    destination: str = "",
+    drawing_number: str = "",
+    explicit_line1: str | None = None,
+    explicit_line2: str | None = None,
+    port_point: Point | None = None,
+) -> tuple[SymbolElement, PolylineElement, TextElement, Rect]:
+    """Build a DTTN 51×10 mm (193×38 px) narrow OPC pentagon flag in 0°/180°/±90° orientations.
+
+    Supports horizontal edge flags and ±90° vertical edge-hugging flags for top/bottom
+    off-page branches. Dual-line typography uses 10.5~11.0 px for the top service/destination
+    line and 9.5~10.0 px monospace-spaced coordinates for the bottom ``/002.15L`` GPS line,
+    strictly contained inside the rectangular body of the pentagon with zero symbol overlap.
+    """
+
+    geom = dttn_frame_geometry(paper_size)
+    norm_rot = float(opc_symbol.rotation) % 360.0
+    pos = opc_symbol.position
+    sw = opc_symbol.width
+    sh = opc_symbol.height
+
+    is_rot_90 = abs(norm_rot - 90.0) <= 1e-3
+    is_rot_270 = abs(norm_rot - 270.0) <= 1e-3
+    is_rot_180 = abs(norm_rot - 180.0) <= 1e-3
+
+    if is_rot_90 or is_rot_270:
+        # Vertical 38 × 193 px (10 × 51 mm) narrow pentagon flag
+        half_w = OPC_FLAG_HEIGHT / 2.0
+        if port_point is not None:
+            px_port, py_port = port_point.x, port_point.y
+        else:
+            cx_raw = pos.x + sw / 2.0
+            cy_raw = pos.y + sh / 2.0
+            half_span = sw / 2.0
+            if (is_rot_90 and direction == "in") or (is_rot_270 and direction == "out"):
+                px_port, py_port = cx_raw, cy_raw + half_span
+            else:
+                px_port, py_port = cx_raw, cy_raw - half_span
+
+        x_left = px_port - half_w
+        x_right = px_port + half_w
+
+        if is_rot_90 and direction == "in":
+            # Enters from top pointing downward (+Y) to tip at (px_port, py_port)
+            y_tip = py_port
+            y_top = max(geom.inner_top + 6.0, y_tip - OPC_FLAG_WIDTH)
+            y_shoulder = y_tip - OPC_NOSE_WIDTH
+            sym_pos = Point(x=px_port - OPC_ANCHOR_W / 2.0, y=y_tip - (OPC_ANCHOR_H + OPC_ANCHOR_W) / 2.0)
+            flag_pts = [
+                Point(x=x_left, y=y_top),
+                Point(x=x_right, y=y_top),
+                Point(x=x_right, y=y_shoulder),
+                Point(x=px_port, y=y_tip),
+                Point(x=x_left, y=y_shoulder),
+            ]
+            box_y1 = y_top + 5.0
+            box_y2 = y_shoulder - 4.0
+            flag_rect = Rect(x_left, y_top, x_right, y_tip, opc_symbol.id)
+        elif is_rot_90 and direction == "out":
+            # Receives pipe from top at flat edge (px_port, py_port), nose points downward (+Y)
+            y_port = py_port
+            y_bot = min(geom.inner_bottom - 6.0, y_port + OPC_FLAG_WIDTH)
+            y_shoulder = y_bot - OPC_NOSE_WIDTH
+            sym_pos = Point(x=px_port - OPC_ANCHOR_W / 2.0, y=y_port + (OPC_ANCHOR_W - OPC_ANCHOR_H) / 2.0)
+            flag_pts = [
+                Point(x=x_left, y=y_port),
+                Point(x=x_right, y=y_port),
+                Point(x=x_right, y=y_shoulder),
+                Point(x=px_port, y=y_bot),
+                Point(x=x_left, y=y_shoulder),
+            ]
+            box_y1 = y_port + OPC_ANCHOR_W + 4.0
+            box_y2 = y_shoulder - 4.0
+            flag_rect = Rect(x_left, y_port, x_right, y_bot, opc_symbol.id)
+        elif is_rot_270 and direction == "in":
+            # Enters from bottom pointing upward (-Y) to tip at (px_port, py_port)
+            y_tip = py_port
+            y_bot = min(geom.inner_bottom - 6.0, y_tip + OPC_FLAG_WIDTH)
+            y_shoulder = y_tip + OPC_NOSE_WIDTH
+            sym_pos = Point(x=px_port - OPC_ANCHOR_W / 2.0, y=y_tip + (OPC_ANCHOR_W - OPC_ANCHOR_H) / 2.0)
+            flag_pts = [
+                Point(x=x_left, y=y_bot),
+                Point(x=x_left, y=y_shoulder),
+                Point(x=px_port, y=y_tip),
+                Point(x=x_right, y=y_shoulder),
+                Point(x=x_right, y=y_bot),
+            ]
+            box_y1 = y_shoulder + 4.0
+            box_y2 = y_bot - 5.0
+            flag_rect = Rect(x_left, y_tip, x_right, y_bot, opc_symbol.id)
+        else:
+            # is_rot_270 and direction == "out": receives pipe from bottom at flat edge, nose points upward (-Y)
+            y_port = py_port
+            y_top = max(geom.inner_top + 6.0, y_port - OPC_FLAG_WIDTH)
+            y_shoulder = y_top + OPC_NOSE_WIDTH
+            sym_pos = Point(x=px_port - OPC_ANCHOR_W / 2.0, y=y_port - (OPC_ANCHOR_H + OPC_ANCHOR_W) / 2.0)
+            flag_pts = [
+                Point(x=x_left, y=y_port),
+                Point(x=x_left, y=y_shoulder),
+                Point(x=px_port, y=y_top),
+                Point(x=x_right, y=y_shoulder),
+                Point(x=x_right, y=y_port),
+            ]
+            box_y1 = y_shoulder + 4.0
+            box_y2 = y_port - OPC_ANCHOR_W - 4.0
+            flag_rect = Rect(x_left, y_top, x_right, y_port, opc_symbol.id)
+
+        moved_opc = opc_symbol.model_copy(
+            update={
+                "position": sym_pos,
+                "width": OPC_ANCHOR_W,
+                "height": OPC_ANCHOR_H,
+                "label": "",
+                "style": Style(stroke=PURE_BLACK, stroke_width=STROKE_SECONDARY),
+                "metadata": {**opc_symbol.metadata, "embedded_off_page_label": " "},
+            }
+        )
+        if explicit_line1 is not None and explicit_line2 is not None:
+            line1_raw, line2_gps = explicit_line1, explicit_line2
+        else:
+            line1_raw, line2_gps = _resolve_opc_gps_lines(
+                paper_size=paper_size,
+                direction=direction,
+                destination=destination,
+                opc_center=flag_rect.center,
+                drawing_number=drawing_number,
+            )
+            if explicit_line1 is not None:
+                line1_raw = explicit_line1
+            if explicit_line2 is not None:
+                line2_gps = explicit_line2
+
+        avail_text_w = max(48.0, box_y2 - box_y1 - 4.0)
+        line1_fit, fs1 = _fit_single_line(
+            line1_raw, OPC_TOP_FONT_SIZE, avail_text_w, min_font_size=OPC_TOP_MIN_FONT_SIZE
+        )
+        line2_fit, fs2 = _fit_single_line(
+            line2_gps, OPC_GPS_FONT_SIZE, avail_text_w, min_font_size=9.5
+        )
+        mid_box_y = round((box_y1 + box_y2) / 2.0, 4)
+        text_x = round(px_port - 0.325 * fs1, 4)
+        opc_text = TextElement(
+            id=f"{moved_opc.id}__opc_label",
+            position=Point(x=text_x, y=mid_box_y),
+            text=f"{line1_fit}\n{line2_fit}",
+            font_size=fs1,
+            anchor="middle",
+            style=Style(stroke=PURE_BLACK),
+            metadata={
+                "subject_element_id": moved_opc.id,
+                "parent_element_id": moved_opc.id,
+                "annotation_role": "opc_flag_label",
+                "keep_duplicate": True,
+                "rotation": -90.0,
+                "line_font_sizes": [fs1, fs2],
+                "monospace_lines": [1],
+            },
+        )
+    elif is_rot_180:
+        # Reverse horizontal 193 × 38 px flag pointing LEFT (-X)
+        if direction == "in":
+            x_tip = port_point.x if port_point is not None else pos.x
+            y_tip = port_point.y if port_point is not None else pos.y + sh / 2.0
+            x_right = min(geom.inner_right - 6.0, x_tip + OPC_FLAG_WIDTH)
+            x_shoulder = x_tip + OPC_NOSE_WIDTH
+            y_top = y_tip - OPC_FLAG_HEIGHT / 2.0
+            y_bot = y_tip + OPC_FLAG_HEIGHT / 2.0
+            moved_opc = opc_symbol.model_copy(
+                update={
+                    "position": Point(x=x_tip, y=y_tip - OPC_ANCHOR_H / 2.0),
+                    "width": OPC_ANCHOR_W,
+                    "height": OPC_ANCHOR_H,
+                    "label": "",
+                    "style": Style(stroke=PURE_BLACK, stroke_width=STROKE_SECONDARY),
+                    "metadata": {**opc_symbol.metadata, "embedded_off_page_label": " "},
+                }
+            )
+            flag_pts = [
+                Point(x=x_right, y=y_top),
+                Point(x=x_shoulder, y=y_top),
+                Point(x=x_tip, y=y_tip),
+                Point(x=x_shoulder, y=y_bot),
+                Point(x=x_right, y=y_bot),
+            ]
+            box_x1 = x_shoulder + 4.2
+            box_x2 = x_right - 4.8
+            flag_rect = Rect(x_tip, y_top, x_right, y_bot, moved_opc.id)
+        else:
+            x_port = port_point.x if port_point is not None else pos.x + sw
+            y_port = port_point.y if port_point is not None else pos.y + sh / 2.0
+            x_left = max(geom.inner_left + 6.0, x_port - OPC_FLAG_WIDTH)
+            x_shoulder = x_left + OPC_NOSE_WIDTH
+            y_top = y_port - OPC_FLAG_HEIGHT / 2.0
+            y_bot = y_port + OPC_FLAG_HEIGHT / 2.0
+            moved_opc = opc_symbol.model_copy(
+                update={
+                    "position": Point(x=x_port - OPC_ANCHOR_W, y=y_port - OPC_ANCHOR_H / 2.0),
+                    "width": OPC_ANCHOR_W,
+                    "height": OPC_ANCHOR_H,
+                    "label": "",
+                    "style": Style(stroke=PURE_BLACK, stroke_width=STROKE_SECONDARY),
+                    "metadata": {**opc_symbol.metadata, "embedded_off_page_label": " "},
+                }
+            )
+            flag_pts = [
+                Point(x=x_port, y=y_top),
+                Point(x=x_shoulder, y=y_top),
+                Point(x=x_left, y=y_port),
+                Point(x=x_shoulder, y=y_bot),
+                Point(x=x_port, y=y_bot),
+            ]
+            box_x1 = x_shoulder + 4.2
+            box_x2 = x_port - OPC_ANCHOR_W - 4.0
+            flag_rect = Rect(x_left, y_top, x_port, y_bot, moved_opc.id)
+
+        if explicit_line1 is not None and explicit_line2 is not None:
+            line1_raw, line2_gps = explicit_line1, explicit_line2
+        else:
+            line1_raw, line2_gps = _resolve_opc_gps_lines(
+                paper_size=paper_size,
+                direction=direction,
+                destination=destination,
+                opc_center=flag_rect.center,
+                drawing_number=drawing_number,
+            )
+            if explicit_line1 is not None:
+                line1_raw = explicit_line1
+            if explicit_line2 is not None:
+                line2_gps = explicit_line2
+        avail_text_w = max(48.0, box_x2 - box_x1 - 2.4)
+        line1_fit, fs1 = _fit_single_line(
+            line1_raw, OPC_TOP_FONT_SIZE, avail_text_w, min_font_size=OPC_TOP_MIN_FONT_SIZE
+        )
+        line2_fit, fs2 = _fit_single_line(
+            line2_gps, OPC_GPS_FONT_SIZE, avail_text_w, min_font_size=9.5
+        )
+        block_h = fs1 * 2.65
+        text_y = round(y_top + (OPC_FLAG_HEIGHT - block_h) / 2.0 + fs1, 4)
+        opc_text = TextElement(
+            id=f"{moved_opc.id}__opc_label",
+            position=Point(x=round((box_x1 + box_x2) / 2.0, 4), y=text_y),
+            text=f"{line1_fit}\n{line2_fit}",
+            font_size=fs1,
+            anchor="middle",
+            style=Style(stroke=PURE_BLACK),
+            metadata={
+                "subject_element_id": moved_opc.id,
+                "parent_element_id": moved_opc.id,
+                "annotation_role": "opc_flag_label",
+                "keep_duplicate": True,
+                "line_font_sizes": [fs1, fs2],
+                "monospace_lines": [1],
+            },
+        )
+    else:
+        # Standard 0 deg horizontal 193 × 38 px flag pointing RIGHT (+X)
+        if direction == "in":
+            x_tip = port_point.x if port_point is not None else pos.x + sw
+            y_tip = port_point.y if port_point is not None else pos.y + sh / 2.0
+            x_left = max(geom.inner_left + 6.0, x_tip - OPC_FLAG_WIDTH)
+            x_shoulder = x_tip - OPC_NOSE_WIDTH
+            y_top = y_tip - OPC_FLAG_HEIGHT / 2.0
+            y_bot = y_tip + OPC_FLAG_HEIGHT / 2.0
+
+            moved_opc = opc_symbol.model_copy(
+                update={
+                    "position": Point(x=x_tip - OPC_ANCHOR_W, y=y_tip - OPC_ANCHOR_H / 2.0),
+                    "width": OPC_ANCHOR_W,
+                    "height": OPC_ANCHOR_H,
+                    "label": "",
+                    "style": Style(stroke=PURE_BLACK, stroke_width=STROKE_SECONDARY),
+                    "metadata": {**opc_symbol.metadata, "embedded_off_page_label": " "},
+                }
+            )
+            flag_pts = [
+                Point(x=x_left, y=y_top),
+                Point(x=x_shoulder, y=y_top),
+                Point(x=x_tip, y=y_tip),
+                Point(x=x_shoulder, y=y_bot),
+                Point(x=x_left, y=y_bot),
+            ]
+            box_x1 = x_left + 4.8
+            box_x2 = x_shoulder - 4.2
+            flag_rect = Rect(x_left, y_top, x_tip, y_bot, moved_opc.id)
+        else:
+            x_port = port_point.x if port_point is not None else pos.x
+            y_port = port_point.y if port_point is not None else pos.y + sh / 2.0
+            x_right = min(geom.inner_right - 6.0, x_port + OPC_FLAG_WIDTH)
+            x_shoulder = x_right - OPC_NOSE_WIDTH
+            y_top = y_port - OPC_FLAG_HEIGHT / 2.0
+            y_bot = y_port + OPC_FLAG_HEIGHT / 2.0
+
+            moved_opc = opc_symbol.model_copy(
+                update={
+                    "position": Point(x=x_port, y=y_port - OPC_ANCHOR_H / 2.0),
+                    "width": OPC_ANCHOR_W,
+                    "height": OPC_ANCHOR_H,
+                    "label": "",
+                    "style": Style(stroke=PURE_BLACK, stroke_width=STROKE_SECONDARY),
+                    "metadata": {**opc_symbol.metadata, "embedded_off_page_label": " "},
+                }
+            )
+            flag_pts = [
+                Point(x=x_port, y=y_top),
+                Point(x=x_shoulder, y=y_top),
+                Point(x=x_right, y=y_port),
+                Point(x=x_shoulder, y=y_bot),
+                Point(x=x_port, y=y_bot),
+            ]
+            box_x1 = x_port + OPC_ANCHOR_W + 4.0
+            box_x2 = x_shoulder - 4.2
+            flag_rect = Rect(x_port, y_top, x_right, y_bot, moved_opc.id)
+
+        if explicit_line1 is not None and explicit_line2 is not None:
+            line1_raw, line2_gps = explicit_line1, explicit_line2
+        else:
+            line1_raw, line2_gps = _resolve_opc_gps_lines(
+                paper_size=paper_size,
+                direction=direction,
+                destination=destination,
+                opc_center=flag_rect.center,
+                drawing_number=drawing_number,
+            )
+            if explicit_line1 is not None:
+                line1_raw = explicit_line1
+            if explicit_line2 is not None:
+                line2_gps = explicit_line2
+
+        avail_text_w = max(48.0, box_x2 - box_x1 - 2.4)
+        line1_fit, fs1 = _fit_single_line(
+            line1_raw, OPC_TOP_FONT_SIZE, avail_text_w, min_font_size=OPC_TOP_MIN_FONT_SIZE
+        )
+        line2_fit, fs2 = _fit_single_line(
+            line2_gps, OPC_GPS_FONT_SIZE, avail_text_w, min_font_size=9.5
+        )
+        block_h = fs1 * 2.65
+        text_y = round(y_top + (OPC_FLAG_HEIGHT - block_h) / 2.0 + fs1, 4)
+        opc_text = TextElement(
+            id=f"{moved_opc.id}__opc_label",
+            position=Point(x=round((box_x1 + box_x2) / 2.0, 4), y=text_y),
+            text=f"{line1_fit}\n{line2_fit}",
+            font_size=fs1,
+            anchor="middle",
+            style=Style(stroke=PURE_BLACK),
+            metadata={
+                "subject_element_id": moved_opc.id,
+                "parent_element_id": moved_opc.id,
+                "annotation_role": "opc_flag_label",
+                "keep_duplicate": True,
+                "line_font_sizes": [fs1, fs2],
+                "monospace_lines": [1],
+            },
+        )
+
+    flag_poly = PolylineElement(
+        id=f"{moved_opc.id}__opc_flag",
+        points=flag_pts,
+        closed=True,
+        style=Style(
+            stroke=PURE_BLACK,
+            fill=PURE_WHITE,
+            stroke_width=STROKE_SECONDARY,
+        ),
+        metadata={
+            "annotation_role": "opc_flag_frame",
+            "subject_element_id": moved_opc.id,
+        },
+    )
+    return moved_opc, flag_poly, opc_text, flag_rect
+
+
+def compose_dttn_intra_sheet_continuation_pair(
+    *,
+    paper_size: str,
+    connector: ConnectorElement,
+    source_point: Point,
+    target_point: Point,
+    upper_label: str = "接本图下层",
+    lower_label: str = "自本图上层",
+    stub_length: float = INTRA_CONTINUATION_STUB_PX,
+    out_dy: float = 0.0,
+    in_dy: float = 0.0,
+    target_system_id: str | None = None,
+) -> tuple[
+    SymbolElement,
+    SymbolElement,
+    ConnectorElement,
+    ConnectorElement,
+    list[PolylineElement],
+    list[TextElement],
+    Rect,
+    Rect,
+]:
+    """Replace an inter-tier 3800px return pipe with paired intra-sheet zone continuation flags.
+
+    Dynamically computes exact post-scaling reverse zone grid coordinates (e.g. ``/本图.15E``
+    and ``/本图.2K``) for both flags so upper and lower process spines stay crisp and clean.
+    """
+
+    assert connector.source is not None and connector.target is not None
+    p_out_port = Point(
+        x=source_point.x + stub_length,
+        y=source_point.y if abs(out_dy) <= 1e-9 else source_point.y + out_dy,
+    )
+    p_in_tip = Point(
+        x=target_point.x - stub_length,
+        y=target_point.y if abs(in_dy) <= 1e-9 else target_point.y + in_dy,
+    )
+
+    out_center = Point(x=p_out_port.x + OPC_FLAG_WIDTH / 2.0, y=p_out_port.y)
+    in_center = Point(x=p_in_tip.x - OPC_FLAG_WIDTH / 2.0, y=p_in_tip.y)
+    out_zone = dttn_zone_for_point(paper_size, out_center.x, out_center.y)
+    in_zone = dttn_zone_for_point(paper_size, in_center.x, in_center.y)
+
+    out_seed = SymbolElement(
+        id=f"{connector.id}__intra_out",
+        symbol_key="off_page_connector_out",
+        position=Point(x=p_out_port.x, y=p_out_port.y - OPC_FLAG_HEIGHT / 2.0),
+        width=OPC_OUT_ANCHOR_WIDTH,
+        height=OPC_FLAG_HEIGHT,
+        name=upper_label,
+        label="",
+        layer_id=connector.layer_id,
+        system_id=connector.system_id,
+        style=Style(stroke=PURE_BLACK, stroke_width=STROKE_SECONDARY),
+        metadata={
+            "annotation_role": "intra_sheet_opc",
+            "intra_sheet_peer_zone": in_zone,
+            "intra_sheet_continuation": True,
+        },
+    )
+    in_seed = SymbolElement(
+        id=f"{connector.id}__intra_in",
+        symbol_key="off_page_connector_in",
+        position=Point(
+            x=p_in_tip.x - OPC_NOSE_WIDTH,
+            y=p_in_tip.y - OPC_FLAG_HEIGHT / 2.0,
+        ),
+        width=OPC_NOSE_WIDTH,
+        height=OPC_FLAG_HEIGHT,
+        name=lower_label,
+        label="",
+        layer_id=connector.layer_id,
+        system_id=target_system_id or connector.system_id,
+        style=Style(stroke=PURE_BLACK, stroke_width=STROKE_SECONDARY),
+        metadata={
+            "annotation_role": "intra_sheet_opc",
+            "intra_sheet_peer_zone": out_zone,
+            "intra_sheet_continuation": True,
+        },
+    )
+
+    out_opc, out_poly, out_text, out_rect = compose_dttn_narrow_opc_flag(
+        out_seed,
+        paper_size=paper_size,
+        direction="out",
+        explicit_line1=upper_label,
+        explicit_line2=f"/本图.{in_zone}",
+        port_point=p_out_port,
+    )
+    in_opc, in_poly, in_text, in_rect = compose_dttn_narrow_opc_flag(
+        in_seed,
+        paper_size=paper_size,
+        direction="in",
+        explicit_line1=lower_label,
+        explicit_line2=f"/本图.{out_zone}",
+        port_point=p_in_tip,
+    )
+
+    if abs(out_dy) <= 1e-6:
+        upper_pts = [source_point, p_out_port]
+    else:
+        mid_ox = source_point.x + stub_length * 0.5
+        upper_pts = [
+            source_point,
+            Point(x=mid_ox, y=source_point.y),
+            Point(x=mid_ox, y=p_out_port.y),
+            p_out_port,
+        ]
+
+    if abs(in_dy) <= 1e-6:
+        lower_pts = [p_in_tip, target_point]
+    else:
+        mid_ix = target_point.x - stub_length * 0.5
+        lower_pts = [
+            p_in_tip,
+            Point(x=mid_ix, y=p_in_tip.y),
+            Point(x=mid_ix, y=target_point.y),
+            target_point,
+        ]
+
+    base_meta = {
+        **connector.metadata,
+        "intra_sheet_continuation": True,
+        "intra_sheet_out_zone": out_zone,
+        "intra_sheet_in_zone": in_zone,
+    }
+    upper_conn = connector.model_copy(
+        update={
+            "points": upper_pts,
+            "source": connector.source.model_copy(update={"point": upper_pts[0]}),
+            "target": ConnectorEndpoint(
+                element_id=out_opc.id, port_id="process", point=upper_pts[-1]
+            ),
+            "metadata": {**base_meta, "intra_sheet_role": "upper_exit"},
+        }
+    )
+    lower_conn = connector.model_copy(
+        update={
+            "id": f"{connector.id}__cont_in",
+            "system_id": target_system_id or connector.system_id,
+            "points": lower_pts,
+            "source": ConnectorEndpoint(
+                element_id=in_opc.id, port_id="process", point=lower_pts[0]
+            ),
+            "target": connector.target.model_copy(update={"point": lower_pts[-1]}),
+            "metadata": {
+                **base_meta,
+                "intra_sheet_role": "lower_entry",
+                "intra_sheet_parent_connector_id": connector.id,
+            },
+        }
+    )
+    return (
+        out_opc,
+        in_opc,
+        upper_conn,
+        lower_conn,
+        [out_poly, in_poly],
+        [out_text, in_text],
+        out_rect,
+        in_rect,
+    )
+
+
+_CAVITY_EXCLUDED_KEY_TOKENS = (
+    "valve",
+    "pump",
+    "compressor",
+    "blower",
+    "fan",
+    "tee",
+    "opc",
+    "off_page",
+    "reducer",
+    "flange",
+    "orifice",
+    "flame",
+    "rupture",
+    "sight",
+    "funnel",
+    "trap_steam",
+    "indicator",
+    "transmitter",
+    "controller",
+    "sensor",
+)
+
+
+def _extract_symbol_interior_obstacles(
+    symbol: SymbolElement,
+    definition: Any,
+) -> tuple[list[tuple[Point, Point]], list[Rect]]:
+    """Extract scaled internal stroke segments and sub-boxes inside a symbol's shell."""
+
+    sx = symbol.width / definition.width
+    sy = symbol.height / definition.height
+    w_s = symbol.width
+    h_s = symbol.height
+    edge_x = w_s * 0.16
+    edge_y = h_s * 0.15
+
+    segments: list[tuple[Point, Point]] = []
+    boxes: list[Rect] = []
+
+    def _is_perimeter_stub(x1: float, y1: float, x2: float, y2: float) -> bool:
+        if max(x1, x2) <= edge_x or min(x1, x2) >= w_s - edge_x:
+            return True
+        if max(y1, y2) <= edge_y or min(y1, y2) >= h_s - edge_y:
+            return True
+        return False
+
+    for shape in definition.shapes:
+        kind = shape.get("type")
+        if kind == "line":
+            x1 = float(shape["x1"]) * sx
+            y1 = float(shape["y1"]) * sy
+            x2 = float(shape["x2"]) * sx
+            y2 = float(shape["y2"]) * sy
+            if _is_perimeter_stub(x1, y1, x2, y2):
+                continue
+            segments.append((Point(x=x1, y=y1), Point(x=x2, y=y2)))
+        elif kind == "polyline":
+            pts = [(float(p[0]) * sx, float(p[1]) * sy) for p in shape.get("points", ())]
+            if len(pts) < 2:
+                continue
+            closed = bool(shape.get("closed")) or (
+                len(pts) >= 3 and hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) <= 1e-2
+            )
+            span_w = max(p[0] for p in pts) - min(p[0] for p in pts)
+            span_h = max(p[1] for p in pts) - min(p[1] for p in pts)
+            # Outer vessel boundary or inner full-bed liner (>= 56% width & >= 48% height)
+            if closed and span_w >= 0.56 * w_s and span_h >= 0.48 * h_s:
+                continue
+            iter_pts = [*pts, pts[0]] if closed else pts
+            for (x1, y1), (x2, y2) in zip(iter_pts, iter_pts[1:], strict=False):
+                if _is_perimeter_stub(x1, y1, x2, y2):
+                    continue
+                segments.append((Point(x=x1, y=y1), Point(x=x2, y=y2)))
+        elif kind == "circle":
+            cx = float(shape["cx"]) * sx
+            cy = float(shape["cy"]) * sy
+            rx = float(shape["r"]) * sx
+            ry = float(shape["r"]) * sy
+            if 2.0 * rx >= 0.68 * w_s and 2.0 * ry >= 0.62 * h_s:
+                continue
+            boxes.append(Rect(cx - rx, cy - ry, cx + rx, cy + ry))
+        elif kind == "rect":
+            rx1 = float(shape["x"]) * sx
+            ry1 = float(shape["y"]) * sy
+            rw = float(shape["width"]) * sx
+            rh = float(shape["height"]) * sy
+            if rw >= 0.68 * w_s and rh >= 0.62 * h_s:
+                continue
+            if _is_perimeter_stub(rx1, ry1, rx1 + rw, ry1 + rh):
+                continue
+            boxes.append(Rect(rx1, ry1, rx1 + rw, ry1 + rh))
+    return segments, boxes
+
+
+def resolve_symbol_cavity_label(
+    symbol: SymbolElement,
+    definition: Any,
+    tag: str,
+    name: str = "",
+) -> tuple[dict[str, Any] | None, str]:
+    """Place short equipment tag (or ``tag\\nshort_name``) centered inside a vessel's clear white cavity.
+
+    Dynamically inspects ``definition.shapes`` and ``_box_fits_symbol_contour`` so internal
+    coils, packing zig-zags, agitator shafts, or curved domes are never collided with or pierced.
+    Returns ``(cavity_metadata_dict_or_None, remaining_external_caption_text)``.
+    """
+
+    clean_tag = tag.strip()
+    clean_name = name.strip()
+    if not clean_tag or len(clean_tag) > 12:
+        return None, ""
+    key_lower = symbol.symbol_key.casefold()
+    if any(tok in key_lower for tok in _CAVITY_EXCLUDED_KEY_TOKENS):
+        return None, ""
+    if symbol.width < 68.0 or symbol.height < 52.0:
+        return None, ""
+    norm_rot = float(symbol.rotation) % 360.0
+    if not (norm_rot < 1e-3 or abs(norm_rot - 180.0) < 1e-3 or abs(norm_rot - 360.0) < 1e-3):
+        return None, ""
+    if any(shape.get("type") == "text" for shape in definition.shapes):
+        return None, ""
+
+    sx = symbol.width / definition.width
+    sy = symbol.height / definition.height
+    fscale = min(sx, sy)
+    if fscale <= 1e-4:
+        return None, ""
+
+    int_segments, int_boxes = _extract_symbol_interior_obstacles(symbol, definition)
+    world_fs = round(min(12.8, max(9.8, min(symbol.width, symbol.height) * 0.132)), 2)
+    local_fs = round(world_fs / fscale, 3)
+
+    def _cavity_box_is_clean(
+        cand_lines: list[str], y_frac: float, pad_px: float
+    ) -> tuple[float, float] | None:
+        cx_s = symbol.width * 0.5
+        block_lines = len(cand_lines)
+        # Baseline y of first line so visual ink box is vertically centered at symbol.height * y_frac
+        cy_target = symbol.height * y_frac
+        baseline_s = cy_target - ((block_lines - 1) * world_fs * 1.25 - world_fs * 0.64) * 0.5
+        gx1, gy1, gx2, gy2 = _glyph_ink_box(
+            cx_s,
+            baseline_s,
+            "\n".join(cand_lines),
+            world_fs,
+            "middle",
+        )
+        padded = (gx1 - pad_px, gy1 - pad_px, gx2 + pad_px, gy2 + pad_px)
+        if (
+            padded[0] < symbol.width * 0.11
+            or padded[2] > symbol.width * 0.89
+            or padded[1] < symbol.height * 0.13
+            or padded[3] > symbol.height * 0.87
+        ):
+            return None
+        if not _box_fits_symbol_contour(padded, symbol, definition, tolerance=0.5):
+            return None
+        probe_rect = Rect(padded[0], padded[1], padded[2], padded[3])
+        if any(_rects_overlap(probe_rect, obox) for obox in int_boxes):
+            return None
+        if any(_segment_intersects_rect(p1, p2, probe_rect) for p1, p2 in int_segments):
+            return None
+        return (round(definition.width * 0.5, 4), round(baseline_s / sy, 4))
+
+    has_distinct_name = bool(clean_name and clean_name.casefold() != clean_tag.casefold())
+    y_candidates = (0.50, 0.57, 0.43, 0.63, 0.37)
+
+    # 1. Try 2-line (tag + short name) inside generous large cavities
+    if (
+        has_distinct_name
+        and len(clean_name) <= 5
+        and symbol.width >= 108.0
+        and symbol.height >= 80.0
+    ):
+        for yf in y_candidates:
+            hit2 = _cavity_box_is_clean([clean_tag, clean_name], yf, pad_px=4.8)
+            if hit2 is not None:
+                return (
+                    {
+                        "lines": [clean_tag, clean_name],
+                        "x": hit2[0],
+                        "y": hit2[1],
+                        "font_size": local_fs,
+                        "anchor": "middle",
+                        "halo": True,
+                        "font_weight": "600",
+                    },
+                    "",
+                )
+
+    # 2. Try 1-line centered equipment tag inside white cavity (frees external space for compact name only)
+    for yf in y_candidates:
+        hit1 = _cavity_box_is_clean([clean_tag], yf, pad_px=4.5)
+        if hit1 is not None:
+            return (
+                {
+                    "lines": [clean_tag],
+                    "x": hit1[0],
+                    "y": hit1[1],
+                    "font_size": local_fs,
+                    "anchor": "middle",
+                    "halo": True,
+                    "font_weight": "600",
+                    "centered_mid": abs(yf - 0.50) <= 0.04,
+                },
+                clean_name if has_distinct_name else "",
+            )
+
+    return None, ""
+
+
+# --------------------------------------------------------------------------- #
+# Design-Institute P&ID Micro-Primitives (Flange ||, Reducer, FO/FC, H/L, Interlock)
+# --------------------------------------------------------------------------- #
+
+
+def compose_dttn_nozzle_flange_pair(
+    element_id_prefix: str,
+    nozzle_point: Point,
+    outward_normal: tuple[float, float],
+    *,
+    span_mm: float = NOZZLE_FLANGE_SPAN_MM,
+    gap_mm: float = NOZZLE_FLANGE_GAP_MM,
+    offset_px: float = 5.2,
+    stroke_width: float = STROKE_THIN_FRAME,
+) -> list[LineElement]:
+    """Draw paired perpendicular nozzle flange ticks ``||`` (6 mm span, 1.8 mm gap, 0.95 px stroke)."""
+
+    nx, ny = outward_normal
+    norm_len = hypot(nx, ny)
+    if norm_len <= 1e-6:
+        return []
+    ux, uy = nx / norm_len, ny / norm_len
+    px, py = -uy, ux
+    half_span = (span_mm * MM_TO_PX) * 0.5
+    gap_px = gap_mm * MM_TO_PX
+
+    bars: list[LineElement] = []
+    for bar_idx, dist in enumerate((offset_px, offset_px + gap_px), start=1):
+        cx = nozzle_point.x + ux * dist
+        cy = nozzle_point.y + uy * dist
+        bars.append(
+            LineElement(
+                id=f"{element_id_prefix}__flange_{bar_idx}",
+                start=Point(x=round(cx - px * half_span, 4), y=round(cy - py * half_span, 4)),
+                end=Point(x=round(cx + px * half_span, 4), y=round(cy + py * half_span, 4)),
+                style=Style(stroke=PURE_BLACK, stroke_width=stroke_width),
+                metadata={"annotation_role": "nozzle_flange"},
+            )
+        )
+    return bars
+
+
+def attach_dttn_nozzle_flanges(
+    document: Document,
+    *,
+    registry: SymbolRegistry | None = None,
+    symbol_ids: Sequence[str] | None = None,
+    span_mm: float = NOZZLE_FLANGE_SPAN_MM,
+    gap_mm: float = NOZZLE_FLANGE_GAP_MM,
+) -> Document:
+    """Attach paired ``||`` nozzle flanges onto major vessel/equipment nozzles in a Document."""
+
+    sym_reg = registry or _get_cached_symbol_registry()
+    allowed = set(symbol_ids) if symbol_ids is not None else None
+    sym_map: dict[str, SymbolElement] = {}
+    for el in document.elements:
+        if isinstance(el, SymbolElement):
+            if allowed is not None and el.id not in allowed:
+                continue
+            key_l = el.symbol_key.casefold()
+            if any(
+                t in key_l
+                for t in ("valve", "tee", "off_page", "opc", "indicator", "transmitter", "controller")
+            ):
+                continue
+            if el.width >= 56.0 and el.height >= 44.0:
+                sym_map[el.id] = el
+
+    existing_ids = {el.id for el in document.elements}
+    added: list[Element] = []
+    min_leg = 5.2 + gap_mm * MM_TO_PX + 7.5
+
+    for el in document.elements:
+        if not isinstance(el, ConnectorElement) or bool(el.style.dash) or len(el.points) < 2:
+            continue
+        if str(el.metadata.get("line_service_tier", "")).lower() == "instrument":
+            continue
+        endpoints = (
+            ("src", el.source, el.points[0], el.points[1]),
+            ("tgt", el.target, el.points[-1], el.points[-2]),
+        )
+        for tag_ep, ep, p_port, p_adj in endpoints:
+            if ep is None or not ep.element_id or not ep.port_id or ep.element_id not in sym_map:
+                continue
+            seg_len = hypot(p_adj.x - p_port.x, p_adj.y - p_port.y)
+            if seg_len < min_leg:
+                continue
+            host_sym = sym_map[ep.element_id]
+            normal = port_outward_normal(host_sym, ep.port_id, sym_reg)
+            if normal is None:
+                normal = ((p_adj.x - p_port.x) / seg_len, (p_adj.y - p_port.y) / seg_len)
+            prefix = f"{el.id}_{tag_ep}"
+            if f"{prefix}__flange_1" in existing_ids:
+                continue
+            bars = compose_dttn_nozzle_flange_pair(
+                prefix, p_port, normal, span_mm=span_mm, gap_mm=gap_mm
+            )
+            for bar in bars:
+                existing_ids.add(bar.id)
+                added.append(bar)
+
+    if not added:
+        return document
+    return document.model_copy(update={"elements": [*document.elements, *added]})
+
+
+def compose_dttn_concentric_reducer(
+    element_id_prefix: str,
+    center: Point,
+    *,
+    direction: Literal["right", "left", "down", "up"] = "right",
+    size_label: str = "65×50",
+    length_mm: float = REDUCER_SIZE_MM,
+    large_end_mm: float = REDUCER_SIZE_MM,
+    small_end_mm: float = 3.2,
+    font_size: float = 9.6,
+) -> list[Element]:
+    """Build a 6×6 mm white-filled concentric reducer trapezoid + pipe size transition callout."""
+
+    half_len = (length_mm * MM_TO_PX) * 0.5
+    half_large = (large_end_mm * MM_TO_PX) * 0.5
+    half_small = (small_end_mm * MM_TO_PX) * 0.5
+    cx, cy = center.x, center.y
+
+    if direction == "right":
+        pts = [
+            Point(x=round(cx - half_len, 4), y=round(cy - half_large, 4)),
+            Point(x=round(cx + half_len, 4), y=round(cy - half_small, 4)),
+            Point(x=round(cx + half_len, 4), y=round(cy + half_small, 4)),
+            Point(x=round(cx - half_len, 4), y=round(cy + half_large, 4)),
+        ]
+        lbl_pos = Point(x=round(cx, 4), y=round(cy - half_large - 5.5, 4))
+        lbl_rot: float | None = None
+        lbl_anchor: Literal["start", "middle", "end"] = "middle"
+    elif direction == "left":
+        pts = [
+            Point(x=round(cx + half_len, 4), y=round(cy - half_large, 4)),
+            Point(x=round(cx - half_len, 4), y=round(cy - half_small, 4)),
+            Point(x=round(cx - half_len, 4), y=round(cy + half_small, 4)),
+            Point(x=round(cx + half_len, 4), y=round(cy + half_large, 4)),
+        ]
+        lbl_pos = Point(x=round(cx, 4), y=round(cy - half_large - 5.5, 4))
+        lbl_rot = None
+        lbl_anchor = "middle"
+    elif direction == "down":
+        pts = [
+            Point(x=round(cx - half_large, 4), y=round(cy - half_len, 4)),
+            Point(x=round(cx + half_large, 4), y=round(cy - half_len, 4)),
+            Point(x=round(cx + half_small, 4), y=round(cy + half_len, 4)),
+            Point(x=round(cx - half_small, 4), y=round(cy + half_len, 4)),
+        ]
+        lbl_pos = Point(x=round(cx + half_large + 5.5, 4), y=round(cy + font_size * 0.35, 4))
+        lbl_rot = None
+        lbl_anchor = "start"
+    else:
+        pts = [
+            Point(x=round(cx - half_large, 4), y=round(cy + half_len, 4)),
+            Point(x=round(cx + half_large, 4), y=round(cy + half_len, 4)),
+            Point(x=round(cx + half_small, 4), y=round(cy - half_len, 4)),
+            Point(x=round(cx - half_small, 4), y=round(cy - half_len, 4)),
+        ]
+        lbl_pos = Point(x=round(cx + half_large + 5.5, 4), y=round(cy + font_size * 0.35, 4))
+        lbl_rot = None
+        lbl_anchor = "start"
+
+    trapezoid = PolylineElement(
+        id=f"{element_id_prefix}__reducer_body",
+        points=pts,
+        closed=True,
+        style=Style(stroke=PURE_BLACK, fill=PURE_WHITE, stroke_width=STROKE_SECONDARY),
+        metadata={"annotation_role": "concentric_reducer"},
+    )
+    elements: list[Element] = [trapezoid]
+    clean_lbl = _sanitize_engineering_text(size_label)
+    if clean_lbl:
+        meta: dict[str, Any] = {
+            "annotation_role": "reducer_label",
+            "halo": True,
+            "keep_duplicate": True,
+        }
+        if lbl_rot is not None:
+            meta["rotation"] = lbl_rot
+        elements.append(
+            TextElement(
+                id=f"{element_id_prefix}__reducer_label",
+                position=lbl_pos,
+                text=clean_lbl,
+                font_size=font_size,
+                anchor=lbl_anchor,
+                style=Style(stroke=PURE_BLACK),
+                metadata=meta,
+            )
+        )
+    return elements
+
+
+def attach_dttn_concentric_reducer(
+    document: Document,
+    connector_id: str,
+    *,
+    size_label: str = "65×50",
+    fraction: float = 0.5,
+    narrowing: bool = True,
+) -> Document:
+    """Place a concentric reducer trapezoid + callout cleanly along a Document connector."""
+
+    conn = next(
+        (
+            el
+            for el in document.elements
+            if isinstance(el, ConnectorElement)
+            and (el.id == connector_id or el.metadata.get("engineering_id") == connector_id)
+        ),
+        None,
+    )
+    if conn is None or len(conn.points) < 2:
+        raise ValueError(f"connector not found for reducer placement: {connector_id}")
+
+    segs = sorted(
+        zip(conn.points, conn.points[1:], strict=False),
+        key=lambda pair: -hypot(pair[1].x - pair[0].x, pair[1].y - pair[0].y),
+    )
+    p1, p2 = segs[0]
+    cx = p1.x + (p2.x - p1.x) * fraction
+    cy = p1.y + (p2.y - p1.y) * fraction
+    if abs(p1.y - p2.y) <= 1e-6:
+        going_right = (p2.x >= p1.x) if conn.flow_direction != "reverse" else (p1.x > p2.x)
+        if not narrowing:
+            going_right = not going_right
+        direction: Literal["right", "left", "down", "up"] = "right" if going_right else "left"
+    else:
+        going_down = (p2.y >= p1.y) if conn.flow_direction != "reverse" else (p1.y > p2.y)
+        if not narrowing:
+            going_down = not going_down
+        direction = "down" if going_down else "up"
+
+    raw_els = compose_dttn_concentric_reducer(
+        f"{conn.id}_red",
+        Point(x=cx, y=cy),
+        direction=direction,
+        size_label=size_label,
+    )
+    # Nudge label if needed so it never collides with existing texts, symbols, or pipes
+    obs_grid = _SpatialRectGrid()
+    seg_grid = _ConnectorSegmentGrid()
+    for existing in document.elements:
+        sb = symbol_bounds(existing)
+        if sb is not None:
+            obs_grid.add(sb.expanded(2.5))
+        elif isinstance(existing, TextElement) and existing.text.strip():
+            obs_grid.add(text_bounds(existing).expanded(2.5))
+        elif isinstance(existing, ConnectorElement):
+            seg_grid.add_connector(existing)
+
+    final_els: list[Element] = []
+    for item in raw_els:
+        if isinstance(item, TextElement):
+            placed_lbl = item
+            for dy in (0.0, -10.0, 26.0, -18.0, 34.0):
+                for dx in (0.0, 18.0, -18.0):
+                    cand = item.model_copy(
+                        update={"position": Point(x=round(item.position.x + dx, 4), y=round(item.position.y + dy, 4))}
+                    )
+                    tb = text_bounds(cand)
+                    if not obs_grid.overlaps_any(tb.expanded(2.2)) and not seg_grid.intersects_rect(tb):
+                        placed_lbl = cand
+                        break
+                else:
+                    continue
+                break
+            final_els.append(placed_lbl)
+        else:
+            final_els.append(item)
+
+    return document.model_copy(
+        update={"elements": [*document.elements, *final_els]}
+    )
+
+
+def compose_dttn_control_valve_fail_badge(
+    element_id_prefix: str,
+    valve_symbol: SymbolElement,
+    fail_mode: Literal["FO", "FC", "FL"] = "FC",
+    *,
+    side: Literal["top_right", "top_left", "bottom_right", "bottom_left"] = "top_right",
+    font_size: float = 8.8,
+) -> list[Element]:
+    """Compose a control-valve fail-position corner badge (``FO`` / ``FC`` / ``FL``) + micro-arrow."""
+
+    v_rect = symbol_bounds(valve_symbol)
+    assert v_rect is not None
+    # Keep text_bounds(badge).expanded(2) strictly > 2.5 px outside symbol_bounds(valve).expanded(2)
+    if side == "top_right":
+        tx = round(v_rect.x2 + 6.5, 4)
+        ty = round(v_rect.y1 - 5.2, 4)
+        anch: Literal["start", "middle", "end"] = "start"
+        ax = round(v_rect.x2 + 3.0, 4)
+    elif side == "top_left":
+        tx = round(v_rect.x1 - 6.5, 4)
+        ty = round(v_rect.y1 - 5.2, 4)
+        anch = "end"
+        ax = round(v_rect.x1 - 3.0, 4)
+    elif side == "bottom_right":
+        tx = round(v_rect.x2 + 6.5, 4)
+        ty = round(v_rect.y2 + font_size + 5.5, 4)
+        anch = "start"
+        ax = round(v_rect.x2 + 3.0, 4)
+    else:
+        tx = round(v_rect.x1 - 6.5, 4)
+        ty = round(v_rect.y2 + font_size + 5.5, 4)
+        anch = "end"
+        ax = round(v_rect.x1 - 3.0, 4)
+
+    ay_mid = ty - font_size * 0.36
+    points_up = fail_mode == "FO"
+    stem = LineElement(
+        id=f"{element_id_prefix}__fail_stem",
+        start=Point(x=ax, y=round(ay_mid + (4.2 if points_up else -4.2), 4)),
+        end=Point(x=ax, y=round(ay_mid + (-4.2 if points_up else 4.2), 4)),
+        style=Style(stroke=PURE_BLACK, stroke_width=STROKE_FINE),
+        metadata={"annotation_role": "valve_fail_arrow"},
+    )
+    tip_y = round(ay_mid + (-4.6 if points_up else 4.6), 4)
+    base_y = round(ay_mid + (-1.2 if points_up else 1.2), 4)
+    head = PolylineElement(
+        id=f"{element_id_prefix}__fail_head",
+        points=[
+            Point(x=ax, y=tip_y),
+            Point(x=round(ax - 1.9, 4), y=base_y),
+            Point(x=round(ax + 1.9, 4), y=base_y),
+        ],
+        closed=True,
+        style=Style(stroke=PURE_BLACK, fill=PURE_BLACK, stroke_width=STROKE_FINE),
+        metadata={"annotation_role": "valve_fail_arrow"},
+    )
+    badge = TextElement(
+        id=f"{element_id_prefix}__fail_label",
+        position=Point(x=tx, y=ty),
+        text=fail_mode,
+        font_size=font_size,
+        anchor=anch,
+        style=Style(stroke=PURE_BLACK),
+        metadata={
+            "annotation_role": "valve_fail_badge",
+            "halo": True,
+            "keep_duplicate": True,
+            "font_weight": "600",
+        },
+    )
+    return [stem, head, badge]
+
+
+def attach_dttn_valve_fail_badge(
+    document: Document,
+    valve_id: str,
+    fail_mode: Literal["FO", "FC", "FL"] = "FC",
+) -> Document:
+    """Attach a collision-free ``FO``/``FC`` fail-position badge onto a control valve in a Document."""
+
+    valve = next(
+        (
+            el
+            for el in document.elements
+            if isinstance(el, SymbolElement)
+            and (el.id == valve_id or el.metadata.get("engineering_id") == valve_id)
+        ),
+        None,
+    )
+    if valve is None:
+        raise ValueError(f"valve symbol not found: {valve_id}")
+
+    obs_grid = _SpatialRectGrid()
+    seg_grid = _ConnectorSegmentGrid()
+    for existing in document.elements:
+        sb = symbol_bounds(existing)
+        if sb is not None:
+            obs_grid.add(sb.expanded(2.2))
+        elif isinstance(existing, TextElement) and existing.text.strip():
+            obs_grid.add(text_bounds(existing).expanded(2.2))
+        elif isinstance(existing, ConnectorElement):
+            seg_grid.add_connector(existing)
+
+    chosen_els: list[Element] | None = None
+    for side in ("top_right", "top_left", "bottom_right", "bottom_left"):
+        cand_els = compose_dttn_control_valve_fail_badge(
+            valve.id, valve, fail_mode, side=side  # type: ignore[arg-type]
+        )
+        lbl = next(e for e in cand_els if isinstance(e, TextElement))
+        tb = text_bounds(lbl)
+        if not obs_grid.overlaps_any(tb.expanded(2.2)) and not seg_grid.intersects_rect(tb):
+            chosen_els = cand_els
+            break
+    if chosen_els is None:
+        chosen_els = compose_dttn_control_valve_fail_badge(valve.id, valve, fail_mode, side="top_right")
+    return document.model_copy(update={"elements": [*document.elements, *chosen_els]})
+
+
+def compose_dttn_isa_alarm_marker(
+    element_id_prefix: str,
+    instrument_symbol: SymbolElement,
+    alarm_code: Literal["H", "L", "HH", "LL", "HL"] = "H",
+    *,
+    side: Literal["right", "left"] = "right",
+    font_size: float = 8.5,
+) -> list[Element]:
+    """Compose an ISA-5.1 bent-corner alarm micro-arrow + ``H``/``L``/``HH``/``LL`` callout."""
+
+    i_rect = symbol_bounds(instrument_symbol)
+    assert i_rect is not None
+    is_high = not alarm_code.startswith("L")
+    dx_sign = 1.0 if side == "right" else -1.0
+    edge_x = i_rect.x2 if side == "right" else i_rect.x1
+    elbow_x = round(edge_x + dx_sign * 5.2, 4)
+    knee_y = round(i_rect.y1 + 5.0 if is_high else i_rect.y2 - 5.0, 4)
+    tip_y = round(i_rect.y1 - 3.5 if is_high else i_rect.y2 + 3.5, 4)
+
+    bent_arrow = PolylineElement(
+        id=f"{element_id_prefix}__alarm_arrow_{alarm_code}",
+        points=[
+            Point(x=round(edge_x + dx_sign * 1.4, 4), y=knee_y),
+            Point(x=elbow_x, y=knee_y),
+            Point(x=elbow_x, y=tip_y),
+        ],
+        closed=False,
+        style=Style(stroke=PURE_BLACK, stroke_width=STROKE_FINE),
+        metadata={"annotation_role": "isa_alarm_arrow"},
+    )
+    head_base_y = round(tip_y + (2.8 if is_high else -2.8), 4)
+    arrow_head = PolylineElement(
+        id=f"{element_id_prefix}__alarm_head_{alarm_code}",
+        points=[
+            Point(x=elbow_x, y=tip_y),
+            Point(x=round(elbow_x - 1.7, 4), y=head_base_y),
+            Point(x=round(elbow_x + 1.7, 4), y=head_base_y),
+        ],
+        closed=True,
+        style=Style(stroke=PURE_BLACK, fill=PURE_BLACK, stroke_width=STROKE_FINE),
+        metadata={"annotation_role": "isa_alarm_arrow"},
+    )
+    tx = round(edge_x + dx_sign * 8.2, 4)
+    ty = round(i_rect.y1 - 4.8 if is_high else i_rect.y2 + font_size + 4.8, 4)
+    anch: Literal["start", "middle", "end"] = "start" if side == "right" else "end"
+    lbl = TextElement(
+        id=f"{element_id_prefix}__alarm_label_{alarm_code}",
+        position=Point(x=tx, y=ty),
+        text=alarm_code,
+        font_size=font_size,
+        anchor=anch,
+        style=Style(stroke=PURE_BLACK),
+        metadata={
+            "annotation_role": "isa_alarm_label",
+            "halo": True,
+            "keep_duplicate": True,
+            "font_weight": "600",
+        },
+    )
+    return [bent_arrow, arrow_head, lbl]
+
+
+def attach_dttn_isa_alarm_marker(
+    document: Document,
+    instrument_id: str,
+    alarm_code: Literal["H", "L", "HH", "LL", "HL"] = "H",
+) -> Document:
+    """Attach a collision-free ISA alarm bent-corner micro-arrow (``H``/``L``/``HH``) to an instrument."""
+
+    inst = next(
+        (
+            el
+            for el in document.elements
+            if isinstance(el, SymbolElement)
+            and (el.id == instrument_id or el.metadata.get("engineering_id") == instrument_id)
+        ),
+        None,
+    )
+    if inst is None:
+        raise ValueError(f"instrument symbol not found: {instrument_id}")
+
+    obs_grid = _SpatialRectGrid()
+    seg_grid = _ConnectorSegmentGrid()
+    for existing in document.elements:
+        sb = symbol_bounds(existing)
+        if sb is not None:
+            obs_grid.add(sb.expanded(2.2))
+        elif isinstance(existing, TextElement) and existing.text.strip():
+            obs_grid.add(text_bounds(existing).expanded(2.2))
+        elif isinstance(existing, ConnectorElement):
+            seg_grid.add_connector(existing)
+
+    chosen_els: list[Element] | None = None
+    for side in ("right", "left"):
+        cand_els = compose_dttn_isa_alarm_marker(
+            inst.id, inst, alarm_code, side=side  # type: ignore[arg-type]
+        )
+        lbl = next(e for e in cand_els if isinstance(e, TextElement))
+        tb = text_bounds(lbl)
+        if not obs_grid.overlaps_any(tb.expanded(2.2)) and not seg_grid.intersects_rect(tb):
+            chosen_els = cand_els
+            break
+    if chosen_els is None:
+        chosen_els = compose_dttn_isa_alarm_marker(inst.id, inst, alarm_code, side="right")
+    return document.model_copy(update={"elements": [*document.elements, *chosen_els]})
+
+
+def _find_free_interlock_box_position(
+    box_w: float,
+    box_h: float,
+    *,
+    geom: DttnFrameGeometry,
+    right_stack_top: float,
+    obs_grid: _SpatialRectGrid,
+    seg_grid: _ConnectorSegmentGrid,
+    anchor_rect: Rect | None = None,
+) -> Point:
+    """Deterministically find the closest unobstructed white-space slot for an interlock micro-table."""
+
+    min_x = geom.inner_left + 18.0
+    max_x = geom.inner_right - box_w - 18.0
+    min_y = geom.inner_top + 22.0
+    max_y = geom.inner_bottom - box_h - 18.0
+    tb_x1 = geom.inner_right - TITLE_BLOCK_WIDTH - 14.0
+
+    candidates: list[tuple[float, float]] = []
+    if anchor_rect is not None:
+        acx = (anchor_rect.x1 + anchor_rect.x2) * 0.5
+        acy = (anchor_rect.y1 + anchor_rect.y2) * 0.5
+        near_pts: list[tuple[float, float]] = []
+        for dy in (
+            -box_h - 32.0,
+            -box_h - 68.0,
+            -box_h - 112.0,
+            anchor_rect.y2 - acy + 32.0,
+            anchor_rect.y2 - acy + 76.0,
+            anchor_rect.y2 - acy + 124.0,
+            -box_h * 0.5,
+        ):
+            for dx in (
+                -box_w * 0.5,
+                -box_w * 0.25,
+                -box_w * 0.75,
+                28.0,
+                -box_w - 28.0,
+                84.0,
+                -box_w - 84.0,
+                156.0,
+                -box_w - 156.0,
+            ):
+                near_pts.append((acx + dx, acy + dy))
+        near_pts.sort(key=lambda pair: hypot(pair[0] + box_w * 0.5 - acx, pair[1] + box_h * 0.5 - acy))
+        candidates.extend(near_pts)
+    else:
+        acx = (min_x + max_x) * 0.5
+        acy = (min_y + max_y) * 0.5
+
+    # Add systematic grid scan across open sheet corridors & margins
+    step_x = 140.0
+    step_y = 95.0
+    gy = min_y
+    grid_pts: list[tuple[float, float]] = []
+    while gy <= max_y + 1e-3:
+        gx = min_x
+        while gx <= max_x + 1e-3:
+            grid_pts.append((gx, gy))
+            gx += step_x
+        gy += step_y
+    grid_pts.sort(key=lambda pair: hypot(pair[0] + box_w * 0.5 - acx, pair[1] + box_h * 0.5 - acy))
+    candidates.extend(grid_pts)
+
+    for raw_x, raw_y in candidates:
+        cx = round(min(max(raw_x, min_x), max_x), 3)
+        cy = round(min(max(raw_y, min_y), max_y), 3)
+        probe = Rect(cx, cy, cx + box_w, cy + box_h)
+        if probe.x2 > tb_x1 and probe.y2 > right_stack_top - 12.0:
+            continue
+        if obs_grid.overlaps_any(probe.expanded(10.0)):
+            continue
+        if seg_grid.intersects_rect(probe, expand=8.0):
+            continue
+        return Point(x=cx, y=cy)
+
+    return Point(x=round(min_x, 3), y=round(min_y, 3))
+
+
+def compose_dttn_interlock_box(
+    box_id: str,
+    rows: Sequence[tuple[str, str, str] | Mapping[str, str]],
+    *,
+    position: Point | None = None,
+    dcs_symbol: SymbolElement | None = None,
+    document: Document | None = None,
+    paper_size: str | None = None,
+    include_header: bool = True,
+    width: float = INTERLOCK_BOX_WIDTH,
+    row_height: float = INTERLOCK_BOX_ROW_HEIGHT,
+) -> list[Operation]:
+    """Compose an embedded 3-column DTTN interlock action micro-table (227 px × 38 px/row).
+
+    Columns: ``信号 | 动作 | 联锁对象``, drawn with 0.95 px fine grid lines over a clean white
+    backing rectangle, and wired by a 0.76 px fine dashed signal polyline into the target DCS
+    instrument bubble. Automatically locates an unobstructed white-space slot near ``dcs_symbol``
+    when ``position`` is omitted and ``document`` is supplied.
+    """
+
+    normalized_rows: list[tuple[str, str, str]] = []
+    for item in rows:
+        if isinstance(item, Mapping):
+            sig = str(item.get("signal", item.get("信号", ""))).strip()
+            act = str(item.get("action", item.get("动作", ""))).strip()
+            tgt = str(item.get("target", item.get("object", item.get("联锁对象", "")))).strip()
+            normalized_rows.append((sig, act, tgt))
+        else:
+            s0, s1, s2 = item
+            normalized_rows.append((str(s0).strip(), str(s1).strip(), str(s2).strip()))
+
+    if not normalized_rows:
+        normalized_rows = [("PICA-101 HH", "联锁关阀", "XV-101")]
+
+    all_rows: list[tuple[tuple[str, str, str], bool]] = []
+    if include_header:
+        all_rows.append((("信号", "动作", "联锁对象"), True))
+    for r_tuple in normalized_rows:
+        all_rows.append((r_tuple, False))
+
+    total_h = round(len(all_rows) * row_height, 3)
+
+    if position is None:
+        if document is not None:
+            ps = paper_size or str(document.metadata.get("paper_size", "A0"))
+            if ps not in PAPER_SIZES:
+                ps = "A0"
+            geom = dttn_frame_geometry(ps)
+            obs_grid = _SpatialRectGrid()
+            seg_grid = _ConnectorSegmentGrid()
+            for existing in document.elements:
+                if existing.id.startswith(("frame_", "zone_", "center_mark_", "tb_", "title_", "rev_", "countersig_")):
+                    continue
+                sb = symbol_bounds(existing)
+                if sb is not None:
+                    obs_grid.add(sb.expanded(4.0))
+                elif isinstance(existing, TextElement) and existing.text.strip():
+                    obs_grid.add(text_bounds(existing).expanded(3.0))
+                    vb = _visual_text_rect(existing)
+                    if vb != text_bounds(existing):
+                        obs_grid.add(vb.expanded(3.0))
+                elif isinstance(existing, ConnectorElement):
+                    seg_grid.add_connector(existing)
+                elif isinstance(existing, PolylineElement) and existing.metadata.get("annotation_role") == "opc_flag_frame":
+                    pxs = [p.x for p in existing.points]
+                    pys = [p.y for p in existing.points]
+                    obs_grid.add(Rect(min(pxs), min(pys), max(pxs), max(pys)))
+                elif isinstance(existing, RectangleElement) and existing.metadata.get("annotation_role") == "interlock_table":
+                    obs_grid.add(Rect(existing.x, existing.y, existing.x + existing.width, existing.y + existing.height))
+            dcs_rect = symbol_bounds(dcs_symbol) if dcs_symbol is not None else None
+            # Estimate right-stack top from any rev_table_h_0 or title_block_top present in document
+            rev_ys = [
+                el.start.y
+                for el in document.elements
+                if isinstance(el, LineElement) and (el.id == "rev_table_h_0" or el.id == "title_block_top")
+            ]
+            note_ys = [
+                el.position.y - el.font_size
+                for el in document.elements
+                if isinstance(el, TextElement) and el.id.startswith("dttn_general_note_")
+            ]
+            rs_top = min([*rev_ys, *note_ys], default=geom.inner_bottom - TITLE_BLOCK_HEIGHT - 120.0)
+            position = _find_free_interlock_box_position(
+                width,
+                total_h,
+                geom=geom,
+                right_stack_top=rs_top,
+                obs_grid=obs_grid,
+                seg_grid=seg_grid,
+                anchor_rect=dcs_rect,
+            )
+        elif dcs_symbol is not None:
+            position = Point(
+                x=round(max(110.0, dcs_symbol.position.x - width * 0.4), 3),
+                y=round(max(40.0, dcs_symbol.position.y - total_h - 36.0), 3),
+            )
+        else:
+            position = Point(x=140.0, y=80.0)
+
+    x1 = round(position.x, 3)
+    y1 = round(position.y, 3)
+    x2 = round(x1 + width, 3)
+    y2 = round(y1 + total_h, 3)
+
+    # 3 column ratios summing to width (74 : 61 : 92 for 227 px)
+    c1_x = round(x1 + width * (74.0 / 227.0), 3)
+    c2_x = round(x1 + width * (135.0 / 227.0), 3)
+    col_bounds = ((x1, c1_x), (c1_x, c2_x), (c2_x, x2))
+
+    ops: list[Operation] = [
+        AddElementOperation(
+            element=RectangleElement(
+                id=f"dttn_interlock_box_{box_id}",
+                x=x1,
+                y=y1,
+                width=round(width, 3),
+                height=total_h,
+                style=Style(
+                    stroke=PURE_BLACK,
+                    fill=PURE_WHITE,
+                    stroke_width=STROKE_THIN_FRAME,
+                ),
+                metadata={"annotation_role": "interlock_table", "interlock_id": box_id},
+            )
+        ),
+        AddElementOperation(
+            element=_frame_line(
+                f"dttn_interlock_v1_{box_id}",
+                Point(x=c1_x, y=y1),
+                Point(x=c1_x, y=y2),
+                stroke_width=STROKE_THIN_FRAME,
+                role="interlock_table",
+            )
+        ),
+        AddElementOperation(
+            element=_frame_line(
+                f"dttn_interlock_v2_{box_id}",
+                Point(x=c2_x, y=y1),
+                Point(x=c2_x, y=y2),
+                stroke_width=STROKE_THIN_FRAME,
+                role="interlock_table",
+            )
+        ),
+    ]
+
+    for r_idx, (cells_3, is_hdr) in enumerate(all_rows):
+        ry_top = round(y1 + r_idx * row_height, 3)
+        ry_bot = y2 if r_idx == len(all_rows) - 1 else round(ry_top + row_height, 3)
+        if r_idx > 0:
+            ops.append(
+                AddElementOperation(
+                    element=_frame_line(
+                        f"dttn_interlock_h_{box_id}_{r_idx}",
+                        Point(x=x1, y=ry_top),
+                        Point(x=x2, y=ry_top),
+                        stroke_width=STROKE_THIN_FRAME,
+                        role="interlock_table",
+                    )
+                )
+            )
+        rmid_y = (ry_top + ry_bot) * 0.5
+        target_fs = 9.2 if is_hdr else 8.8
+        for c_idx, raw_cell in enumerate(cells_3):
+            clean_cell = _sanitize_engineering_text(_one_line(raw_cell))
+            if not clean_cell:
+                continue
+            cx_l, cx_r = col_bounds[c_idx]
+            avail_cw = max(22.0, (cx_r - cx_l) - 8.0)
+            fitted_cell, used_fs = _fit_single_line(
+                clean_cell, target_fs, avail_cw, min_font_size=7.4
+            )
+            ops.append(
+                AddElementOperation(
+                    element=_frame_text(
+                        f"dttn_interlock_cell_{box_id}_{r_idx}_{c_idx}",
+                        fitted_cell,
+                        Point(x=round((cx_l + cx_r) * 0.5, 4), y=round(rmid_y + used_fs * 0.34, 4)),
+                        font_size=used_fs,
+                        anchor="middle",
+                        font_weight="600" if (is_hdr or c_idx == 0) else None,
+                        role="interlock_table_text",
+                    )
+                )
+            )
+
+    if dcs_symbol is not None:
+        box_rect = Rect(x1, y1, x2, y2, f"dttn_interlock_box_{box_id}")
+        dcs_rect = symbol_bounds(dcs_symbol)
+        if dcs_rect is not None and not _rects_overlap(box_rect, dcs_rect):
+            bcx, bcy = (x1 + x2) * 0.5, (y1 + y2) * 0.5
+            dcx, dcy = (dcs_rect.x1 + dcs_rect.x2) * 0.5, (dcs_rect.y1 + dcs_rect.y2) * 0.5
+            dx = dcx - bcx
+            dy = dcy - bcy
+            if abs(dy) >= abs(dx):
+                p_start = Point(x=round(bcx, 4), y=y2 if dy > 0 else y1)
+                p_end = Point(x=round(dcx, 4), y=dcs_rect.y1 if dy > 0 else dcs_rect.y2)
+                if abs(p_start.x - p_end.x) <= 1.0:
+                    sig_pts = [p_start, p_end]
+                else:
+                    mid_y = round((p_start.y + p_end.y) * 0.5, 4)
+                    sig_pts = [
+                        p_start,
+                        Point(x=p_start.x, y=mid_y),
+                        Point(x=p_end.x, y=mid_y),
+                        p_end,
+                    ]
+            else:
+                p_start = Point(x=x2 if dx > 0 else x1, y=round(bcy, 4))
+                p_end = Point(x=dcs_rect.x1 if dx > 0 else dcs_rect.x2, y=round(dcy, 4))
+                if abs(p_start.y - p_end.y) <= 1.0:
+                    sig_pts = [p_start, p_end]
+                else:
+                    mid_x = round((p_start.x + p_end.x) * 0.5, 4)
+                    sig_pts = [
+                        p_start,
+                        Point(x=mid_x, y=p_start.y),
+                        Point(x=mid_x, y=p_end.y),
+                        p_end,
+                    ]
+            ops.append(
+                AddElementOperation(
+                    element=PolylineElement(
+                        id=f"dttn_interlock_sig_{box_id}",
+                        points=sig_pts,
+                        closed=False,
+                        style=INSTRUMENT_LINE_STYLE,
+                        metadata={
+                            "annotation_role": "interlock_signal_line",
+                            "interlock_id": box_id,
+                            "target_dcs_id": dcs_symbol.id,
+                        },
+                    )
+                )
+            )
+
+    return ops
+
+
+def attach_dttn_interlock_box(
+    document: Document,
+    *,
+    box_id: str,
+    rows: Sequence[tuple[str, str, str] | Mapping[str, str]],
+    dcs_element_id: str | None = None,
+    position: Point | None = None,
+    include_header: bool = True,
+) -> Document:
+    """Attach a 3-column DTTN interlock action micro-table + 0.76 px dashed signal lead onto a Document."""
+
+    dcs_sym: SymbolElement | None = None
+    if dcs_element_id:
+        ref_cf = dcs_element_id.strip().casefold()
+        dcs_sym = next(
+            (
+                el
+                for el in document.elements
+                if isinstance(el, SymbolElement)
+                and (
+                    el.id == dcs_element_id
+                    or str(el.metadata.get("engineering_id", "")).casefold() == ref_cf
+                    or str(el.properties.get("tag", "")).casefold() == ref_cf
+                    or el.label.strip().casefold() == ref_cf
+                    or el.name.strip().casefold() == ref_cf
+                )
+            ),
+            None,
+        )
+    ops = compose_dttn_interlock_box(
+        box_id,
+        rows,
+        position=position,
+        dcs_symbol=dcs_sym,
+        document=document,
+        include_header=include_header,
+    )
+    new_els = [op.element for op in ops if isinstance(op, AddElementOperation)]
+    return document.model_copy(update={"elements": [*document.elements, *new_els]})
 
 
 def _dttn_line_caption_candidates(
@@ -1824,7 +3643,7 @@ def _should_suppress_entity_caption(symbol: SymbolElement, tag: str, name: str) 
         return True
     if isinstance(symbol.metadata.get("isa_bubble"), dict) and symbol.metadata["isa_bubble"].get("func"):
         return True
-    if re.match(r"^(?:JT|OPC)-[0-9a-fA-F]{4,}", tag.strip()):
+    if _JT_OPC_HEX_HEAD_RE.match(tag.strip()):
         return True
     if ".connection_" in tag or ".connection_" in name:
         return True
@@ -1832,14 +3651,60 @@ def _should_suppress_entity_caption(symbol: SymbolElement, tag: str, name: str) 
 
 
 def _build_dttn_framed_sheet(
-    layout: MaterializedLayout, spec: DiagramSpec, request: AgentDrawingRequest
+    layout: MaterializedLayout,
+    spec: DiagramSpec,
+    request: AgentDrawingRequest,
+    *,
+    intra_sheet_continuation: bool | None = None,
+    cavity_tags: bool | None = None,
+    nozzle_flanges: bool | None = None,
 ) -> AgentDrawingSheet:
     assert request.paper_size is not None
     paper_size = request.paper_size
     geom = dttn_frame_geometry(paper_size)
+    sym_reg = _get_cached_symbol_registry()
     nodes = {node.engineering_id: node for node in spec.entities}
     connections = {edge.engineering_id: edge for edge in spec.connections}
     interface_map = {item.entity_id: item for item in request.interfaces}
+
+    # Inspect optional layout/micro directives carried in request.skid_groups
+    opt_intra = intra_sheet_continuation
+    opt_cavity = True if cavity_tags is None else cavity_tags
+    opt_flanges = nozzle_flanges
+    regular_skids: list[Mapping[str, Any]] = []
+    interlock_specs: list[Mapping[str, Any]] = []
+    reducer_specs: list[Mapping[str, Any]] = []
+    valve_fail_specs: dict[str, str] = {}
+    alarm_specs: dict[str, str] = {}
+
+    for entry in request.skid_groups:
+        entry_kind = str(entry.get("kind", "")).strip().lower()
+        if entry_kind == "layout_options":
+            if opt_intra is None and "intra_sheet_continuation" in entry:
+                opt_intra = bool(entry["intra_sheet_continuation"])
+            if cavity_tags is None and "cavity_tags" in entry:
+                opt_cavity = bool(entry["cavity_tags"])
+            if opt_flanges is None and "nozzle_flanges" in entry:
+                opt_flanges = bool(entry["nozzle_flanges"])
+        elif entry_kind == "interlock_box":
+            interlock_specs.append(entry)
+        elif entry_kind == "reducer":
+            reducer_specs.append(entry)
+        elif entry_kind == "valve_fail":
+            vid = str(entry.get("entity_id", entry.get("valve_id", ""))).strip()
+            fmode = str(entry.get("mode", entry.get("fail_mode", "FC"))).strip().upper()
+            if vid and fmode in {"FO", "FC", "FL"}:
+                valve_fail_specs[vid] = fmode
+        elif entry_kind == "isa_alarm":
+            iid = str(entry.get("entity_id", entry.get("instrument_id", ""))).strip()
+            acode = str(entry.get("code", entry.get("alarm_code", "H"))).strip().upper()
+            if iid and acode in {"H", "L", "HH", "LL", "HL"}:
+                alarm_specs[iid] = acode
+        else:
+            regular_skids.append(entry)
+
+    enable_intra_cont = (geom.zones is not None) if opt_intra is None else (opt_intra and geom.zones is not None)
+    enable_flanges = (paper_size in {"A0", "A1"}) if opt_flanges is None else opt_flanges
 
     passthrough_ops: list[Operation] = []
     raw_symbols: list[SymbolElement] = []
@@ -1863,30 +3728,58 @@ def _build_dttn_framed_sheet(
         else:
             passthrough_ops.append(op)
 
-    # 1. Compute raw bounding box & shortest positive connector segment
-    raw_xs: list[float] = []
-    raw_ys: list[float] = []
+    # 1. Compute raw symbol/junction bounding box & pre-detect inter-tier carriage-return pipes
+    sym_xs: list[float] = []
+    sym_ys: list[float] = []
     has_left_opc = False
     has_right_opc = False
     for sym in raw_symbols:
-        raw_xs.extend((sym.position.x, sym.position.x + sym.width))
-        raw_ys.extend((sym.position.y, sym.position.y + sym.height))
+        sym_xs.extend((sym.position.x, sym.position.x + sym.width))
+        sym_ys.extend((sym.position.y, sym.position.y + sym.height))
         if sym.symbol_key == "off_page_connector_in":
             has_left_opc = True
         elif sym.symbol_key == "off_page_connector_out":
             has_right_opc = True
     for junc in raw_junctions:
-        raw_xs.extend((junc.position.x - junc.radius, junc.position.x + junc.radius))
-        raw_ys.extend((junc.position.y - junc.radius, junc.position.y + junc.radius))
+        sym_xs.extend((junc.position.x - junc.radius, junc.position.x + junc.radius))
+        sym_ys.extend((junc.position.y - junc.radius, junc.position.y + junc.radius))
+
+    sym_span_w = max(80.0, max(sym_xs, default=200.0) - min(sym_xs, default=0.0))
+    pre_intra_conn_ids: set[str] = set()
+    if enable_intra_cont:
+        for conn in raw_connectors:
+            if len(conn.points) < 2:
+                continue
+            eng_id = str(conn.metadata.get("engineering_id", ""))
+            edge = connections.get(eng_id)
+            if edge is None:
+                continue
+            if any(
+                nodes[nid].kind == "instrument"
+                for nid in (edge.source_engineering_id, edge.target_engineering_id)
+            ):
+                continue
+            p0, p_end = conn.points[0], conn.points[-1]
+            if (p0.x - p_end.x) >= max(420.0, sym_span_w * 0.38) and (p_end.y - p0.y) >= 80.0:
+                pre_intra_conn_ids.add(conn.id)
+
+    raw_xs = list(sym_xs)
+    raw_ys = list(sym_ys)
     min_seg_len = 9999.0
     for conn in raw_connectors:
-        for pt in conn.points:
+        pts_for_bbox = (
+            (conn.points[0], conn.points[-1])
+            if conn.id in pre_intra_conn_ids and len(conn.points) >= 2
+            else conn.points
+        )
+        for pt in pts_for_bbox:
             raw_xs.append(pt.x)
             raw_ys.append(pt.y)
-        for p1, p2 in zip(conn.points, conn.points[1:], strict=False):
-            seg_d = abs(p2.x - p1.x) + abs(p2.y - p1.y)
-            if seg_d > 1e-4:
-                min_seg_len = min(min_seg_len, seg_d)
+        if conn.id not in pre_intra_conn_ids:
+            for p1, p2 in zip(conn.points, conn.points[1:], strict=False):
+                seg_d = abs(p2.x - p1.x) + abs(p2.y - p1.y)
+                if seg_d > 1e-4:
+                    min_seg_len = min(min_seg_len, seg_d)
 
     raw_x1 = min(raw_xs, default=0.0)
     raw_x2 = max(raw_xs, default=200.0)
@@ -1913,6 +3806,11 @@ def _build_dttn_framed_sheet(
 
     extra_left = (OPC_FLAG_WIDTH + 12.0) if has_left_opc else 24.0
     extra_right = (OPC_FLAG_WIDTH + 12.0) if has_right_opc else 24.0
+    if pre_intra_conn_ids:
+        intra_margin = INTRA_CONTINUATION_STUB_PX + OPC_FLAG_WIDTH + 16.0
+        extra_left = max(extra_left, intra_margin)
+        extra_right = max(extra_right, intra_margin)
+
     avail_w = max(140.0, (vp_right - vp_left) - extra_left - extra_right)
     avail_h = max(100.0, (vp_bottom - vp_top) - 56.0)
 
@@ -1944,7 +3842,6 @@ def _build_dttn_framed_sheet(
     scaled_h = core_h * scale
 
     # Expand strictly symbol-free inter-system horizontal corridors on multi-tier A0/A1 sheets
-    # so horizontal process tiers breathe across L/M -> B/C without distorting symbol aspect ratios.
     corridors: list[tuple[float, float, float]] = []
     total_extra_y = 0.0
     if paper_size in {"A0", "A1"} and n_sym >= 15 and len(spec.systems) >= 2:
@@ -1980,14 +3877,13 @@ def _build_dttn_framed_sheet(
             raw_gaps.append((g1, g2))
         target_total_h = avail_h * 0.85
         if raw_gaps and scaled_h < target_total_h - 24.0:
-            max_per_gap = 560.0 if paper_size == "A0" else 280.0
+            max_per_gap = 480.0 if paper_size == "A0" else 260.0
             total_extra_y = min(max_per_gap * len(raw_gaps), target_total_h - scaled_h)
             per_gap_add = round(total_extra_y / len(raw_gaps), 4)
             total_extra_y = per_gap_add * len(raw_gaps)
             corridors = [(g1, g2, per_gap_add) for g1, g2 in raw_gaps]
 
     total_scaled_h = scaled_h + total_extra_y
-    # Center the full visual envelope (including OPC flag overhangs) inside [vp_left, vp_right] × [vp_top, vp_bottom]
     total_env_w = extra_left + scaled_w + extra_right
     tx = vp_left + max(0.0, (vp_right - vp_left - total_env_w) / 2) + extra_left - raw_x1 * scale
     ty = vp_top + max(0.0, (vp_bottom - vp_top - total_scaled_h) / 2) - raw_y1 * scale
@@ -2007,17 +3903,17 @@ def _build_dttn_framed_sheet(
             y=round(pt.y * scale + ty + y_extra, 6),
         )
 
-    # 3. Transform symbols, junctions, connectors + apply 5-tier styles & narrow OPC flags
+    # 3. Transform symbols, junctions, connectors + apply 5-tier styles, narrow OPC flags & cavity tags
     symbols: list[SymbolElement] = []
     junctions: list[JunctionElement] = []
     lines: list[ConnectorElement] = []
     extra_graphics: list[Element] = []
     notes: list[TextElement] = []
-    obstacles: list[Rect] = []
+    obstacle_grid = _SpatialRectGrid(cell_size=160.0)
     placed_texts: list[TextElement] = []
     host_rects: dict[str, Rect] = {}
+    cavity_remaining_captions: dict[str, str] = {}
 
-    # Block out the bottom-right title-block + revision-table + general-notes exclusion area
     excl_rect = Rect(
         x1=tb_x1 - 12.0,
         y1=right_stack_top - 12.0,
@@ -2025,7 +3921,7 @@ def _build_dttn_framed_sheet(
         y2=geom.inner_bottom,
         element_id="__dttn_title_stack",
     )
-    obstacles.append(excl_rect)
+    obstacle_grid.add(excl_rect)
 
     drawing_no = str(request.title_block.get("drawing_number", "")).strip()
 
@@ -2036,128 +3932,36 @@ def _build_dttn_framed_sheet(
         sw = round(item.width * scale, 6)
         sh = round(item.height * scale, 6)
 
-        if item.symbol_key in {"off_page_connector_in", "off_page_connector_out"} and abs(item.rotation % 360) < 1e-6:
+        norm_rot = float(item.rotation) % 360.0
+        is_ortho_opc = item.symbol_key in {"off_page_connector_in", "off_page_connector_out"} and any(
+            abs(norm_rot - ang) <= 1e-3 for ang in (0.0, 90.0, 180.0, 270.0, 360.0)
+        )
+        if is_ortho_opc:
             iface = interface_map.get(eng_id)
-            direction = "in" if item.symbol_key == "off_page_connector_in" else "out"
-            dest_raw = iface.destination if iface is not None else fact.name
-
-            if direction == "in":
-                # Process port is at the right tip (pos.x + sw, pos.y + sh / 2)
-                x_tip = round(pos.x + sw, 6)
-                y_tip = round(pos.y + sh / 2.0, 6)
-                x_left = max(geom.inner_left + 6.0, round(x_tip - OPC_FLAG_WIDTH, 6))
-                x_shoulder = round(x_tip - OPC_NOSE_WIDTH, 6)
-                y_top = round(y_tip - OPC_FLAG_HEIGHT / 2.0, 6)
-                y_bot = round(y_tip + OPC_FLAG_HEIGHT / 2.0, 6)
-
-                moved_opc = item.model_copy(
-                    update={
-                        "position": Point(x=x_shoulder, y=y_top),
-                        "width": OPC_NOSE_WIDTH,
-                        "height": OPC_FLAG_HEIGHT,
-                        "name": fact.name,
-                        "label": "",
-                        "style": Style(stroke=PURE_BLACK, stroke_width=STROKE_SECONDARY),
-                        "metadata": {**item.metadata, "embedded_off_page_label": " "},
-                    }
-                )
-                flag_pts = [
-                    Point(x=x_left, y=y_top),
-                    Point(x=x_shoulder, y=y_top),
-                    Point(x=x_tip, y=y_tip),
-                    Point(x=x_shoulder, y=y_bot),
-                    Point(x=x_left, y=y_bot),
-                ]
-                box_x1 = x_left + 4.5
-                box_x2 = x_shoulder - 4.5
-                flag_rect = Rect(x_left, y_top, x_tip, y_bot, moved_opc.id)
-            else:
-                # Process port is at the left flat edge (pos.x, pos.y + sh / 2)
-                x_port = round(pos.x, 6)
-                y_port = round(pos.y + sh / 2.0, 6)
-                x_right = min(geom.inner_right - 6.0, round(x_port + OPC_FLAG_WIDTH, 6))
-                x_shoulder = round(x_right - OPC_NOSE_WIDTH, 6)
-                y_top = round(y_port - OPC_FLAG_HEIGHT / 2.0, 6)
-                y_bot = round(y_port + OPC_FLAG_HEIGHT / 2.0, 6)
-
-                moved_opc = item.model_copy(
-                    update={
-                        "position": Point(x=x_port, y=y_top),
-                        "width": OPC_OUT_ANCHOR_WIDTH,
-                        "height": OPC_FLAG_HEIGHT,
-                        "name": fact.name,
-                        "label": "",
-                        "style": Style(stroke=PURE_BLACK, stroke_width=STROKE_SECONDARY),
-                        "metadata": {**item.metadata, "embedded_off_page_label": " "},
-                    }
-                )
-                flag_pts = [
-                    Point(x=x_port, y=y_top),
-                    Point(x=x_shoulder, y=y_top),
-                    Point(x=x_right, y=y_port),
-                    Point(x=x_shoulder, y=y_bot),
-                    Point(x=x_port, y=y_bot),
-                ]
-                box_x1 = x_port + OPC_OUT_ANCHOR_WIDTH + 4.5
-                box_x2 = x_shoulder - 4.0
-                flag_rect = Rect(x_port, y_top, x_right, y_bot, moved_opc.id)
-
-            symbols.append(moved_opc)
-            host_rects[moved_opc.id] = symbol_bounds(moved_opc) or flag_rect
-            obstacles.append(flag_rect.expanded(4.0))
-
-            extra_graphics.append(
-                PolylineElement(
-                    id=f"{moved_opc.id}__opc_flag",
-                    points=flag_pts,
-                    closed=True,
-                    style=Style(
-                        stroke=PURE_BLACK,
-                        fill=PURE_WHITE,
-                        stroke_width=STROKE_SECONDARY,
-                    ),
-                    metadata={
-                        "annotation_role": "opc_flag_frame",
-                        "subject_element_id": moved_opc.id,
-                    },
-                )
+            direction: Literal["in", "out"] = (
+                "in" if item.symbol_key == "off_page_connector_in" else "out"
             )
-
-            line1_raw, line2_gps = _resolve_opc_gps_lines(
+            dest_raw = iface.destination if iface is not None else fact.name
+            scaled_opc = item.model_copy(
+                update={"position": pos, "width": sw, "height": sh, "name": fact.name}
+            )
+            moved_opc, flag_poly, opc_text, flag_rect = compose_dttn_narrow_opc_flag(
+                scaled_opc,
                 paper_size=paper_size,
                 direction=direction,
                 destination=dest_raw,
-                opc_center=flag_rect.center,
                 drawing_number=drawing_no,
             )
-            avail_text_w = max(48.0, box_x2 - box_x1 - 4.0)
-            chosen_fs = 8.8
-            line1_fit, fs1 = _fit_single_line(line1_raw, chosen_fs, avail_text_w)
-            line2_fit, fs2 = _fit_single_line(line2_gps, chosen_fs, avail_text_w)
-            chosen_fs = min(fs1, fs2, 8.8)
-            line1_fit, _ = _fit_single_line(line1_raw, chosen_fs, avail_text_w)
-            line2_fit, _ = _fit_single_line(line2_gps, chosen_fs, avail_text_w)
-
-            # Single 2-line TextElement strictly inside rectangular portion of pentagon
-            # and disjoint from SymbolElement bounds so text_symbol_overlaps == 0!
-            block_h = chosen_fs * 2.65
-            text_y = round(y_top + (OPC_FLAG_HEIGHT - block_h) / 2.0 + chosen_fs, 4)
-            opc_text = TextElement(
-                id=f"{moved_opc.id}__opc_label",
-                position=Point(x=round((box_x1 + box_x2) / 2.0, 4), y=text_y),
-                text=f"{line1_fit}\n{line2_fit}",
-                font_size=chosen_fs,
-                anchor="middle",
-                style=Style(stroke=PURE_BLACK),
-                metadata={
-                    "subject_element_id": moved_opc.id,
-                    "parent_element_id": moved_opc.id,
-                    "annotation_role": "opc_flag_label",
-                    "keep_duplicate": True,
-                },
-            )
+            symbols.append(moved_opc)
+            host_rects[moved_opc.id] = symbol_bounds(moved_opc) or flag_rect
+            obstacle_grid.add(flag_rect.expanded(4.0))
+            extra_graphics.append(flag_poly)
             notes.append(opc_text)
             placed_texts.append(opc_text)
+            obstacle_grid.add(_bounds(opc_text).expanded(2.5))
+            v_opc = _visual_text_rect(opc_text)
+            if v_opc != _bounds(opc_text):
+                obstacle_grid.add(v_opc.expanded(2.5))
             continue
 
         moved_meta = dict(item.metadata)
@@ -2165,12 +3969,12 @@ def _build_dttn_framed_sheet(
             combined_v = f"{fact.tag} {fact.name}"
             if (
                 moved_meta.get("valve_normal_state") == "NC"
-                or re.search(r"\bNC\b", combined_v)
+                or _NC_TOKEN_RE.search(combined_v)
                 or any(tok in combined_v for tok in ("常闭", "排凝", "排污", "旁路"))
             ):
                 moved_meta["valve_normal_state"] = "NC"
         if fact.kind == "instrument":
-            isa_match = re.match(r"^([A-Z]{2,5})[-_ ]?([0-9]{2,4}[A-Z]?)$", fact.tag.strip())
+            isa_match = _ISA_TAG_RE.match(fact.tag.strip())
             if isa_match:
                 func_code, loop_code = isa_match.group(1), isa_match.group(2)
                 mount_kind = "dcs" if ("C" in func_code[1:] or func_code.endswith(("CA", "CS", "C"))) else "local"
@@ -2191,11 +3995,26 @@ def _build_dttn_framed_sheet(
                 "metadata": moved_meta,
             }
         )
+
+        # Cavity-centered tag placement for major vessels/tanks/scrubbers/columns/adsorption beds
+        if opt_cavity and fact.kind == "equipment":
+            clean_t = _sanitize_engineering_text(fact.tag.strip())
+            clean_n = _sanitize_engineering_text(_one_line(fact.name))
+            if not _should_suppress_entity_caption(moved, clean_t, clean_n):
+                defn_try = sym_reg.get(moved.symbol_key)
+                cav_meta, rem_ext = resolve_symbol_cavity_label(moved, defn_try, clean_t, clean_n)
+                if cav_meta is not None:
+                    upd_meta = {**moved.metadata, "cavity_label": cav_meta}
+                    if cav_meta.get("centered_mid") and len(cav_meta.get("lines", ())) == 1:
+                        upd_meta["embedded_off_page_label"] = clean_t
+                    moved = moved.model_copy(update={"metadata": upd_meta})
+                    cavity_remaining_captions[moved.id] = rem_ext
+
         symbols.append(moved)
         rect = symbol_bounds(moved)
         assert rect is not None
         host_rects[moved.id] = rect
-        obstacles.append(rect.expanded(4.0))
+        obstacle_grid.add(rect.expanded(4.0))
 
     for junc in raw_junctions:
         moved_j = junc.model_copy(
@@ -2208,13 +4027,11 @@ def _build_dttn_framed_sheet(
         junctions.append(moved_j)
         jrect = symbol_bounds(moved_j)
         if jrect is not None:
-            obstacles.append(jrect.expanded(3.0))
+            obstacle_grid.add(jrect.expanded(3.0))
 
-    # Eliminate sub-micrometer IEEE-754 rounding drift after viewport scaling so
-    # service._bind_manual_endpoints sees exact bit-identical port coordinates (<= 1e-12).
+    # Eliminate sub-micrometer IEEE-754 rounding drift after viewport scaling
     from .drafting_geometry import symbol_port_point
 
-    sym_reg = SymbolRegistry()
     sym_idx_by_id = {sym.id: idx for idx, sym in enumerate(symbols)}
     junc_by_id = {junc.id: junc for junc in junctions}
 
@@ -2270,6 +4087,7 @@ def _build_dttn_framed_sheet(
                     symbols[sym_idx_by_id[move_id]] = m_sym2.model_copy(
                         update={"position": Point(x=m_sym2.position.x, y=m_sym2.position.y + rem_dy)}
                     )
+                host_rects[move_id] = symbol_bounds(symbols[sym_idx_by_id[move_id]]) or host_rects[move_id]
                 if src_id:
                     locked_y.add(src_id)
                 if tgt_id:
@@ -2286,6 +4104,7 @@ def _build_dttn_framed_sheet(
                 symbols[sym_idx_by_id[move_id]] = m_sym.model_copy(
                     update={"position": Point(x=m_sym.position.x + dx_bit, y=m_sym.position.y)}
                 )
+                host_rects[move_id] = symbol_bounds(symbols[sym_idx_by_id[move_id]]) or host_rects[move_id]
                 if src_id:
                     locked_x.add(src_id)
                 if tgt_id:
@@ -2295,6 +4114,7 @@ def _build_dttn_framed_sheet(
             break
 
     line_tiers: dict[str, Literal["primary", "secondary", "instrument"]] = {}
+    staged_lines: list[ConnectorElement] = []
     for item in raw_connectors:
         eng_id = str(item.metadata.get("engineering_id", ""))
         edge = connections[eng_id]
@@ -2328,7 +4148,7 @@ def _build_dttn_framed_sheet(
         if len(pts) == 2 and pts[0].x != pts[1].x and pts[0].y != pts[1].y:
             mid_x = round((pts[0].x + pts[1].x) / 2.0, 4)
             pts = [pts[0], Point(x=mid_x, y=pts[0].y), Point(x=mid_x, y=pts[1].y), pts[1]]
-        lines.append(
+        staged_lines.append(
             item.model_copy(
                 update={
                     "points": pts,
@@ -2340,8 +4160,159 @@ def _build_dttn_framed_sheet(
             )
         )
 
+    # 3a. Replace multi-tier 3800px carriage-return pipes with Intra-Sheet Zone Continuation Flags
+    min_return_span_x = max(760.0, (geom.inner_right - geom.inner_left) * 0.38)
+    for conn in staged_lines:
+        tier = line_tiers.get(conn.id, "primary")
+        if (
+            not enable_intra_cont
+            or tier == "instrument"
+            or conn.source is None
+            or conn.target is None
+            or not conn.source.element_id
+            or not conn.target.element_id
+        ):
+            lines.append(conn)
+            continue
+
+        p_s, p_t = conn.points[0], conn.points[-1]
+        if (p_s.x - p_t.x) < min_return_span_x or (p_t.y - p_s.y) < 110.0:
+            lines.append(conn)
+            continue
+
+        src_sym = symbols[sym_idx_by_id[conn.source.element_id]] if conn.source.element_id in sym_idx_by_id else None
+        tgt_sym = symbols[sym_idx_by_id[conn.target.element_id]] if conn.target.element_id in sym_idx_by_id else None
+        if src_sym is None or tgt_sym is None:
+            lines.append(conn)
+            continue
+
+        s_norm = port_outward_normal(src_sym, conn.source.port_id or "", sym_reg)
+        t_norm = port_outward_normal(tgt_sym, conn.target.port_id or "", sym_reg)
+        if s_norm != (1, 0) or t_norm != (-1, 0):
+            lines.append(conn)
+            continue
+
+        # Search collision-free stub & dy offsets for both upper-right and lower-left narrow flags
+        other_conns = [c for c in staged_lines if c.id != conn.id] + [
+            c for c in lines if c.id != conn.id
+        ]
+        temp_seg_grid = _ConnectorSegmentGrid(cell_size=160.0)
+        for oc in other_conns:
+            temp_seg_grid.add_connector(oc)
+
+        split_result = None
+        for stub_try in (INTRA_CONTINUATION_STUB_PX, 46.0, 62.0):
+            for out_dy in (0.0, -48.0, 48.0):
+                p_out_cand = Point(x=p_s.x + stub_try, y=p_s.y + out_dy)
+                out_box = Rect(
+                    p_out_cand.x,
+                    p_out_cand.y - OPC_FLAG_HEIGHT / 2.0,
+                    p_out_cand.x + OPC_FLAG_WIDTH,
+                    p_out_cand.y + OPC_FLAG_HEIGHT / 2.0,
+                )
+                if (
+                    out_box.x2 > geom.inner_right - 6.0
+                    or out_box.y1 < geom.inner_top + 6.0
+                    or out_box.y2 > geom.inner_bottom - 6.0
+                    or obstacle_grid.overlaps_any(out_box.expanded(5.0))
+                    or temp_seg_grid.intersects_rect(out_box, expand=3.0)
+                ):
+                    continue
+                out_stub_rect = Rect(
+                    min(p_s.x, p_out_cand.x) + 2.0,
+                    min(p_s.y, p_out_cand.y) - 3.0,
+                    max(p_s.x, p_out_cand.x) - 2.0,
+                    max(p_s.y, p_out_cand.y) + 3.0,
+                )
+                if any(
+                    hid != src_sym.id and _rects_overlap(out_stub_rect, hrect.expanded(4.0))
+                    for hid, hrect in host_rects.items()
+                ):
+                    continue
+
+                for in_dy in (0.0, -48.0, 48.0):
+                    p_in_cand = Point(x=p_t.x - stub_try, y=p_t.y + in_dy)
+                    in_box = Rect(
+                        p_in_cand.x - OPC_FLAG_WIDTH,
+                        p_in_cand.y - OPC_FLAG_HEIGHT / 2.0,
+                        p_in_cand.x,
+                        p_in_cand.y + OPC_FLAG_HEIGHT / 2.0,
+                    )
+                    if (
+                        in_box.x1 < geom.inner_left + 6.0
+                        or in_box.y1 < geom.inner_top + 6.0
+                        or in_box.y2 > geom.inner_bottom - 6.0
+                        or _rects_overlap(out_box.expanded(8.0), in_box.expanded(8.0))
+                        or obstacle_grid.overlaps_any(in_box.expanded(5.0))
+                        or temp_seg_grid.intersects_rect(in_box, expand=3.0)
+                    ):
+                        continue
+                    in_stub_rect = Rect(
+                        min(p_in_cand.x, p_t.x) + 2.0,
+                        min(p_in_cand.y, p_t.y) - 3.0,
+                        max(p_in_cand.x, p_t.x) - 2.0,
+                        max(p_in_cand.y, p_t.y) + 3.0,
+                    )
+                    if any(
+                        hid != tgt_sym.id and _rects_overlap(in_stub_rect, hrect.expanded(4.0))
+                        for hid, hrect in host_rects.items()
+                    ):
+                        continue
+
+                    split_result = compose_dttn_intra_sheet_continuation_pair(
+                        paper_size=paper_size,
+                        connector=conn,
+                        source_point=p_s,
+                        target_point=p_t,
+                        stub_length=stub_try,
+                        out_dy=out_dy,
+                        in_dy=in_dy,
+                        target_system_id=tgt_sym.system_id,
+                    )
+                    break
+                if split_result is not None:
+                    break
+            if split_result is not None:
+                break
+
+        if split_result is None:
+            lines.append(conn)
+            continue
+
+        (
+            out_opc,
+            in_opc,
+            upper_conn,
+            lower_conn,
+            cont_polys,
+            cont_texts,
+            out_rect,
+            in_rect,
+        ) = split_result
+        for new_opc, f_rect in ((out_opc, out_rect), (in_opc, in_rect)):
+            sym_idx_by_id[new_opc.id] = len(symbols)
+            symbols.append(new_opc)
+            host_rects[new_opc.id] = symbol_bounds(new_opc) or f_rect
+            obstacle_grid.add(f_rect.expanded(4.0))
+        extra_graphics.extend(cont_polys)
+        for ct in cont_texts:
+            notes.append(ct)
+            placed_texts.append(ct)
+            obstacle_grid.add(_bounds(ct).expanded(2.5))
+        line_tiers[upper_conn.id] = tier
+        line_tiers[lower_conn.id] = tier
+        lines.append(upper_conn)
+        lines.append(lower_conn)
+
+    connector_grid = _ConnectorSegmentGrid(cell_size=160.0)
+    for line in lines:
+        connector_grid.add_connector(line)
+
     def clear_dttn(text: TextElement) -> bool:
-        for box in (_bounds(text), _visual_text_rect(text)):
+        b_unrot = _bounds(text)
+        b_vis = _visual_text_rect(text)
+        boxes = (b_unrot,) if b_vis == b_unrot else (b_unrot, b_vis)
+        for box in boxes:
             exp = box.expanded(2.5)
             if (
                 exp.x1 < geom.inner_left + 4.0
@@ -2350,15 +4321,10 @@ def _build_dttn_framed_sheet(
                 or exp.y2 > geom.inner_bottom - 4.0
             ):
                 return False
-            if any(_rects_overlap(exp, obs) for obs in obstacles):
+            if obstacle_grid.overlaps_any(exp):
                 return False
-            if any(_connector_intersects_rect(conn, box) for conn in lines):
+            if connector_grid.intersects_rect(box, expand=2.0):
                 return False
-            for prev in placed_texts:
-                if _rects_overlap(exp, _bounds(prev).expanded(2.2)) or _rects_overlap(
-                    exp, _visual_text_rect(prev).expanded(2.2)
-                ):
-                    return False
         return True
 
     def voronoi_belongs_to_host(text: TextElement, host_id: str) -> bool:
@@ -2377,14 +4343,19 @@ def _build_dttn_framed_sheet(
     def place_dttn(text: TextElement) -> None:
         notes.append(text)
         placed_texts.append(text)
-        obstacles.append(_bounds(text).expanded(2.5))
+        b_unrot = _bounds(text)
+        obstacle_grid.add(b_unrot.expanded(2.5))
         vbox = _visual_text_rect(text)
-        if vbox != _bounds(text):
-            obstacles.append(vbox.expanded(2.5))
+        if vbox != b_unrot:
+            obstacle_grid.add(vbox.expanded(2.5))
 
     # 3b. Optional dash-dot skid / package / shielded-cell envelopes
-    sym_by_eng_id = {str(s.metadata.get("engineering_id", "")): s for s in symbols}
-    for s_idx, skid in enumerate(request.skid_groups):
+    sym_by_eng_id = {
+        str(s.metadata.get("engineering_id", "")): s
+        for s in symbols
+        if s.metadata.get("engineering_id")
+    }
+    for s_idx, skid in enumerate(regular_skids):
         member_ids = [str(m) for m in skid.get("member_ids", ()) if str(m) in sym_by_eng_id]
         if not member_ids:
             continue
@@ -2413,8 +4384,7 @@ def _build_dttn_framed_sheet(
                 metadata={"annotation_role": "engineering_frame", "skid_id": skid_id},
             )
         )
-        # Register thin 2px border strips so equipment/pipe captions never cross the dash-dot lines
-        obstacles.extend(
+        obstacle_grid.extend(
             (
                 Rect(sx1 - 2.0, sy1 - 2.0, sx2 + 2.0, sy1 + 2.0, f"__skid_top_{skid_id}"),
                 Rect(sx1 - 2.0, sy2 - 2.0, sx2 + 2.0, sy2 + 2.0, f"__skid_bot_{skid_id}"),
@@ -2450,6 +4420,183 @@ def _build_dttn_framed_sheet(
                     place_dttn(cand_skid)
                     break
 
+    # 3c. Paired Nozzle Flanges || on major equipment nozzles (6 mm span, 1.8 mm gap, 0.95 px)
+    if enable_flanges:
+        flange_eligible: set[str] = set()
+        for sym in symbols:
+            kl = sym.symbol_key.casefold()
+            if any(
+                t in kl
+                for t in ("valve", "tee", "off_page", "opc", "indicator", "transmitter", "controller")
+            ):
+                continue
+            if sym.width >= 56.0 and sym.height >= 44.0:
+                flange_eligible.add(sym.id)
+        min_flange_leg = 5.2 + NOZZLE_FLANGE_GAP_MM * MM_TO_PX + 7.5
+        seen_flange_ports: set[tuple[str, str]] = set()
+        for line in lines:
+            if line_tiers.get(line.id) == "instrument" or len(line.points) < 2:
+                continue
+            for ep_tag, ep, p_port, p_adj in (
+                ("src", line.source, line.points[0], line.points[1]),
+                ("tgt", line.target, line.points[-1], line.points[-2]),
+            ):
+                if (
+                    ep is None
+                    or not ep.element_id
+                    or not ep.port_id
+                    or ep.element_id not in flange_eligible
+                    or (ep.element_id, ep.port_id) in seen_flange_ports
+                ):
+                    continue
+                seg_len = hypot(p_adj.x - p_port.x, p_adj.y - p_port.y)
+                if seg_len < min_flange_leg:
+                    continue
+                host_sym = symbols[sym_idx_by_id[ep.element_id]]
+                normal = port_outward_normal(host_sym, ep.port_id, sym_reg)
+                if normal is None:
+                    normal = ((p_adj.x - p_port.x) / seg_len, (p_adj.y - p_port.y) / seg_len)
+                bars = compose_dttn_nozzle_flange_pair(f"{line.id}_{ep_tag}", p_port, normal)
+                if bars:
+                    seen_flange_ports.add((ep.element_id, ep.port_id))
+                    extra_graphics.extend(bars)
+                    fx1 = min(min(b.start.x, b.end.x) for b in bars)
+                    fy1 = min(min(b.start.y, b.end.y) for b in bars)
+                    fx2 = max(max(b.start.x, b.end.x) for b in bars)
+                    fy2 = max(max(b.start.y, b.end.y) for b in bars)
+                    obstacle_grid.add(Rect(fx1 - 1.5, fy1 - 1.5, fx2 + 1.5, fy2 + 1.5))
+
+    # 3d. Concentric Reducers (6×6 mm trapezoid + 65×50 callout) from pipe tags/notes or reducer_specs
+    line_by_eng: dict[str, ConnectorElement] = {}
+    for line in lines:
+        eid = str(line.metadata.get("engineering_id", ""))
+        if eid and eid not in line_by_eng:
+            line_by_eng[eid] = line
+    reducer_targets: list[tuple[ConnectorElement, str, float]] = []
+    seen_red_conns: set[str] = set()
+    for r_spec in reducer_specs:
+        cid = str(r_spec.get("connection_id", r_spec.get("connector_id", ""))).strip()
+        target_conn = line_by_eng.get(cid) or next((ln for ln in lines if ln.id == cid), None)
+        if target_conn is not None and target_conn.id not in seen_red_conns:
+            seen_red_conns.add(target_conn.id)
+            reducer_targets.append(
+                (
+                    target_conn,
+                    str(r_spec.get("label", r_spec.get("size_label", "65×50"))).strip(),
+                    float(r_spec.get("fraction", 0.5)),
+                )
+            )
+    for line in lines:
+        if line.id in seen_red_conns or line_tiers.get(line.id) == "instrument":
+            continue
+        eid = str(line.metadata.get("engineering_id", ""))
+        edge = connections.get(eid)
+        if edge is None:
+            continue
+        combined_pipe = f"{edge.nominal_diameter} {edge.tag} {request.pipe_notes.get(eid, '')}"
+        m_red = _REDUCER_HINT_RE.search(combined_pipe)
+        if m_red:
+            d1 = m_red.group(1) or m_red.group(3)
+            d2 = m_red.group(2) or m_red.group(4)
+            if d1 and d2 and d1 != d2:
+                seen_red_conns.add(line.id)
+                reducer_targets.append((line, f"{d1}×{d2}", 0.34))
+
+    for target_conn, sz_lbl, frac in reducer_targets:
+        segs = sorted(
+            zip(target_conn.points, target_conn.points[1:], strict=False),
+            key=lambda pair: -hypot(pair[1].x - pair[0].x, pair[1].y - pair[0].y),
+        )
+        if not segs:
+            continue
+        p1, p2 = segs[0]
+        if hypot(p2.x - p1.x, p2.y - p1.y) < 36.0:
+            continue
+        rcx = p1.x + (p2.x - p1.x) * frac
+        rcy = p1.y + (p2.y - p1.y) * frac
+        if abs(p1.y - p2.y) <= 1e-6:
+            r_dir: Literal["right", "left", "down", "up"] = "right" if p2.x >= p1.x else "left"
+        else:
+            r_dir = "down" if p2.y >= p1.y else "up"
+        red_els = compose_dttn_concentric_reducer(
+            f"{target_conn.id}_red", Point(x=rcx, y=rcy), direction=r_dir, size_label=sz_lbl
+        )
+        for rel in red_els:
+            if isinstance(rel, PolylineElement):
+                extra_graphics.append(rel)
+                rxs = [p.x for p in rel.points]
+                rys = [p.y for p in rel.points]
+                obstacle_grid.add(Rect(min(rxs) - 2.0, min(rys) - 2.0, max(rxs) + 2.0, max(rys) + 2.0))
+            elif isinstance(rel, TextElement):
+                for dy_try in (0.0, -8.0, 26.0, -16.0):
+                    cand_rl = rel.model_copy(
+                        update={"position": Point(x=rel.position.x, y=round(rel.position.y + dy_try, 4))}
+                    )
+                    if clear_dttn(cand_rl):
+                        place_dttn(cand_rl)
+                        break
+
+    # 3e. Control Valve Fail Badges (FO/FC) & ISA Instrument Alarm Arrows (H/L/HH/LL)
+    for symbol in symbols:
+        eng_id = str(symbol.metadata.get("engineering_id", ""))
+        if not eng_id or eng_id not in nodes:
+            continue
+        fact = nodes[eng_id]
+        combined_ent = f"{fact.tag} {fact.name}"
+        if "control_valve" in symbol.symbol_key.casefold():
+            fmode = valve_fail_specs.get(eng_id) or valve_fail_specs.get(fact.tag.strip())
+            if not fmode:
+                m_vf = _VALVE_FAIL_RE.search(combined_ent)
+                if m_vf:
+                    fmode = m_vf.group(1).upper()
+                elif "故障开" in combined_ent or "气关" in combined_ent:
+                    fmode = "FO"
+                elif "故障关" in combined_ent or "气开" in combined_ent:
+                    fmode = "FC"
+            if fmode in {"FO", "FC", "FL"}:
+                for side_try in ("top_right", "top_left", "bottom_right", "bottom_left"):
+                    vf_els = compose_dttn_control_valve_fail_badge(
+                        symbol.id, symbol, fmode, side=side_try  # type: ignore[arg-type]
+                    )
+                    vf_txt = next(e for e in vf_els if isinstance(e, TextElement))
+                    if clear_dttn(vf_txt):
+                        for e in vf_els:
+                            if isinstance(e, TextElement):
+                                place_dttn(e)
+                            else:
+                                extra_graphics.append(e)
+                        break
+        elif fact.kind == "instrument":
+            acode = alarm_specs.get(eng_id) or alarm_specs.get(fact.tag.strip())
+            if not acode:
+                m_al = _ALARM_HINT_RE.search(combined_ent)
+                if m_al:
+                    tok_a = m_al.group(1).upper()
+                    acode = (
+                        "HH"
+                        if tok_a.endswith("HH")
+                        else ("LL" if tok_a.endswith("LL") else ("HL" if tok_a == "HL" else ("L" if tok_a.endswith("L") else "H")))
+                    )
+                elif "高压联锁" in combined_ent or "高高" in combined_ent:
+                    acode = "HH"
+                elif "高报" in combined_ent or "超限" in combined_ent:
+                    acode = "H"
+                elif "低报" in combined_ent:
+                    acode = "L"
+            if acode in {"H", "L", "HH", "LL", "HL"}:
+                for side_try in ("right", "left"):
+                    al_els = compose_dttn_isa_alarm_marker(
+                        symbol.id, symbol, acode, side=side_try  # type: ignore[arg-type]
+                    )
+                    al_txt = next(e for e in al_els if isinstance(e, TextElement))
+                    if clear_dttn(al_txt):
+                        for e in al_els:
+                            if isinstance(e, TextElement):
+                                place_dttn(e)
+                            else:
+                                extra_graphics.append(e)
+                        break
+
     # 4. Equipment & Instrument Captions (preserving (candidate, is_far) + 0.76 px leader + Voronoi guard)
     base_caption_fs = (
         14.2
@@ -2463,7 +4610,10 @@ def _build_dttn_framed_sheet(
     )
 
     for symbol in symbols:
-        node = nodes[symbol.metadata["engineering_id"]]
+        eng_id = str(symbol.metadata.get("engineering_id", ""))
+        if not eng_id or eng_id not in nodes:
+            continue
+        node = nodes[eng_id]
         clean_tag = _sanitize_engineering_text(node.tag.strip())
         clean_name = _sanitize_engineering_text(_one_line(node.name))
         if _should_suppress_entity_caption(symbol, clean_tag, clean_name):
@@ -2471,7 +4621,13 @@ def _build_dttn_framed_sheet(
 
         is_compact_valve = "valve" in symbol.symbol_key.casefold() and symbol.width <= 96.0
         caption_fs = round(base_caption_fs * 0.86, 2) if is_compact_valve else base_caption_fs
-        if not clean_name or clean_name.casefold() == clean_tag.casefold():
+
+        if symbol.id in cavity_remaining_captions:
+            rem_name = cavity_remaining_captions[symbol.id]
+            if not rem_name:
+                continue
+            caption_text = "\n".join(wrap_annotation_lines(rem_name, caption_fs, 180.0)[:2])
+        elif not clean_name or clean_name.casefold() == clean_tag.casefold():
             caption_text = clean_tag
         elif is_compact_valve and clean_tag:
             caption_text = clean_tag
@@ -2503,7 +4659,6 @@ def _build_dttn_framed_sheet(
             selected = (candidate, is_far)
             break
 
-        # Fallback: relax to slightly smaller font_size (9.0) or force is_far=True with leader line
         if selected is None:
             compact_seed = seed_label.model_copy(update={"font_size": 8.8})
             for candidate, is_far in _parent_candidates(compact_seed, symbol):
@@ -2547,18 +4702,27 @@ def _build_dttn_framed_sheet(
         return bool(line.style.dash), x, y, str(line.metadata.get("engineering_id", line.id))
 
     proc_idx = 0
+    seen_proc_eng: set[str] = set()
     for line in sorted(lines, key=reading_order):
         eng_id = str(line.metadata.get("engineering_id", ""))
         edge = connections[eng_id]
         tier = line_tiers.get(line.id, "primary")
-        if tier != "instrument":
+        if tier != "instrument" and eng_id not in seen_proc_eng:
             proc_idx += 1
+            seen_proc_eng.add(eng_id)
+        if line.metadata.get("intra_sheet_role") == "lower_entry":
+            # Avoid duplicate line tag on both stubs when upper stub already carries it
+            continue
         line_tag = _extract_engineering_line_tag(
             edge,
             request.pipe_notes.get(eng_id, ""),
             max(1, proc_idx),
             tier=tier,
         )
+        if line.id in seen_red_conns and " " in line_tag:
+            non_red_parts = [p for p in line_tag.split() if "×" not in p]
+            if non_red_parts:
+                line_tag = " ".join(non_red_parts)
         if not line_tag:
             continue
         chosen_pipe_lbl = next(
@@ -2572,7 +4736,6 @@ def _build_dttn_framed_sheet(
             None,
         )
         if chosen_pipe_lbl is None and " " in line_tag:
-            # Try compact short code (e.g. DN50 L-01 -> L-01) before failing
             short_tag = line_tag.split()[-1]
             chosen_pipe_lbl = next(
                 (
@@ -2587,19 +4750,95 @@ def _build_dttn_framed_sheet(
         if chosen_pipe_lbl is not None:
             place_dttn(chosen_pipe_lbl)
 
+    # 6. Optional Declarative Embedded 3-Column Interlock Micro-Tables (from skid_groups)
+    for il_idx, il_spec in enumerate(interlock_specs, start=1):
+        box_id = str(il_spec.get("box_id", il_spec.get("group_id", f"il_{il_idx}"))).strip()
+        dcs_ref = str(
+            il_spec.get(
+                "instrument_id",
+                il_spec.get("dcs_entity_id", il_spec.get("dcs_id", il_spec.get("symbol_id", ""))),
+            )
+        ).strip()
+        dcs_sym = sym_by_eng_id.get(dcs_ref) or next(
+            (
+                s
+                for s in symbols
+                if s.id == dcs_ref
+                or (
+                    dcs_ref
+                    and str(s.metadata.get("engineering_id", "")) in nodes
+                    and nodes[str(s.metadata.get("engineering_id", ""))].tag.strip().casefold()
+                    == dcs_ref.casefold()
+                )
+            ),
+            None,
+        )
+        raw_rows = il_spec.get("rows", ())
+        total_il_rows = (1 if il_spec.get("include_header", True) else 0) + max(1, len(raw_rows))
+        il_pos: Point | None = None
+        if "x" in il_spec and "y" in il_spec:
+            il_pos = Point(x=float(il_spec["x"]), y=float(il_spec["y"]))
+        else:
+            il_pos = _find_free_interlock_box_position(
+                INTERLOCK_BOX_WIDTH,
+                total_il_rows * INTERLOCK_BOX_ROW_HEIGHT,
+                geom=geom,
+                right_stack_top=right_stack_top,
+                obs_grid=obstacle_grid,
+                seg_grid=connector_grid,
+                anchor_rect=host_rects.get(dcs_sym.id) if dcs_sym is not None else None,
+            )
+        il_ops = compose_dttn_interlock_box(
+            box_id,
+            raw_rows,
+            position=il_pos,
+            dcs_symbol=dcs_sym,
+            include_header=bool(il_spec.get("include_header", True)),
+        )
+        obstacle_grid.add(
+            Rect(
+                il_pos.x,
+                il_pos.y,
+                il_pos.x + INTERLOCK_BOX_WIDTH,
+                il_pos.y + total_il_rows * INTERLOCK_BOX_ROW_HEIGHT,
+                f"dttn_interlock_box_{box_id}",
+            ).expanded(6.0)
+        )
+        for op_il in il_ops:
+            if not isinstance(op_il, AddElementOperation):
+                continue
+            if isinstance(op_il.element, TextElement):
+                notes.append(op_il.element)
+                placed_texts.append(op_il.element)
+            else:
+                extra_graphics.append(op_il.element)
+
     operations = [
         *passthrough_ops,
-        *(AddElementOperation(element=el) for el in [*symbols, *junctions, *extra_graphics, *lines, *notes]),
+        *(AddElementOperation(element=el) for el in [*symbols, *junctions, *lines, *extra_graphics, *notes]),
     ]
     return _finish_sheet(operations, geom.width, 0.0, request)
 
 
 def build_agent_drawing_sheet(
-    layout: MaterializedLayout, spec: DiagramSpec, request: AgentDrawingRequest
+    layout: MaterializedLayout,
+    spec: DiagramSpec,
+    request: AgentDrawingRequest,
+    *,
+    intra_sheet_continuation: bool | None = None,
+    cavity_tags: bool | None = None,
+    nozzle_flanges: bool | None = None,
 ) -> AgentDrawingSheet:
     if request.paper_size is None:
         return _build_legacy_unframed_sheet(layout, spec, request)
-    return _build_dttn_framed_sheet(layout, spec, request)
+    return _build_dttn_framed_sheet(
+        layout,
+        spec,
+        request,
+        intra_sheet_continuation=intra_sheet_continuation,
+        cavity_tags=cavity_tags,
+        nozzle_flanges=nozzle_flanges,
+    )
 
 
 def _finish_sheet(
@@ -2631,9 +4870,10 @@ def _finish_sheet(
             content_right = max(content_right, max(point.x for point in item.points))
             content_bottom = max(content_bottom, max(point.y for point in item.points))
         elif item.type == "text":
+            b_unrot = _bounds(item)
             vbox = _visual_text_rect(item)
-            content_right = max(content_right, _bounds(item).x2, vbox.x2)
-            content_bottom = max(content_bottom, _bounds(item).y2, vbox.y2)
+            content_right = max(content_right, b_unrot.x2, vbox.x2)
+            content_bottom = max(content_bottom, b_unrot.y2, vbox.y2)
     if content_right > geom.inner_right + 1e-3:
         raise ValueError(f"{paper_size} 图幅宽度容纳不下当前图纸内容，请分幅或缩短说明。")
     if content_bottom > geom.inner_bottom + 1e-3:
@@ -2737,7 +4977,7 @@ def compose_dttn_drawing_index_sheet(
         acc += w_mm
         col_xs.append(table_x2 if idx == len(col_widths_mm) - 1 else round(table_x1 + acc * MM_TO_PX, 3))
 
-    header_h = 56.0
+    header_h = 60.0
     row_count = max(min_rows, len(entries), 1)
     avail_rows_h = max(row_count * 28.0, table_y2 - (table_y1 + header_h))
     row_h = avail_rows_h / row_count
@@ -2756,7 +4996,7 @@ def compose_dttn_drawing_index_sheet(
             )
         )
 
-    # Header bottom divider + 7 bilingual column headers
+    # Header bottom divider + 7 bilingual column headers with balanced line-height breathing room
     hdr_bot_y = round(table_y1 + header_h, 3)
     ops.append(
         AddElementOperation(
@@ -2784,9 +5024,10 @@ def compose_dttn_drawing_index_sheet(
                 element=_frame_text(
                     f"idx_hdr_cn_{c_idx}",
                     cn_hdr,
-                    Point(x=cx_mid, y=table_y1 + 22.0),
-                    font_size=9.5,
+                    Point(x=cx_mid, y=table_y1 + 23.5),
+                    font_size=9.8,
                     anchor="middle",
+                    font_weight="600",
                 )
             )
         )
@@ -2795,7 +5036,7 @@ def compose_dttn_drawing_index_sheet(
                 element=_frame_text(
                     f"idx_hdr_en_{c_idx}",
                     en_hdr,
-                    Point(x=cx_mid, y=table_y1 + 42.0),
+                    Point(x=cx_mid, y=table_y1 + 45.5),
                     font_size=8.2,
                     anchor="middle",
                 )

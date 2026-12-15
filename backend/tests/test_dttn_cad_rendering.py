@@ -32,7 +32,7 @@ from agentcad.pdf_export import (
 from agentcad.pidqa_verifier import generate_pidqa_quiz
 from agentcad.project_io import ProjectSettings
 from agentcad.readback_verifier import _svg_observation, verify_rendered_readback
-from agentcad.svg import render_png, render_svg
+from agentcad.svg import prepare_svg_for_cairo, render_png, render_svg
 from agentcad.symbols import SymbolRegistry
 
 
@@ -512,3 +512,65 @@ def test_cairosvg_png_and_pdf_eliminate_tofu_for_engineering_symbols_and_cjk() -
         source = (repo_root / rel).read_text(encoding="utf-8")
         for token in forbidden:
             assert token.lower() not in source.lower(), f"Forbidden token in {rel}"
+
+
+def test_cavity_label_cairo_halo_prevents_stroke_bleed_and_opc_line_font_sizes_render() -> None:
+    registry = SymbolRegistry()
+    vessel = SymbolElement(
+        id="cav_vessel",
+        symbol_key="gas_tank",
+        position=Point(x=24.0, y=20.0),
+        width=110.0,
+        height=130.0,
+        style=Style(stroke="#000000", stroke_width=1.32),
+        metadata={
+            "cavity_label": {
+                "lines": ["V-201A", "衰变箱"],
+                "x": 40.0,
+                "y": 46.0,
+                "font_size": 9.0,
+                "anchor": "middle",
+                "halo": True,
+                "font_weight": "600",
+            }
+        },
+    )
+    opc_lbl = TextElement(
+        id="opc_dual_lbl",
+        position=Point(x=210.0, y=72.0),
+        text="接衰变缓冲系统\n/002.15L",
+        font_size=11.4,
+        anchor="middle",
+        style=Style(stroke="#000000"),
+        metadata={
+            "line_font_sizes": [11.4, 10.4],
+            "monospace_lines": [1],
+            "font_weight": "600",
+        },
+    )
+    doc = Document(
+        id="doc_cav_and_opc_typo",
+        name="DTTN Cavity & OPC Typography",
+        canvas={"width": 320, "height": 180},
+        metadata={"cad_profile": "dttn"},
+        elements=[vessel, opc_lbl],
+    )
+    bounds = ExportBounds(0, 0, 320, 180)
+    svg = render_svg(doc, registry, bounds)
+    assert 'data-cavity-label="true"' in svg
+    assert 'font-size="10.4"' in svg
+    assert 'letter-spacing="0.35"' in svg
+
+    cairo_root = ET.fromstring(prepare_svg_for_cairo(svg))
+    cav_fg = next(
+        node
+        for node in cairo_root.iter()
+        if node.get("data-cavity-label") == "true"
+    )
+    # Foreground cavity text inside stroked <g> must explicitly carry stroke="none" so Cairo never bloats glyphs
+    assert cav_fg.get("stroke") == "none"
+    for sub in cav_fg:
+        assert sub.get("stroke") == "none"
+
+    png = render_png(doc, registry, output_width=320, output_height=180, bounds=bounds)
+    assert len(png) > 1200

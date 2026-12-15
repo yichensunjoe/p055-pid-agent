@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from dataclasses import replace
 from math import ceil
+from typing import Literal
 
 from .auto_layout_semantic import SemanticLayoutPlan, _quantize
 
@@ -21,6 +22,10 @@ _S_FOLD_MIN_COLUMNS = 11
 _S_FOLD_MIN_FLOW_WIDTH = 2200.0
 _S_FOLD_TIER_CORRIDOR_GAP = 220.0
 
+_ALPHA_TAIL_RE = re.compile(r"^(.+?)[-_]?([A-Z])$")
+_NUMERIC_TAIL_RE = re.compile(r"^(.+?)[-_]0*(\d{1,2})$")
+_EMBEDDED_ALPHA_RE = re.compile(r"^(.+?)[-_]([A-Z])[-_](.+)$")
+
 
 def _train_tag_stem(tag: str) -> tuple[str, str] | None:
     """Extract ``(stem, train_token)`` for A/B or -01/-02 parallel unit tags."""
@@ -28,13 +33,13 @@ def _train_tag_stem(tag: str) -> tuple[str, str] | None:
     cleaned = tag.strip()
     if not cleaned:
         return None
-    alpha_tail = re.match(r"^(.+?)[-_]?([A-Z])$", cleaned)
+    alpha_tail = _ALPHA_TAIL_RE.match(cleaned)
     if alpha_tail and alpha_tail.group(1) and any(ch.isdigit() or ch in "-_" for ch in alpha_tail.group(1)):
         return (alpha_tail.group(1).rstrip("-_"), alpha_tail.group(2))
-    numeric_tail = re.match(r"^(.+?)[-_]0*(\d{1,2})$", cleaned)
+    numeric_tail = _NUMERIC_TAIL_RE.match(cleaned)
     if numeric_tail and numeric_tail.group(1):
         return (numeric_tail.group(1).rstrip("-_"), f"{int(numeric_tail.group(2)):02d}")
-    embedded_alpha = re.match(r"^(.+?)[-_]([A-Z])[-_](.+)$", cleaned)
+    embedded_alpha = _EMBEDDED_ALPHA_RE.match(cleaned)
     if embedded_alpha:
         return (f"{embedded_alpha.group(1)}-{embedded_alpha.group(3)}", embedded_alpha.group(2))
     return None
@@ -136,19 +141,30 @@ def _parallel_groups(plan: SemanticLayoutPlan) -> list[list[str]]:
 
 
 def _overlap(rows: list[dict]) -> bool:
-    for index, left in enumerate(rows):
-        for right in rows[index + 1 :]:
-            if (
-                left["x"] < right["x"] + right["width"]
-                and right["x"] < left["x"] + left["width"]
-                and left["y"] < right["y"] + right["height"]
-                and right["y"] < left["y"] + left["height"]
-            ):
+    if len(rows) < 2:
+        return False
+    ordered = sorted(rows, key=lambda r: r["x"])
+    n = len(ordered)
+    for index in range(n):
+        left = ordered[index]
+        lx2 = left["x"] + left["width"]
+        ly1 = left["y"]
+        ly2 = ly1 + left["height"]
+        for j in range(index + 1, n):
+            right = ordered[j]
+            if right["x"] >= lx2:
+                break
+            if ly1 < right["y"] + right["height"] and right["y"] < ly2:
                 return True
     return False
 
 
-def _apply_s_fold_wrapping(plan: SemanticLayoutPlan, rows: list[dict]) -> list[dict]:
+def _apply_s_fold_wrapping(
+    plan: SemanticLayoutPlan,
+    rows: list[dict],
+    *,
+    fold_mode: Literal["tier_wrap", "serpentine"] = "tier_wrap",
+) -> list[dict]:
     """Fold ultra-long left-to-right chains (>10 columns & >2200px) into 2-3 horizontal spines."""
 
     if (
@@ -185,11 +201,13 @@ def _apply_s_fold_wrapping(plan: SemanticLayoutPlan, rows: list[dict]) -> list[d
         else:
             columns[-1].append(row["engineering_id"])
 
+    col_by_member: dict[str, list[str]] = {
+        nid: col for col in columns for nid in col
+    }
     for child_id, host_id in sorted(hosts.items()):
-        for col in columns:
-            if host_id in col:
-                col.append(child_id)
-                break
+        host_col = col_by_member.get(host_id)
+        if host_col is not None:
+            host_col.append(child_id)
 
     num_cols = len(columns)
     if num_cols < _S_FOLD_MIN_COLUMNS:
@@ -222,21 +240,38 @@ def _apply_s_fold_wrapping(plan: SemanticLayoutPlan, rows: list[dict]) -> list[d
     candidate_rows = [dict(row) for row in rows]
     cand_by_id = {row["engineering_id"]: row for row in candidate_rows}
     base_left = min(cand_by_id[nid]["x"] for col in tier_slices[0] for nid in col)
+    base_right = max(
+        cand_by_id[nid]["x"] + cand_by_id[nid]["width"]
+        for col in tier_slices[0]
+        for nid in col
+    )
     prev_bottom = max(
         cand_by_id[nid]["y"] + cand_by_id[nid]["height"]
         for col in tier_slices[0]
         for nid in col
     )
 
-    for tier_cols in tier_slices[1:]:
+    for tier_offset, tier_cols in enumerate(tier_slices[1:], start=1):
         tier_ids = [nid for col in tier_cols for nid in col]
         tier_left = min(cand_by_id[nid]["x"] for nid in tier_ids)
+        tier_right = max(cand_by_id[nid]["x"] + cand_by_id[nid]["width"] for nid in tier_ids)
         tier_top = min(cand_by_id[nid]["y"] for nid in tier_ids)
-        dx = _quantize(base_left - tier_left)
         dy = _quantize(prev_bottom + _S_FOLD_TIER_CORRIDOR_GAP - tier_top)
-        for nid in tier_ids:
-            cand_by_id[nid]["x"] = _quantize(cand_by_id[nid]["x"] + dx)
-            cand_by_id[nid]["y"] = _quantize(cand_by_id[nid]["y"] + dy)
+        if fold_mode == "serpentine" and tier_offset % 2 == 1:
+            # Mirror column x-positions inside [base_left, max(base_right, base_left + tier_span)]
+            # so odd tiers flow right->left directly beneath the upper tier's right exit.
+            mirror_right = max(base_right, base_left + (tier_right - tier_left))
+            for nid in tier_ids:
+                rel_x = cand_by_id[nid]["x"] - tier_left
+                cand_by_id[nid]["x"] = _quantize(
+                    mirror_right - rel_x - cand_by_id[nid]["width"]
+                )
+                cand_by_id[nid]["y"] = _quantize(cand_by_id[nid]["y"] + dy)
+        else:
+            dx = _quantize(base_left - tier_left)
+            for nid in tier_ids:
+                cand_by_id[nid]["x"] = _quantize(cand_by_id[nid]["x"] + dx)
+                cand_by_id[nid]["y"] = _quantize(cand_by_id[nid]["y"] + dy)
         prev_bottom = max(
             cand_by_id[nid]["y"] + cand_by_id[nid]["height"] for nid in tier_ids
         )
@@ -247,7 +282,10 @@ def _apply_s_fold_wrapping(plan: SemanticLayoutPlan, rows: list[dict]) -> list[d
 
 
 def apply_layout_bands(
-    plan: SemanticLayoutPlan, _snapshot: object = None
+    plan: SemanticLayoutPlan,
+    _snapshot: object = None,
+    *,
+    fold_mode: Literal["tier_wrap", "serpentine"] = "tier_wrap",
 ) -> SemanticLayoutPlan:
     """Apply relief/instrument/utility bands, parallel-train symmetry, and S-fold wrapping."""
 
@@ -477,7 +515,7 @@ def apply_layout_bands(
             if _overlap(rows):
                 restore(set(before), before)
 
-    rows = _apply_s_fold_wrapping(plan, rows)
+    rows = _apply_s_fold_wrapping(plan, rows, fold_mode=fold_mode)
     if _overlap(rows):
         return plan
     if tuple(rows) == plan.placement:
@@ -485,4 +523,4 @@ def apply_layout_bands(
     return replace(plan, placement=tuple(rows))
 
 
-__all__ = ["_parallel_groups", "apply_layout_bands"]
+__all__ = ["_apply_s_fold_wrapping", "_parallel_groups", "apply_layout_bands"]

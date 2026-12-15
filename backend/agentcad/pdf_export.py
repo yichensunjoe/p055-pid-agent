@@ -298,28 +298,35 @@ def build_pdf_export_plan(
 
 
 def _shorten(value: str, maximum: int) -> str:
-    clean = " ".join(value.split())
+    clean = " ".join(value[:2048].split())
     if len(clean) <= maximum:
         return clean
     return clean[: max(1, maximum - 3)] + "..."
 
 
+def _char_width(character: str, size: float) -> float:
+    return size if ord(character) > 255 else size * 0.58
+
+
 def _estimated_text_width(value: str, size: float) -> float:
-    return sum(size if ord(character) > 255 else size * 0.58 for character in value)
+    return sum(_char_width(character, size) for character in value)
 
 
 def _fit_text(value: str, maximum_width: float, size: float) -> str:
-    if _estimated_text_width(value, size) <= maximum_width:
-        return value
+    bounded = value[:2048]
+    if _estimated_text_width(bounded, size) <= maximum_width:
+        return bounded
     suffix = "..."
     available = max(0.0, maximum_width - _estimated_text_width(suffix, size))
-    output = ""
-    for character in value:
-        candidate = output + character
-        if _estimated_text_width(candidate, size) > available:
+    acc = 0.0
+    end_idx = 0
+    for idx, character in enumerate(bounded):
+        w = _char_width(character, size)
+        if acc + w > available:
             break
-        output = candidate
-    return output.rstrip() + suffix
+        acc += w
+        end_idx = idx + 1
+    return bounded[:end_idx].rstrip() + suffix
 
 
 def _text(

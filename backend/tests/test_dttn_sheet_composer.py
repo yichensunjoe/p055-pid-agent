@@ -23,10 +23,14 @@ from agentcad.engineering_sheet_composer import (
     DTTN_INSTITUTE_EN,
     DTTN_IP_DECLARATION_CN,
     DTTN_IP_DECLARATION_EN,
+    INTERLOCK_BOX_ROW_HEIGHT,
+    INTERLOCK_BOX_WIDTH,
     LEFT_BINDING_A_PX,
     MM_TO_PX,
     OPC_FLAG_HEIGHT,
     OPC_FLAG_WIDTH,
+    OPC_GPS_FONT_SIZE,
+    OPC_TOP_FONT_SIZE,
     PAPER_SIZES,
     REV_COL_RATIOS_MM,
     REV_ROW_HEIGHT,
@@ -38,12 +42,24 @@ from agentcad.engineering_sheet_composer import (
     TITLE_BLOCK_HEIGHT,
     TITLE_BLOCK_WIDTH,
     DttnIndexEntry,
+    attach_dttn_concentric_reducer,
+    attach_dttn_interlock_box,
+    attach_dttn_isa_alarm_marker,
+    attach_dttn_nozzle_flanges,
+    attach_dttn_valve_fail_badge,
     build_agent_drawing_sheet,
+    compose_dttn_concentric_reducer,
+    compose_dttn_control_valve_fail_badge,
     compose_dttn_drawing_index_sheet,
+    compose_dttn_interlock_box,
+    compose_dttn_isa_alarm_marker,
+    compose_dttn_narrow_opc_flag,
+    compose_dttn_nozzle_flange_pair,
     compose_dttn_symbol_legend_sheet,
     dttn_frame_geometry,
     dttn_zone_for_point,
     engineering_frame,
+    resolve_symbol_cavity_label,
 )
 from agentcad.m7_diagram_adapter import adapt
 from agentcad.m7_diagram_spec import (
@@ -62,6 +78,7 @@ from agentcad.models import (
     LineElement,
     Point,
     PolylineElement,
+    Style,
     SymbolElement,
     TextElement,
 )
@@ -1101,3 +1118,345 @@ def test_a0_viewport_auto_fit_achieves_golden_occupancy_and_avoids_title_stack()
     assert 0.68 <= occupancy_ratio <= 0.86, occupancy_ratio
     report = analyze_diagram_quality(doc, SymbolRegistry())
     assert report.passed is True, report.issues
+
+
+def test_intra_sheet_zone_continuation_eliminates_3800px_return_pipe_and_passes_verified_svg(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    db_path = tmp_path / "intra_sheet_verify.db"
+    monkeypatch.setenv("PID_AGENT_DATABASE_PATH", str(db_path))
+
+    entities = [
+        {
+            "engineering_id": "opc_in",
+            "kind": "equipment",
+            "system_id": "tier_top",
+            "tag": "IN-01",
+            "name": "前段来气",
+            "symbol_key": "off_page_connector_in",
+        }
+    ]
+    connections = []
+    prev_id = "opc_in"
+    prev_port = "process"
+    for idx in range(1, 13):
+        sys_id = "tier_top" if idx <= 6 else "tier_bot"
+        eid = f"v_{idx:02d}"
+        entities.append(
+            {
+                "engineering_id": eid,
+                "kind": "equipment",
+                "system_id": sys_id,
+                "tag": f"V-{100 + idx}",
+                "name": f"衰变储罐{idx}",
+                "symbol_key": "gas_tank",
+            }
+        )
+        connections.append(
+            {
+                "engineering_id": f"c_{idx:02d}",
+                "source_engineering_id": prev_id,
+                "source_port_id": prev_port,
+                "target_engineering_id": eid,
+                "target_port_id": "in",
+                "nominal_diameter": "DN50",
+                "tag": f"PL-{100 + idx}",
+            }
+        )
+        prev_id = eid
+        prev_port = "out"
+
+    entities.append(
+        {
+            "engineering_id": "opc_out",
+            "kind": "equipment",
+            "system_id": "tier_bot",
+            "tag": "OUT-01",
+            "name": "去后段精制",
+            "symbol_key": "off_page_connector_out",
+        }
+    )
+    connections.append(
+        {
+            "engineering_id": "c_out",
+            "source_engineering_id": prev_id,
+            "source_port_id": "out",
+            "target_engineering_id": "opc_out",
+            "target_port_id": "process",
+            "nominal_diameter": "DN50",
+            "tag": "PL-199",
+        }
+    )
+
+    payload = {
+        "name": "双层折行跨层分区接续旗标验证图（消除3800px空回程横管）",
+        "task_id": "dttn-intra-sheet-cont",
+        "paper_size": "A0",
+        "title_block": {
+            "project_name": "300 MWe 双流体钍基熔盐堆核能示范工程",
+            "project_code": "DTTN-300",
+            "sub_item_code": "OGS",
+            "specialty": "工艺",
+            "stage": "初步设计",
+            "drawing_number": "DTTN-300-OGS-PID-777",
+            "revision": "A",
+            "sheet_number": "1",
+            "sheet_total": "1",
+        },
+        "interfaces": [
+            {"entity_id": "opc_in", "direction": "in", "destination": "自覆盖气母管 /001.2D"},
+            {"entity_id": "opc_out", "direction": "out", "destination": "去低温精馏段 /002.15L"},
+        ],
+        "pipe_notes": {
+            c["engineering_id"]: f"{c['tag']} 尾气处理主工艺管"
+            for c in connections
+        },
+        "skid_groups": [
+            {
+                "kind": "interlock_box",
+                "box_id": "il_777",
+                "instrument_id": "v_02",
+                "rows": [["PAHH-102", "CLOSE", "HV-101"]],
+            }
+        ],
+        "spec": {
+            "systems": [
+                {"system_id": "tier_top", "name": "上层前段衰变列", "order": 0},
+                {"system_id": "tier_bot", "name": "下层后段衰变列", "order": 1},
+            ],
+            "entities": entities,
+            "connections": connections,
+        },
+    }
+
+    from agentcad.main import create_app
+
+    client = TestClient(create_app())
+    resp = client.post("/api/v2/agent/draw-spec", json=payload)
+    assert resp.status_code == 201, resp.text
+    body = resp.json()
+    doc_id = body["document_id"]
+    vresp = client.get(
+        f"/api/v2/documents/{doc_id}/agent/verified.svg",
+        params={"revision": body["revision"]},
+    )
+    assert vresp.status_code == 200, vresp.text
+    svg_text = vresp.text
+    assert "接本图下层" in svg_text
+    assert "自本图上层" in svg_text
+    assert "/本图." in svg_text
+    assert 'data-cavity-label="true"' in svg_text
+
+    # Verify zero >1500px inter-tier horizontal return segments and exact reciprocal /本图.<zone> coordinates
+    req = AgentDrawingRequest.model_validate(payload)
+    spec = check_drawing_intent(req)
+    _, layout = _materialize_spec(spec.model_dump(mode="json"))
+    doc = build_agent_drawing_sheet(layout, spec, req).to_document(name=req.name)
+
+    for el in doc.elements:
+        if isinstance(el, ConnectorElement):
+            for p_a, p_b in zip(el.points, el.points[1:], strict=False):
+                if abs(p_a.y - p_b.y) < 1.0:
+                    assert abs(p_b.x - p_a.x) < 1500.0, f"Long return pipe survived on {el.id}"
+
+    intra_labels = [
+        el
+        for el in doc.elements
+        if isinstance(el, TextElement)
+        and el.metadata.get("annotation_role") == "opc_flag_label"
+        and "/本图." in el.text
+    ]
+    assert len(intra_labels) == 2
+    by_head = {lbl.text.splitlines()[0]: lbl for lbl in intra_labels}
+    assert set(by_head) == {"接本图下层", "自本图上层"}
+
+    flags_by_host = {
+        str(el.metadata["subject_element_id"]): el
+        for el in doc.elements
+        if isinstance(el, PolylineElement) and el.metadata.get("annotation_role") == "opc_flag_frame"
+    }
+    upper_lbl = by_head["接本图下层"]
+    lower_lbl = by_head["自本图上层"]
+    upper_poly = flags_by_host[str(upper_lbl.metadata["subject_element_id"])]
+    lower_poly = flags_by_host[str(lower_lbl.metadata["subject_element_id"])]
+    upper_cx = sum(min_max for min_max in (min(p.x for p in upper_poly.points), max(p.x for p in upper_poly.points))) / 2.0
+    upper_cy = sum(min_max for min_max in (min(p.y for p in upper_poly.points), max(p.y for p in upper_poly.points))) / 2.0
+    lower_cx = sum(min_max for min_max in (min(p.x for p in lower_poly.points), max(p.x for p in lower_poly.points))) / 2.0
+    lower_cy = sum(min_max for min_max in (min(p.y for p in lower_poly.points), max(p.y for p in lower_poly.points))) / 2.0
+    assert upper_lbl.text.splitlines()[1] == f"/本图.{dttn_zone_for_point('A0', lower_cx, lower_cy)}"
+    assert lower_lbl.text.splitlines()[1] == f"/本图.{dttn_zone_for_point('A0', upper_cx, upper_cy)}"
+
+
+def test_vertical_narrow_opc_flags_cavity_tags_and_pid_micro_primitives() -> None:
+    registry = SymbolRegistry()
+
+    # 1. Vertical ±90° and 0°/180° narrow OPC flags + upgraded 11.4 / 10.4 px dual-line typography
+    for rot, direc, expected_wh in (
+        (0.0, "in", (OPC_FLAG_WIDTH, OPC_FLAG_HEIGHT)),
+        (180.0, "out", (OPC_FLAG_WIDTH, OPC_FLAG_HEIGHT)),
+        (90.0, "in", (OPC_FLAG_HEIGHT, OPC_FLAG_WIDTH)),
+        (-90.0, "out", (OPC_FLAG_HEIGHT, OPC_FLAG_WIDTH)),
+    ):
+        seed = SymbolElement(
+            id=f"opc_test_{int(rot)}_{direc}",
+            symbol_key=f"off_page_connector_{direc}",
+            position=Point(x=420.0, y=380.0),
+            width=22.0,
+            height=38.0,
+            rotation=rot,
+            style=Style(stroke="#000000", stroke_width=STROKE_SECONDARY),
+        )
+        _, poly, txt, f_rect = compose_dttn_narrow_opc_flag(
+            seed,
+            paper_size="A0",
+            direction=direc,  # type: ignore[arg-type]
+            explicit_line1="接高纯氦气总管",
+            explicit_line2="/002.15L",
+            port_point=Point(x=420.0, y=380.0),
+        )
+        assert (f_rect.x2 - f_rect.x1) == pytest.approx(expected_wh[0], abs=0.5)
+        assert (f_rect.y2 - f_rect.y1) == pytest.approx(expected_wh[1], abs=0.5)
+        assert len(poly.points) == 5
+        lfs = txt.metadata.get("line_font_sizes")
+        assert isinstance(lfs, list) and len(lfs) == 2
+        assert 10.5 <= float(lfs[0]) <= 11.5
+        assert 9.5 <= float(lfs[1]) <= 10.5
+        assert float(lfs[0]) == pytest.approx(OPC_TOP_FONT_SIZE)
+        assert float(lfs[1]) == pytest.approx(OPC_GPS_FONT_SIZE)
+        assert txt.metadata.get("monospace_lines") == [1]
+
+    # 2. Cavity-centered equipment tag placement & SYMBOL_TEXT_OVERFLOW guard
+    vessel = SymbolElement(
+        id="sym_vessel_cav",
+        symbol_key="gas_tank",
+        position=Point(x=160.0, y=140.0),
+        width=96.0,
+        height=116.0,
+        style=Style(stroke="#000000", stroke_width=STROKE_SECONDARY),
+    )
+    cav_meta, rem_caption = resolve_symbol_cavity_label(
+        vessel, registry.get("gas_tank"), "V-301A", "加压衰变缓冲储罐"
+    )
+    assert cav_meta is not None
+    assert cav_meta["lines"] == ["V-301A"]
+    assert cav_meta["halo"] is True
+    assert rem_caption == "加压衰变缓冲储罐"
+
+    # Negative check: deliberately oversized cavity label triggers SYMBOL_TEXT_OVERFLOW
+    overflow_vessel = vessel.model_copy(
+        update={
+            "metadata": {
+                "cavity_label": {
+                    "lines": ["EXTREMELY-OVERSIZED-CAVITY-TAG-999999"],
+                    "x": 40.0,
+                    "y": 50.0,
+                    "font_size": 24.0,
+                    "anchor": "middle",
+                    "halo": True,
+                }
+            }
+        }
+    )
+    bad_report = analyze_diagram_quality(
+        Document(id="doc_cav_overflow", elements=[overflow_vessel]), registry
+    )
+    assert any(issue.code == "SYMBOL_TEXT_OVERFLOW" for issue in bad_report.issues)
+
+    # 3. Design-institute P&ID micro-primitives & Document attachers
+    c_valve = SymbolElement(
+        id="sym_fv301",
+        symbol_key="control_valve",
+        position=Point(x=340.0, y=182.0),
+        width=56.0,
+        height=36.0,
+        style=Style(stroke="#000000", stroke_width=STROKE_SECONDARY),
+    )
+    dcs_pica = SymbolElement(
+        id="sym_pica301",
+        symbol_key="pressure_indicator",
+        position=Point(x=520.0, y=160.0),
+        width=46.0,
+        height=46.0,
+        label="PICA\n301",
+        style=Style(stroke="#000000", stroke_width=STROKE_SECONDARY),
+        metadata={"dcs": True, "engineering_id": "pica_301"},
+    )
+    main_pipe = ConnectorElement(
+        id="conn_v301_fv301",
+        points=[Point(x=256.0, y=198.0), Point(x=340.0, y=198.0)],
+        source=ConnectorEndpoint(element_id=vessel.id, port_id="out", point=Point(x=256.0, y=198.0)),
+        target=ConnectorEndpoint(element_id=c_valve.id, port_id="in", point=Point(x=340.0, y=198.0)),
+        flow_direction="forward",
+        style=Style(stroke="#000000", stroke_width=STROKE_PRIMARY_PIPE),
+    )
+    doc = Document(
+        id="doc_micro_primitives",
+        name="DTTN Micro-Primitives",
+        canvas={"width": 1200, "height": 800},
+        metadata={"cad_profile": "dttn", "paper_size": "A2"},
+        elements=[
+            vessel.model_copy(update={"metadata": {"cavity_label": cav_meta}}),
+            c_valve,
+            dcs_pica,
+            main_pipe,
+        ],
+    )
+    doc = attach_dttn_nozzle_flanges(doc, registry=registry)
+    doc = attach_dttn_concentric_reducer(doc, "conn_v301_fv301", size_label="65×50", fraction=0.45)
+    doc = attach_dttn_valve_fail_badge(doc, "sym_fv301", "FC")
+    doc = attach_dttn_isa_alarm_marker(doc, "sym_pica301", "HH")
+    doc = attach_dttn_interlock_box(
+        doc,
+        box_id="isz_301",
+        dcs_element_id="pica_301",
+        rows=[
+            ("PAHH-301", "CLOSE", "FV-301"),
+            ("PAL-301", "ALARM", "DCS"),
+        ],
+    )
+
+    flanges = [
+        el
+        for el in doc.elements
+        if isinstance(el, LineElement) and el.metadata.get("annotation_role") == "nozzle_flange"
+    ]
+    assert len(flanges) == 2
+    assert flanges[0].style.stroke_width == pytest.approx(STROKE_THIN_FRAME)
+    assert abs(flanges[0].end.y - flanges[0].start.y) == pytest.approx(6.0 * MM_TO_PX, abs=0.2)
+    assert abs(flanges[1].start.x - flanges[0].start.x) == pytest.approx(1.8 * MM_TO_PX, abs=0.2)
+
+    reducers = [
+        el
+        for el in doc.elements
+        if isinstance(el, PolylineElement) and el.metadata.get("annotation_role") == "concentric_reducer"
+    ]
+    assert len(reducers) == 1
+    assert reducers[0].style.fill == "#FFFFFF"
+    assert any(isinstance(el, TextElement) and el.text == "65×50" for el in doc.elements)
+    assert any(isinstance(el, TextElement) and el.text == "FC" for el in doc.elements)
+    assert any(isinstance(el, TextElement) and el.text == "HH" for el in doc.elements)
+
+    il_boxes = [
+        el
+        for el in doc.elements
+        if el.type == "rectangle" and el.metadata.get("annotation_role") == "interlock_table"
+    ]
+    assert len(il_boxes) == 1
+    assert il_boxes[0].width == pytest.approx(INTERLOCK_BOX_WIDTH)
+    assert il_boxes[0].height == pytest.approx(3 * INTERLOCK_BOX_ROW_HEIGHT)
+    il_leads = [
+        el
+        for el in doc.elements
+        if isinstance(el, PolylineElement) and el.metadata.get("annotation_role") == "interlock_signal_line"
+    ]
+    assert len(il_leads) == 1
+    assert il_leads[0].style.stroke_width == pytest.approx(STROKE_FINE)
+    assert len(il_leads[0].style.dash) >= 2
+
+    # Direct constructor sanity checks
+    assert len(compose_dttn_nozzle_flange_pair("f0", Point(x=0, y=0), (0.0, 0.0))) == 0
+    assert len(compose_dttn_concentric_reducer("r0", Point(x=50, y=50), direction="down")) == 2
+    assert len(compose_dttn_control_valve_fail_badge("v0", c_valve, "FO")) == 3
+    assert len(compose_dttn_isa_alarm_marker("a0", dcs_pica, "L", side="left")) == 3
+    assert len(compose_dttn_interlock_box("b0", [("S1", "OPEN", "XV-1")], position=Point(x=40, y=40))) >= 7

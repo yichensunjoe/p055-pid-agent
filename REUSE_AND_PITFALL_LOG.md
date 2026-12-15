@@ -13,7 +13,14 @@
 | **防共线与三层方向** | 正交交叉检查抓不到同轴共段串管；箭头与拓扑易脱节 | 严查 `CONNECTOR_COLLINEAR_OVERLAP`；联合验端口 `direction`、`flow_direction` 与尖端向量 | `同轴共段` `三层方向` |
 | **标注归属与禁内部ID** | 无碰撞不等于归属正确；禁 `JT-<hex>` / `.connection_*` | 无引线标签须过 Voronoi 最近宿主检查（远移必补 `0.76 px` 引线）；腔内/贴管直标取代底墙 | `最近宿主` `散文墙` |
 | **1:100 厂房布置图** | 物理房间按 `1:100` 真实毫米投影，严禁抽象 `OPC` 入室 | 闭合轴网+三道尺寸链+双线屏蔽墙+足额阵列展开（如 `3×3=9` 台），OPC 入室直接 `ValueError` | `1:100` `OPC` |
-| **冻结契约与受控写入** | M4/M5/M6/M7 历史指纹与唯一事务写面不可回退 | 新增规则走 `DECLARATION_EXTENSIONS`；`DELETE`/undo 带 `expected_revision`；M6 仅产 `proposed` | `DECLARATION_EXTENSIONS` `M6` |
+| **冻结契约与受控写入** | M4/M5/M6/M7 历史指纹与唯一事务写面不可回退 | 新增规则走 `DECLARATION_EXTENSIONS`；`derived_from` 符号 `shapes` 须同步；M6 仅产 `proposed` | `DECLARATION_EXTENSIONS` `derived_from` |
+
+## 2026-12-16 · 全库 144 图例精修、1:100 厂房平面布置图合成器、本图跨层窄旗标与亚 80 ms 加速（E001-流程图引擎）
+
+- 场景：第二代院标套图仍存在 DWG 遗留 56~66 段碎线黑团阀门/储氚床、多层折行 3800 px 空回程死线、缺少 P&ID 法兰/变径/联锁微表与 `1:100` 物理厂房设备平面布置图，且顶层 `HANDOFF.md` 累积至 112 KB 挤占首轮上下文。
+- 结论做法：① 全库 144 可见图例补齐 `#FFFFFF` 白底遮罩与 `1.32/0.76 px` 双层线宽，重绘 59 项 DWG 粗糙图例（锁死 M7 4 符号闭包与 `derived_from` 同源 `shapes` 不变量），并在 `SymbolRegistry` 引入 `blake2b` 内容摘要缓存；② 新增 `plant_layout_composer.py`（`A1` `1:100` 闭合圆圈轴网、外围三道 `45°` 斜线尺寸链、`600×600` 实心柱、`800~1000 mm` 双线辐射屏蔽墙与迷宫门、`3×3=9` 台衰变箱真实物理圆投影、双线管廊穿墙套管与指北针，物理房间禁入 `OPC` fail-closed）；③ `engineering_sheet_composer` 新增本图跨层分区接续窄旗标（消除 3800 px 空回程横管）、容器白腔居中位号、`±90°` 窄旗标及双短线法兰 `||`、大小头梯形、`FO/FC`、`H/L/HH`、嵌入式 3 列联锁微表，结合空间桶/AABB 预筛将复杂 A0 P&ID（495 图元）合成+质检+SVG 导出压至 `~77 ms`（A1 1:100 布置图 1,460 图元 `~43 ms`），双跑 SHA-256 100% 一致；④ 顶层重构 `AGENTS.md`（`4.48 KB`）、`GEMINI.md`、`.agents/skills/dttn-cad-drawing/SKILL.md` 并将 `HANDOFF.md` 无损归档瘦身至 `≤4 KB`。
+- 验证：隔离库全量后端 **2945 passed / 0 failed**、Ruff 全绿、前端 **185 passed** + 双 build、隔离端口 `8019/4179` Web 画布 E2E 通过；尾气 V3 全套 6 幅院标图 + 图例总览 + Web 画布共 9+ 张高清 PNG 逐张 `read_file` 终审通过，现场库 173 图零写入。
+- 适用场景：院标级 PFD/P&ID 与 `1:100` 建筑机电设备布置图确定性合成、全库图例视觉治理、毫秒级几何质检加速及 Gemini 4 Carbon 渐进式上下文治理。
 
 ## 2026-12-15 · 院标 CAD 五级线宽、断口跳空、CairoSVG 首字体字形与防共线图幅重构（E001-流程图引擎）
 

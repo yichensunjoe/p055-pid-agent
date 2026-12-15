@@ -31,7 +31,7 @@ from agentcad.symbols import SymbolRegistry
 
 MAP_PATH = Path(__file__).parents[1] / "agentcad" / "data" / "symbol_detection_class_map.json"
 SCHEMA = "pid-agent.symbol-detection-class-map/1"
-REGISTRY_FINGERPRINT = "1407604bf82898980612c682ab7a605394b246968e95b424a5e7c9e4c7d69de8"
+REGISTRY_FINGERPRINT = "ba0da169bf9f2d04c4319985d1effac51f011923340ea6c4fbd0e25e5b8dc0a1"
 
 
 @pytest.fixture(autouse=True)

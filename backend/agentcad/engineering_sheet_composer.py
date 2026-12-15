@@ -6091,3 +6091,21 @@ def compose_dttn_symbol_legend_sheet(
         document_id=document_id,
         extra_metadata={"sheet_role": "symbol_legend"},
     )
+
+
+_REEXPORTED_PLANT_LAYOUT_NAMES = {
+    "PlantLayoutIssue",
+    "PlantLayoutSpec",
+    "PlantLayoutValidationReport",
+    "build_dttn_offgas_plant_layout_spec",
+    "compose_dttn_plant_layout_sheet",
+    "validate_plant_layout",
+}
+
+
+def __getattr__(name: str) -> Any:
+    if name in _REEXPORTED_PLANT_LAYOUT_NAMES:
+        from . import plant_layout_composer
+
+        return getattr(plant_layout_composer, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

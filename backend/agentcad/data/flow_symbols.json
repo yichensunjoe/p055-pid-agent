@@ -56,6 +56,25 @@
           "fill": "#FFFFFF"
         },
         {
+          "type": "polyline",
+          "points": [
+            [
+              86,
+              6.5
+            ],
+            [
+              97,
+              13
+            ],
+            [
+              86,
+              19.5
+            ]
+          ],
+          "closed": false,
+          "stroke_width": 0.76
+        },
+        {
           "type": "text",
           "x": 50,
           "y": 16.5,
@@ -113,6 +132,33 @@
           ],
           "closed": true,
           "fill": "#FFFFFF"
+        },
+        {
+          "type": "polyline",
+          "points": [
+            [
+              86,
+              6.5
+            ],
+            [
+              97,
+              13
+            ],
+            [
+              86,
+              19.5
+            ]
+          ],
+          "closed": false,
+          "stroke_width": 0.76
+        },
+        {
+          "type": "line",
+          "x1": 6,
+          "y1": 6,
+          "x2": 6,
+          "y2": 20,
+          "stroke_width": 0.76
         },
         {
           "type": "text",

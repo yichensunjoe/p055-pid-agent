@@ -1378,13 +1378,34 @@ def engineering_frame(
             )
 
     # Center 80 × 36 mm Drawing Title Spanning Cell (auto-wrapped & centered, one <text> per line)
+    def _wrap_title_clean(raw_t: str, fs: float, max_w: float) -> list[str]:
+        # Prefer clean semantic split before full-width parenthetical qualifiers (e.g. （P&ID...）)
+        # so tokens like 'P&ID' or '300MWe' are never cleaved across line breaks.
+        if "（" in raw_t and _width(raw_t, fs) > max_w:
+            head, tail = raw_t.split("（", 1)
+            tail = "（" + tail
+            if head and _width(head, fs) <= max_w and _width(tail, fs) <= max_w:
+                return [head, tail]
+        safe_t = raw_t.replace("P&ID", "P\u00a0&\u00a0ID").replace("300 MWe", "300MWe")
+        wrapped = [
+            ln.replace("P\u00a0&\u00a0ID", "P&ID")
+            for ln in wrap_annotation_lines(safe_t, fs, max_w)
+        ]
+        # Repair if 'P&' was still split from 'ID'
+        for idx_l in range(len(wrapped) - 1):
+            if wrapped[idx_l].endswith("P&") and wrapped[idx_l + 1].startswith("ID"):
+                wrapped[idx_l] = wrapped[idx_l][:-2].rstrip("（(")
+                prefix_p = "（P&ID" if "（" in raw_t and not wrapped[idx_l + 1].startswith("（") else "P&ID"
+                wrapped[idx_l + 1] = prefix_p + wrapped[idx_l + 1][2:]
+        return [ln for ln in wrapped if ln]
+
     clean_title = _one_line(drawing_name)
     title_max_w = (title_x2 - sig_x2) - 22.0
     title_fs = 14.5
-    wrapped_title = wrap_annotation_lines(clean_title, title_fs, title_max_w)
+    wrapped_title = _wrap_title_clean(clean_title, title_fs, title_max_w)
     if len(wrapped_title) >= 3:
         title_fs = 12.0
-        wrapped_title = wrap_annotation_lines(clean_title, title_fs, title_max_w)
+        wrapped_title = _wrap_title_clean(clean_title, title_fs, title_max_w)
     if len(wrapped_title) > 4:
         wrapped_title = wrapped_title[:4]
     line_step = title_fs * 1.68  # >= 4 px gap between lines so text_bounds.expanded(2) never overlaps
@@ -1801,6 +1822,8 @@ def _should_suppress_entity_caption(symbol: SymbolElement, tag: str, name: str) 
         return True
     if symbol.symbol_key == "pipe_tee":
         return True
+    if isinstance(symbol.metadata.get("isa_bubble"), dict) and symbol.metadata["isa_bubble"].get("func"):
+        return True
     if re.match(r"^(?:JT|OPC)-[0-9a-fA-F]{4,}", tag.strip()):
         return True
     if ".connection_" in tag or ".connection_" in name:
@@ -1894,11 +1917,18 @@ def _build_dttn_framed_sheet(
     avail_h = max(100.0, (vp_bottom - vp_top) - 56.0)
 
     s_fit = min(avail_w / core_w, avail_h / core_h)
-    s_golden = min((avail_w * 0.78) / core_w, (avail_h * 0.78) / core_h)
+    inner_w_span = geom.inner_right - geom.inner_left
     n_sym = len(raw_symbols)
+    if paper_size == "A0" and n_sym >= 15:
+        target_w_core = max(120.0, avail_w * 0.91)
+    else:
+        target_w_core = max(120.0, inner_w_span * 0.79 - extra_left - extra_right)
+    s_golden = min(target_w_core / core_w, (avail_h * 0.94) / core_h)
     if n_sym <= 3:
         s_cap = 1.20
     elif n_sym <= 6:
+        s_cap = 1.55
+    elif paper_size == "A0" and n_sym >= 15:
         s_cap = 1.55
     else:
         s_cap = 2.35
@@ -1912,13 +1942,70 @@ def _build_dttn_framed_sheet(
 
     scaled_w = core_w * scale
     scaled_h = core_h * scale
+
+    # Expand strictly symbol-free inter-system horizontal corridors on multi-tier A0/A1 sheets
+    # so horizontal process tiers breathe across L/M -> B/C without distorting symbol aspect ratios.
+    corridors: list[tuple[float, float, float]] = []
+    total_extra_y = 0.0
+    if paper_size in {"A0", "A1"} and n_sym >= 15 and len(spec.systems) >= 2:
+        ordered_sys = sorted(spec.systems, key=lambda s: s.order)
+        sys_bands: list[tuple[float, float]] = []
+        all_occ_y: list[tuple[float, float]] = [
+            (sym.position.y, sym.position.y + sym.height) for sym in raw_symbols
+        ] + [
+            (j.position.y - j.radius, j.position.y + j.radius) for j in raw_junctions
+        ]
+        for sys_obj in ordered_sys:
+            s_syms = [
+                sym
+                for sym in raw_symbols
+                if nodes[str(sym.metadata.get("engineering_id", ""))].system_id == sys_obj.system_id
+            ]
+            if not s_syms:
+                continue
+            sys_bands.append(
+                (
+                    min(sym.position.y for sym in s_syms),
+                    max(sym.position.y + sym.height for sym in s_syms),
+                )
+            )
+        raw_gaps: list[tuple[float, float]] = []
+        for idx_b in range(len(sys_bands) - 1):
+            g1 = sys_bands[idx_b][1] + 4.0
+            g2 = sys_bands[idx_b + 1][0] - 4.0
+            if g2 - g1 < 16.0:
+                continue
+            if any(not (oy2 <= g1 or oy1 >= g2) for oy1, oy2 in all_occ_y):
+                continue
+            raw_gaps.append((g1, g2))
+        target_total_h = avail_h * 0.85
+        if raw_gaps and scaled_h < target_total_h - 24.0:
+            max_per_gap = 560.0 if paper_size == "A0" else 280.0
+            total_extra_y = min(max_per_gap * len(raw_gaps), target_total_h - scaled_h)
+            per_gap_add = round(total_extra_y / len(raw_gaps), 4)
+            total_extra_y = per_gap_add * len(raw_gaps)
+            corridors = [(g1, g2, per_gap_add) for g1, g2 in raw_gaps]
+
+    total_scaled_h = scaled_h + total_extra_y
     # Center the full visual envelope (including OPC flag overhangs) inside [vp_left, vp_right] × [vp_top, vp_bottom]
     total_env_w = extra_left + scaled_w + extra_right
     tx = vp_left + max(0.0, (vp_right - vp_left - total_env_w) / 2) + extra_left - raw_x1 * scale
-    ty = vp_top + max(0.0, (vp_bottom - vp_top - scaled_h) / 2) - raw_y1 * scale
+    ty = vp_top + max(0.0, (vp_bottom - vp_top - total_scaled_h) / 2) - raw_y1 * scale
 
     def xform(pt: Point) -> Point:
-        return Point(x=round(pt.x * scale + tx, 6), y=round(pt.y * scale + ty, 6))
+        y_extra = 0.0
+        for g_y1, g_y2, g_add in corridors:
+            if pt.y <= g_y1:
+                break
+            if pt.y >= g_y2:
+                y_extra += g_add
+            else:
+                y_extra += g_add * ((pt.y - g_y1) / (g_y2 - g_y1))
+                break
+        return Point(
+            x=round(pt.x * scale + tx, 6),
+            y=round(pt.y * scale + ty + y_extra, 6),
+        )
 
     # 3. Transform symbols, junctions, connectors + apply 5-tier styles & narrow OPC flags
     symbols: list[SymbolElement] = []
@@ -2073,6 +2160,26 @@ def _build_dttn_framed_sheet(
             placed_texts.append(opc_text)
             continue
 
+        moved_meta = dict(item.metadata)
+        if "valve" in item.symbol_key.casefold():
+            combined_v = f"{fact.tag} {fact.name}"
+            if (
+                moved_meta.get("valve_normal_state") == "NC"
+                or re.search(r"\bNC\b", combined_v)
+                or any(tok in combined_v for tok in ("常闭", "排凝", "排污", "旁路"))
+            ):
+                moved_meta["valve_normal_state"] = "NC"
+        if fact.kind == "instrument":
+            isa_match = re.match(r"^([A-Z]{2,5})[-_ ]?([0-9]{2,4}[A-Z]?)$", fact.tag.strip())
+            if isa_match:
+                func_code, loop_code = isa_match.group(1), isa_match.group(2)
+                mount_kind = "dcs" if ("C" in func_code[1:] or func_code.endswith(("CA", "CS", "C"))) else "local"
+                moved_meta["isa_bubble"] = {
+                    "func": func_code,
+                    "loop": loop_code,
+                    "mount": mount_kind,
+                }
+
         moved = item.model_copy(
             update={
                 "position": pos,
@@ -2081,6 +2188,7 @@ def _build_dttn_framed_sheet(
                 "name": fact.name,
                 "label": "",
                 "style": Style(stroke=PURE_BLACK, fill=item.style.fill, stroke_width=STROKE_SECONDARY),
+                "metadata": moved_meta,
             }
         )
         symbols.append(moved)
@@ -2102,6 +2210,90 @@ def _build_dttn_framed_sheet(
         if jrect is not None:
             obstacles.append(jrect.expanded(3.0))
 
+    # Eliminate sub-micrometer IEEE-754 rounding drift after viewport scaling so
+    # service._bind_manual_endpoints sees exact bit-identical port coordinates (<= 1e-12).
+    from .drafting_geometry import symbol_port_point
+
+    sym_reg = SymbolRegistry()
+    sym_idx_by_id = {sym.id: idx for idx, sym in enumerate(symbols)}
+    junc_by_id = {junc.id: junc for junc in junctions}
+
+    def _exact_endpoint(el_id: str | None, port_id: str | None) -> Point | None:
+        if not el_id or not port_id:
+            return None
+        if el_id in sym_idx_by_id:
+            sym = symbols[sym_idx_by_id[el_id]]
+            defn = sym_reg.get(sym.symbol_key)
+            port = next((p for p in defn.ports if p.id == port_id), None)
+            if port is not None:
+                return symbol_port_point(sym, port, defn)
+        if el_id in junc_by_id and port_id == "node":
+            return junc_by_id[el_id].position
+        return None
+
+    ordered_2pt = sorted(
+        (
+            item
+            for item in raw_connectors
+            if len(item.points) == 2 and item.source is not None and item.target is not None
+        ),
+        key=lambda c: (min(c.points[0].x, c.points[1].x), min(c.points[0].y, c.points[1].y), c.id),
+    )
+    for _pass in range(3):
+        changed_bit = False
+        locked_y: set[str] = set()
+        locked_x: set[str] = set()
+        for item in ordered_2pt:
+            assert item.source is not None and item.target is not None
+            src_id = item.source.element_id
+            tgt_id = item.target.element_id
+            p_src = _exact_endpoint(src_id, item.source.port_id)
+            p_tgt = _exact_endpoint(tgt_id, item.target.port_id)
+            if p_src is None or p_tgt is None:
+                continue
+            if abs(item.points[0].y - item.points[1].y) <= 1e-6 and 0.0 < abs(p_src.y - p_tgt.y) < 5e-3:
+                if tgt_id and tgt_id in sym_idx_by_id and tgt_id not in locked_y:
+                    move_id, dy_bit = tgt_id, p_src.y - p_tgt.y
+                elif src_id and src_id in sym_idx_by_id and src_id not in locked_y:
+                    move_id, dy_bit = src_id, p_tgt.y - p_src.y
+                else:
+                    continue
+                m_sym = symbols[sym_idx_by_id[move_id]]
+                symbols[sym_idx_by_id[move_id]] = m_sym.model_copy(
+                    update={"position": Point(x=m_sym.position.x, y=m_sym.position.y + dy_bit)}
+                )
+                p_src2 = _exact_endpoint(src_id, item.source.port_id)
+                p_tgt2 = _exact_endpoint(tgt_id, item.target.port_id)
+                if p_src2 is not None and p_tgt2 is not None and p_src2.y != p_tgt2.y:
+                    m_sym2 = symbols[sym_idx_by_id[move_id]]
+                    rem_dy = (p_src2.y - p_tgt2.y) if move_id == tgt_id else (p_tgt2.y - p_src2.y)
+                    symbols[sym_idx_by_id[move_id]] = m_sym2.model_copy(
+                        update={"position": Point(x=m_sym2.position.x, y=m_sym2.position.y + rem_dy)}
+                    )
+                if src_id:
+                    locked_y.add(src_id)
+                if tgt_id:
+                    locked_y.add(tgt_id)
+                changed_bit = True
+            elif abs(item.points[0].x - item.points[1].x) <= 1e-6 and 0.0 < abs(p_src.x - p_tgt.x) < 5e-3:
+                if tgt_id and tgt_id in sym_idx_by_id and tgt_id not in locked_x:
+                    move_id, dx_bit = tgt_id, p_src.x - p_tgt.x
+                elif src_id and src_id in sym_idx_by_id and src_id not in locked_x:
+                    move_id, dx_bit = src_id, p_tgt.x - p_src.x
+                else:
+                    continue
+                m_sym = symbols[sym_idx_by_id[move_id]]
+                symbols[sym_idx_by_id[move_id]] = m_sym.model_copy(
+                    update={"position": Point(x=m_sym.position.x + dx_bit, y=m_sym.position.y)}
+                )
+                if src_id:
+                    locked_x.add(src_id)
+                if tgt_id:
+                    locked_x.add(tgt_id)
+                changed_bit = True
+        if not changed_bit:
+            break
+
     line_tiers: dict[str, Literal["primary", "secondary", "instrument"]] = {}
     for item in raw_connectors:
         eng_id = str(item.metadata.get("engineering_id", ""))
@@ -2117,6 +2309,25 @@ def _build_dttn_framed_sheet(
         line_tiers[item.id] = tier
         pts = [xform(point) for point in item.points]
         assert item.source is not None and item.target is not None
+        p_src = _exact_endpoint(item.source.element_id, item.source.port_id)
+        p_tgt = _exact_endpoint(item.target.element_id, item.target.port_id)
+        if p_src is not None:
+            if len(pts) >= 2:
+                if abs(pts[0].y - pts[1].y) < 5e-3:
+                    pts[1] = Point(x=pts[1].x, y=p_src.y)
+                elif abs(pts[0].x - pts[1].x) < 5e-3:
+                    pts[1] = Point(x=p_src.x, y=pts[1].y)
+            pts[0] = p_src
+        if p_tgt is not None:
+            if len(pts) >= 2:
+                if abs(pts[-1].y - pts[-2].y) < 5e-3:
+                    pts[-2] = Point(x=pts[-2].x, y=p_tgt.y)
+                elif abs(pts[-1].x - pts[-2].x) < 5e-3:
+                    pts[-2] = Point(x=p_tgt.x, y=pts[-2].y)
+            pts[-1] = p_tgt
+        if len(pts) == 2 and pts[0].x != pts[1].x and pts[0].y != pts[1].y:
+            mid_x = round((pts[0].x + pts[1].x) / 2.0, 4)
+            pts = [pts[0], Point(x=mid_x, y=pts[0].y), Point(x=mid_x, y=pts[1].y), pts[1]]
         lines.append(
             item.model_copy(
                 update={
@@ -2171,9 +2382,85 @@ def _build_dttn_framed_sheet(
         if vbox != _bounds(text):
             obstacles.append(vbox.expanded(2.5))
 
+    # 3b. Optional dash-dot skid / package / shielded-cell envelopes
+    sym_by_eng_id = {str(s.metadata.get("engineering_id", "")): s for s in symbols}
+    for s_idx, skid in enumerate(request.skid_groups):
+        member_ids = [str(m) for m in skid.get("member_ids", ()) if str(m) in sym_by_eng_id]
+        if not member_ids:
+            continue
+        m_rects = [host_rects[sym_by_eng_id[mid].id] for mid in member_ids if sym_by_eng_id[mid].id in host_rects]
+        if not m_rects:
+            continue
+        pad_skid = float(skid.get("padding", 26.0))
+        sx1 = max(geom.inner_left + 12.0, round(min(r.x1 for r in m_rects) - pad_skid, 3))
+        sy1 = max(geom.inner_top + 22.0, round(min(r.y1 for r in m_rects) - pad_skid, 3))
+        sx2 = min(geom.inner_right - 12.0, round(max(r.x2 for r in m_rects) + pad_skid, 3))
+        sy2 = min(geom.inner_bottom - 12.0, round(max(r.y2 for r in m_rects) + pad_skid + 26.0, 3))
+        skid_id = str(skid.get("group_id", f"skid_{s_idx + 1}"))
+        extra_graphics.append(
+            RectangleElement(
+                id=f"dttn_skid_box_{skid_id}",
+                x=sx1,
+                y=sy1,
+                width=round(sx2 - sx1, 3),
+                height=round(sy2 - sy1, 3),
+                style=Style(
+                    stroke=PURE_BLACK,
+                    fill="none",
+                    stroke_width=STROKE_THIN_FRAME,
+                    dash=[14.0, 4.0, 2.5, 4.0],
+                ),
+                metadata={"annotation_role": "engineering_frame", "skid_id": skid_id},
+            )
+        )
+        # Register thin 2px border strips so equipment/pipe captions never cross the dash-dot lines
+        obstacles.extend(
+            (
+                Rect(sx1 - 2.0, sy1 - 2.0, sx2 + 2.0, sy1 + 2.0, f"__skid_top_{skid_id}"),
+                Rect(sx1 - 2.0, sy2 - 2.0, sx2 + 2.0, sy2 + 2.0, f"__skid_bot_{skid_id}"),
+                Rect(sx1 - 2.0, sy1 - 2.0, sx1 + 2.0, sy2 + 2.0, f"__skid_l_{skid_id}"),
+                Rect(sx2 - 2.0, sy1 - 2.0, sx2 + 2.0, sy2 + 2.0, f"__skid_r_{skid_id}"),
+            )
+        )
+        skid_title = _sanitize_engineering_text(_one_line(str(skid.get("title", ""))))
+        if skid_title:
+            skid_slots = [
+                (round(sx1 + 6.0, 3), round(sy1 - 10.0, 3), "start"),
+                (round(sx2 - 6.0, 3), round(sy1 - 10.0, 3), "end"),
+                (round((sx1 + sx2) / 2.0, 3), round(sy1 - 10.0, 3), "middle"),
+                (round(sx1 + 8.0, 3), round(sy1 + 17.0, 3), "start"),
+                (round(sx1 + 6.0, 3), round(sy2 + 17.0, 3), "start"),
+                (round(sx2 - 6.0, 3), round(sy2 + 17.0, 3), "end"),
+                (round((sx1 + sx2) / 2.0, 3), round(sy2 + 17.0, 3), "middle"),
+            ]
+            for dy_extra in (14.0, 28.0):
+                skid_slots.append((round(sx1 + 6.0, 3), round(sy1 - 10.0 - dy_extra, 3), "start"))
+                skid_slots.append((round(sx1 + 6.0, 3), round(sy2 + 17.0 + dy_extra, 3), "start"))
+            for px, py, anch in skid_slots:
+                cand_skid = TextElement(
+                    id=f"dttn_skid_title_{skid_id}",
+                    position=Point(x=px, y=py),
+                    text=skid_title,
+                    font_size=12.4 if paper_size == "A0" else 11.0,
+                    anchor=anch,  # type: ignore[arg-type]
+                    style=Style(stroke=PURE_BLACK),
+                    metadata={"annotation_role": "engineering_frame", "halo": True},
+                )
+                if clear_dttn(cand_skid):
+                    place_dttn(cand_skid)
+                    break
+
     # 4. Equipment & Instrument Captions (preserving (candidate, is_far) + 0.76 px leader + Voronoi guard)
-    base_caption_fs = 13.2 if paper_size in {"A0", "A1"} else (11.5 if paper_size == "A2" else 10.5)
-    pipe_caption_fs = 12.0 if paper_size in {"A0", "A1"} else (10.5 if paper_size == "A2" else 9.5)
+    base_caption_fs = (
+        14.2
+        if paper_size == "A0"
+        else (13.2 if paper_size == "A1" else (11.5 if paper_size == "A2" else 10.5))
+    )
+    pipe_caption_fs = (
+        12.6
+        if paper_size == "A0"
+        else (12.0 if paper_size == "A1" else (10.5 if paper_size == "A2" else 9.5))
+    )
 
     for symbol in symbols:
         node = nodes[symbol.metadata["engineering_id"]]
@@ -2182,12 +2469,14 @@ def _build_dttn_framed_sheet(
         if _should_suppress_entity_caption(symbol, clean_tag, clean_name):
             continue
 
-        is_compact_valve = "valve" in symbol.symbol_key.casefold() and symbol.width <= 72.0
-        caption_fs = round(base_caption_fs * 0.88, 2) if is_compact_valve else base_caption_fs
+        is_compact_valve = "valve" in symbol.symbol_key.casefold() and symbol.width <= 96.0
+        caption_fs = round(base_caption_fs * 0.86, 2) if is_compact_valve else base_caption_fs
         if not clean_name or clean_name.casefold() == clean_tag.casefold():
             caption_text = clean_tag
+        elif is_compact_valve and clean_tag:
+            caption_text = clean_tag
         elif is_compact_valve and len(clean_name) > 8:
-            caption_text = f"{clean_tag}\n{clean_name[:8]}"
+            caption_text = clean_name[:8]
         else:
             wrapped_name = wrap_annotation_lines(clean_name, caption_fs, 180.0)[:2]
             caption_text = "\n".join([clean_tag, *wrapped_name]) if clean_tag else "\n".join(wrapped_name)
@@ -2576,9 +2865,18 @@ def compose_dttn_drawing_index_sheet(
             cx_mid = (col_xs[c_idx] + col_xs[c_idx + 1]) / 2
             col_avail_w = (col_xs[c_idx + 1] - col_xs[c_idx]) - 10.0
             if c_idx == 2 and _width(clean_val, 9.0) > col_avail_w and row_h >= 38.0:
-                lines_2 = wrap_annotation_lines(clean_val, 8.8, col_avail_w)[:2]
-                step_y = 14.8
-                y0 = rmid - (len(lines_2) - 1) * step_y / 2 + 8.8 * 0.35
+                safe_cell = clean_val.replace("300 MWe", "300MWe")
+                if "（" in safe_cell:
+                    hd, tl = safe_cell.split("（", 1)
+                    tl = "（" + tl
+                    if hd and _width(hd, 8.6) <= col_avail_w and _width(tl, 8.6) <= col_avail_w:
+                        lines_2 = [hd, tl]
+                    else:
+                        lines_2 = wrap_annotation_lines(safe_cell, 8.6, col_avail_w)[:2]
+                else:
+                    lines_2 = wrap_annotation_lines(safe_cell, 8.6, col_avail_w)[:2]
+                step_y = 16.6
+                y0 = rmid - (len(lines_2) - 1) * step_y / 2 + 8.6 * 0.35
                 for l_i, seg_txt in enumerate(lines_2):
                     ops.append(
                         AddElementOperation(
@@ -2586,7 +2884,7 @@ def compose_dttn_drawing_index_sheet(
                                 f"idx_cell_{r_idx}_{c_idx}_{l_i}",
                                 seg_txt,
                                 Point(x=cx_mid, y=y0 + l_i * step_y),
-                                font_size=8.8,
+                                font_size=8.6,
                                 anchor="middle",
                             )
                         )
@@ -2623,12 +2921,12 @@ _DEFAULT_LEGEND_SYMBOL_CATALOG: tuple[tuple[tuple[str, ...], str, str], ...] = (
     (("horizontal_vessel", "buffer_tank"), "卧式缓冲罐 / 稳压容器", "工艺气路压力缓冲稳流与中间接收罐"),
     (("heat_exchanger_horizontal_shell", "heat_exchanger"), "管壳式热交换器", "工艺流体间接换热与余热回收设备"),
     (("condenser",), "低温冷凝器 / 精馏冷却器", "尾气降温除湿与氪氙低温精馏冷凝装置"),
-    (("electric_heater",), "工艺气体电加热器", "催化床进气预热与再生升温电加热装置"),
+    (("dwg_gas_retention_coil", "electric_heater"), "放射性气体滞留盘管", "短寿命裂变核素管式延迟衰变盘管组件"),
     (("cartridge_filter", "inline_filter"), "高效颗粒过滤器", "微粒粉尘及放射性气溶胶精密过滤单元"),
-    (("centrifugal_pump",), "离心循环泵", "碱液洗涤循环与冷却介质加压输送泵"),
-    (("vacuum_pump", "dwg_gas_membrane_compressor"), "无油压缩 / 真空抽气机组", "放射性气体密闭增压输送与抽真空动设备"),
-    (("gate_valve", "globe_valve"), "手动隔离阀（常开 NO）", "空心白底双三角表示正常运行全开隔离阀"),
-    (("control_valve",), "气动/电动调节阀", "接受控制回路信号连续调节流量或压力"),
+    (("dwg_gas_iodine_adsorption_bed", "centrifugal_pump"), "核级碘吸附床 / 延迟床", "银沸石碘捕集与活性炭氪氙动态延迟吸附"),
+    (("dwg_gas_membrane_compressor", "vacuum_pump"), "无油膜式压缩 / 抽气机组", "放射性尾气密闭增压输送与抽真空动设备"),
+    (("globe_valve", "gate_valve"), "手动隔离阀（常开 NO）", "空心白底双三角表示正常运行全开隔离阀"),
+    (("control_valve",), "气动/电动精密调节阀", "接受控制回路信号连续调节流量或压力"),
     (("motor_operated_valve", "solenoid_valve"), "远控切断阀（MOV/SOV）", "联锁保护远程快速启闭切断执行阀门"),
     (("check_valve",), "单向止回阀", "限制工艺介质单向流动防止高压倒流"),
     (("safety_relief_valve",), "安全泄放阀（PSV）", "容器或管路超压自动开启泄压安全保护"),
@@ -3444,8 +3742,19 @@ def compose_dttn_symbol_legend_sheet(
                             element=_frame_text(
                                 "leg_s4_local_t",
                                 "PI",
-                                Point(x=gcx, y=rmid - 3.0),
-                                font_size=7.5,
+                                Point(x=gcx, y=rmid - 3.5),
+                                font_size=7.2,
+                                anchor="middle",
+                            )
+                        )
+                    )
+                    ops.append(
+                        AddElementOperation(
+                            element=_frame_text(
+                                "leg_s4_local_b",
+                                "101",
+                                Point(x=gcx, y=rmid + 9.5),
+                                font_size=6.8,
                                 anchor="middle",
                             )
                         )
@@ -3490,8 +3799,19 @@ def compose_dttn_symbol_legend_sheet(
                             element=_frame_text(
                                 "leg_s4_dcs_t",
                                 "PICA",
-                                Point(x=gcx, y=rmid - 3.0),
-                                font_size=7.0,
+                                Point(x=gcx, y=rmid - 3.5),
+                                font_size=6.8,
+                                anchor="middle",
+                            )
+                        )
+                    )
+                    ops.append(
+                        AddElementOperation(
+                            element=_frame_text(
+                                "leg_s4_dcs_b",
+                                "201",
+                                Point(x=gcx, y=rmid + 9.5),
+                                font_size=6.8,
                                 anchor="middle",
                             )
                         )

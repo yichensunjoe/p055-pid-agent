@@ -408,26 +408,97 @@ def _render_element(
         text_overrides = element.metadata.get("text_overrides")
         if not isinstance(text_overrides, dict):
             text_overrides = {}
+        is_nc_valve = element.metadata.get("valve_normal_state") == "NC"
+        isa_bubble = element.metadata.get("isa_bubble")
+        isa_circle = (
+            next((s for s in definition.shapes if s.get("type") == "circle"), None)
+            if isinstance(isa_bubble, dict) and isa_bubble.get("func")
+            else None
+        )
         rendered_shapes: list[str] = []
-        for index, shape in enumerate(definition.shapes):
-            if has_embedded and shape.get("type") == "text":
-                continue
-            if (
-                not has_embedded
-                and shape.get("type") == "text"
-                and str(index) in text_overrides
-            ):
-                override = text_overrides[str(index)]
-                if isinstance(override, dict) and "x" in override and "y" in override:
-                    shape = {**shape, "x": override["x"], "y": override["y"]}
-            rendered_shapes.append(
-                _render_symbol_shape(
-                    shape,
-                    counter_rotation=element.rotation,
-                    text_fill=element.style.stroke,
-                    scale_strokes=scale_strokes,
-                )
+        if isa_circle is not None and isinstance(isa_bubble, dict):
+            cx = float(isa_circle["cx"])
+            cy = float(isa_circle["cy"])
+            r = float(isa_circle["r"])
+            for shape in definition.shapes:
+                if shape.get("type") == "line":
+                    d1 = hypot(float(shape["x1"]) - cx, float(shape["y1"]) - cy)
+                    d2 = hypot(float(shape["x2"]) - cx, float(shape["y2"]) - cy)
+                    if max(d1, d2) > r + 1.0:
+                        rendered_shapes.append(
+                            _render_symbol_shape(
+                                shape,
+                                counter_rotation=element.rotation,
+                                text_fill=element.style.stroke,
+                                scale_strokes=scale_strokes,
+                            )
+                        )
+            stroke_col = escape(element.style.stroke, quote=True)
+            mount = str(isa_bubble.get("mount", "local"))
+            func_txt = escape(str(isa_bubble.get("func", "")), quote=True)
+            loop_txt = escape(str(isa_bubble.get("loop", "")), quote=True)
+            txt_guard = ' stroke="none"' if scale_strokes else ""
+            rot_attr = (
+                f' transform="rotate({-element.rotation:g} {cx:g} {cy:g})"'
+                if element.rotation
+                else ""
             )
+            if mount == "dcs":
+                rendered_shapes.append(
+                    f'<rect x="{cx - r:g}" y="{cy - r:g}" width="{2 * r:g}" height="{2 * r:g}" '
+                    f'fill="#FFFFFF" stroke="{stroke_col}" stroke-width="0.95" />'
+                )
+                rendered_shapes.append(
+                    f'<circle cx="{cx:g}" cy="{cy:g}" r="{r:g}" '
+                    f'fill="none" stroke="{stroke_col}" stroke-width="0.85" />'
+                )
+            else:
+                rendered_shapes.append(
+                    f'<circle cx="{cx:g}" cy="{cy:g}" r="{r:g}" '
+                    f'fill="#FFFFFF" stroke="{stroke_col}" stroke-width="1.05" />'
+                )
+            rendered_shapes.append(
+                f'<line x1="{cx - r:g}" y1="{cy:g}" x2="{cx + r:g}" y2="{cy:g}" '
+                f'stroke="{stroke_col}" stroke-width="0.76"{rot_attr} />'
+            )
+            func_fs = round(r * (0.42 if len(str(isa_bubble.get("func", ""))) >= 4 else 0.50), 2)
+            loop_fs = round(r * 0.46, 2)
+            rendered_shapes.append(
+                f'<text x="{cx:g}" y="{round(cy - r * 0.22, 2):g}" text-anchor="middle" '
+                f'font-size="{func_fs:g}" fill="{stroke_col}"{txt_guard}{rot_attr}>{func_txt}</text>'
+            )
+            if loop_txt:
+                rendered_shapes.append(
+                    f'<text x="{cx:g}" y="{round(cy + r * 0.62, 2):g}" text-anchor="middle" '
+                    f'font-size="{loop_fs:g}" fill="{stroke_col}"{txt_guard}{rot_attr}>{loop_txt}</text>'
+                )
+        else:
+            for index, shape in enumerate(definition.shapes):
+                if has_embedded and shape.get("type") == "text":
+                    continue
+                if (
+                    is_nc_valve
+                    and shape.get("type") == "polyline"
+                    and shape.get("closed")
+                    and shape.get("fill") == "#FFFFFF"
+                ):
+                    shape = {**shape, "fill": "#000000"}
+                if (
+                    not has_embedded
+                    and shape.get("type") == "text"
+                    and str(index) in text_overrides
+                ):
+                    override = text_overrides[str(index)]
+                    if isinstance(override, dict) and "x" in override and "y" in override:
+                        shape = {**shape, "x": override["x"], "y": override["y"]}
+                rendered_shapes.append(
+                    _render_symbol_shape(
+                        shape,
+                        counter_rotation=element.rotation,
+                        text_fill=element.style.stroke,
+                        scale_strokes=scale_strokes,
+                    )
+                )
         shapes = "".join(rendered_shapes)
         label_stroke_guard = ' stroke="none"' if scale_strokes else ""
         if isinstance(embedded_off_page_label, str) and embedded_off_page_label:

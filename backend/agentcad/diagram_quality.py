@@ -1014,6 +1014,12 @@ def route_connector_points(
             or point.y > document.canvas.height + EPSILON
             for point in points
         )
+        mid_x = (start_stub.x + end_stub.x) / 2
+        mid_y = (start_stub.y + end_stub.y) / 2
+        unbalanced = round(
+            sum(min(abs(point.x - mid_x), abs(point.y - mid_y)) for point in points[1:-1]),
+            6,
+        )
         return (
             mismatch,
             out_of_bounds,
@@ -1024,6 +1030,7 @@ def route_connector_points(
             cramped_leg_penalty,
             bends,
             round(length, 6),
+            unbalanced,
             tuple((point.x, point.y) for point in points),
         )
 

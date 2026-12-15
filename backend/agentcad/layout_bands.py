@@ -305,74 +305,139 @@ def apply_layout_bands(
         by_id = {row["engineering_id"]: row for row in rows}
         gap = 40.0
         all_instruments = {node_id for node_id, kind in plan.node_kinds if kind == "instrument"}
-        main_rows = [
-            row
-            for row in rows
-            if row["engineering_id"] not in relief | utility | bypass | all_instruments
-        ]
-        main_top = min((row["y"] for row in main_rows), default=0.0)
-        main_bottom = max((row["y"] + row["height"] for row in main_rows), default=0.0)
-
-        def stack_above(
-            node_ids: set[str], upper_bottom: float, *, min_band_span: float = 0.0
-        ) -> float:
-            if not node_ids:
-                return upper_bottom
-            max_height = max(by_id[node_id]["height"] for node_id in node_ids)
-            y = _quantize(upper_bottom - max(max_height + gap, min_band_span))
-            ordered = sorted(node_ids, key=lambda item: (by_id[item]["x"], item))
-            total_width = sum(by_id[node_id]["width"] for node_id in ordered) + gap * (
-                len(ordered) - 1
-            )
-            center_x = sum(
-                by_id[node_id]["x"] + by_id[node_id]["width"] / 2 for node_id in ordered
-            ) / len(ordered)
-            x = center_x - total_width / 2
-            for node_id in ordered:
-                row = by_id[node_id]
-                row["x"] = _quantize(x)
-                row["y"] = y
-                x += row["width"] + gap
-            return y
 
         def restore(node_ids: set[str], snapshot: dict[str, dict]) -> None:
             for node_id in node_ids:
                 by_id[node_id].update(snapshot[node_id])
 
-        instrument_ids = instruments - relief
-        before = {node_id: dict(by_id[node_id]) for node_id in instrument_ids}
-        upper = stack_above(instrument_ids, main_top)
-        if _overlap(rows):
-            restore(instrument_ids, before)
-            upper = main_top
-        before = {node_id: dict(by_id[node_id]) for node_id in bypass}
-        upper = stack_above(bypass, upper)
-        if _overlap(rows):
-            restore(bypass, before)
-            upper = main_top
-        before = {node_id: dict(by_id[node_id]) for node_id in relief}
-        stack_above(relief, upper, min_band_span=125.0)
-        if _overlap(rows):
-            restore(relief, before)
-        before = {node_id: dict(by_id[node_id]) for node_id in utility}
-        if utility:
-            ordered = sorted(utility, key=lambda item: (by_id[item]["x"], item))
-            total_width = sum(by_id[node_id]["width"] for node_id in ordered) + gap * (
-                len(ordered) - 1
-            )
-            center_rows = main_rows or [by_id[node_id] for node_id in ordered]
-            center_x = sum(
-                row["x"] + row["width"] / 2 for row in center_rows
-            ) / len(center_rows)
-            x = center_x - total_width / 2
-            y = _quantize(main_bottom + gap)
-            for node_id in ordered:
-                row = by_id[node_id]
-                row["x"] = _quantize(x)
-                row["y"] = y
-                x += row["width"] + gap
+        multi_system_grouped = (
+            len(plan.node_ids_by_system) >= 2 and plan.intent.grouping != "flat"
+        )
+        system_scopes: list[set[str]] = (
+            [set(nids) for _sid, nids in plan.node_ids_by_system if nids]
+            if multi_system_grouped
+            else [{row["engineering_id"] for row in rows}]
+        )
+
+        # Map each utility node to its upstream non-utility anchor x when available
+        upstream_x_hint: dict[str, float] = {}
+        for edge in plan.connections:
+            s_id, t_id = edge.source_engineering_id, edge.target_engineering_id
+            if t_id in utility and s_id not in utility and s_id in by_id:
+                upstream_x_hint[t_id] = by_id[s_id]["x"] + by_id[s_id]["width"] / 2
+
+        prev_scope_bottom: float | None = None
+        for scope_ids in system_scopes:
+            if prev_scope_bottom is not None:
+                scope_top_now = min(
+                    (by_id[nid]["y"] for nid in scope_ids if nid in by_id),
+                    default=0.0,
+                )
+                needed_shift = _quantize(max(0.0, prev_scope_bottom + 110.0 - scope_top_now))
+                if needed_shift > 0:
+                    for nid in scope_ids:
+                        if nid in by_id:
+                            by_id[nid]["y"] = _quantize(by_id[nid]["y"] + needed_shift)
+
+            s_relief = relief & scope_ids
+            s_utility = utility & scope_ids
+            s_bypass = bypass & scope_ids
+            s_instruments = (instruments - relief) & scope_ids
+            s_rows = [by_id[nid] for nid in scope_ids if nid in by_id]
+            main_rows = [
+                row
+                for row in s_rows
+                if row["engineering_id"] not in s_relief | s_utility | s_bypass | all_instruments
+            ]
+            main_top = min((row["y"] for row in main_rows), default=0.0)
+            main_bottom = max((row["y"] + row["height"] for row in main_rows), default=0.0)
+
+            def stack_above(
+                node_ids: set[str], upper_bottom: float, *, min_band_span: float = 0.0
+            ) -> float:
+                if not node_ids:
+                    return upper_bottom
+                max_height = max(by_id[node_id]["height"] for node_id in node_ids)
+                y = _quantize(upper_bottom - max(max_height + gap, min_band_span))
+                ordered = sorted(node_ids, key=lambda item: (by_id[item]["x"], item))
+                total_width = sum(by_id[node_id]["width"] for node_id in ordered) + gap * (
+                    len(ordered) - 1
+                )
+                center_x = sum(
+                    by_id[node_id]["x"] + by_id[node_id]["width"] / 2 for node_id in ordered
+                ) / len(ordered)
+                x = center_x - total_width / 2
+                for node_id in ordered:
+                    row = by_id[node_id]
+                    row["x"] = _quantize(x)
+                    row["y"] = y
+                    x += row["width"] + gap
+                return y
+
+            before = {node_id: dict(by_id[node_id]) for node_id in s_instruments}
+            upper = stack_above(s_instruments, main_top)
             if _overlap(rows):
-                restore(utility, before)
+                restore(s_instruments, before)
+                upper = main_top
+            before = {node_id: dict(by_id[node_id]) for node_id in s_bypass}
+            upper = stack_above(s_bypass, upper)
+            if _overlap(rows):
+                restore(s_bypass, before)
+                upper = main_top
+            before = {node_id: dict(by_id[node_id]) for node_id in s_relief}
+            stack_above(s_relief, upper, min_band_span=125.0)
+            if _overlap(rows):
+                restore(s_relief, before)
+            before = {node_id: dict(by_id[node_id]) for node_id in s_utility}
+            if s_utility:
+                ordered = sorted(s_utility, key=lambda item: (by_id[item]["x"], item))
+                utility_anchor_bottom = max(
+                    [
+                        main_bottom,
+                        *(
+                            row["y"] + row["height"]
+                            for row in s_rows
+                            if row["engineering_id"]
+                            not in s_relief | s_utility | s_bypass | s_instruments
+                        ),
+                    ],
+                    default=0.0,
+                )
+                y = _quantize(utility_anchor_bottom + gap)
+                if multi_system_grouped:
+                    # Keep each subsystem's drain valve/tank tucked directly under its upstream host
+                    cursor_r = -1e9
+                    for node_id in ordered:
+                        row = by_id[node_id]
+                        hint_cx = upstream_x_hint.get(
+                            node_id, row["x"] + row["width"] / 2
+                        )
+                        prop_x = _quantize(max(cursor_r, hint_cx - row["width"] / 2))
+                        row["x"] = prop_x
+                        row["y"] = y
+                        cursor_r = prop_x + row["width"] + gap
+                else:
+                    total_width = sum(by_id[node_id]["width"] for node_id in ordered) + gap * (
+                        len(ordered) - 1
+                    )
+                    center_rows = main_rows or [by_id[node_id] for node_id in ordered]
+                    center_x = sum(
+                        row["x"] + row["width"] / 2 for row in center_rows
+                    ) / len(center_rows)
+                    x = center_x - total_width / 2
+                    for node_id in ordered:
+                        row = by_id[node_id]
+                        row["x"] = _quantize(x)
+                        row["y"] = y
+                        x += row["width"] + gap
+                if _overlap(rows):
+                    restore(s_utility, before)
+
+            if multi_system_grouped:
+                prev_scope_bottom = max(
+                    (by_id[nid]["y"] + by_id[nid]["height"] for nid in scope_ids if nid in by_id),
+                    default=0.0,
+                )
 
         # Group co-trains sharing manifold anchors & train arity so serial valves and
         # main units in each parallel train share clean horizontal train centerlines.

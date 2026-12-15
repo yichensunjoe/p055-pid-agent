@@ -573,9 +573,12 @@ def materialize_semantic_layout(
     )
     aligned = _align_horizontal_endpoint_ports(plan, rows, bindings, snapshot)
     aligned = _align_attached_instrument_positions(plan, aligned, snapshot)
-    aligned = list(
+    banded = list(
         apply_layout_bands(replace(plan, placement=tuple(aligned)), snapshot).placement
     )
+    if banded != aligned:
+        aligned = _align_horizontal_endpoint_ports(plan, banded, bindings, snapshot)
+        aligned = _align_attached_instrument_positions(plan, aligned, snapshot)
     if aligned != rows:
         rows = aligned
         reflowed = True
@@ -704,9 +707,20 @@ def _align_horizontal_endpoint_ports(
                 horizontal_degree.get(binding.node_id, 0) + 1
             )
 
-    for _round in range(6):
+    max_rounds = max(8, len(plan.connections))
+    for _round in range(max_rounds):
         changed = False
-        for connection in sorted(plan.connections, key=lambda item: item.connection_id):
+        ordered_connections = sorted(
+            plan.connections,
+            key=lambda item: (
+                rects[by_connection[(item.connection_id, "source")].node_id].x
+                if (item.connection_id, "source") in by_connection
+                and by_connection[(item.connection_id, "source")].node_id in rects
+                else 0.0,
+                item.connection_id,
+            ),
+        )
+        for connection in ordered_connections:
             source = by_connection.get((connection.connection_id, "source"))
             target = by_connection.get((connection.connection_id, "target"))
             if source is None or target is None:
@@ -759,10 +773,40 @@ def _align_horizontal_endpoint_ports(
             max_delta = PORT_ALIGNMENT_MAX_DELTA if continuous_chain else 20.0
             if abs(delta) <= 1e-9 or abs(delta) >= max_delta:
                 continue
+            def _has_aligned_equipment_peer(nid: str, skip_conn_id: str) -> bool:
+                for other_conn in plan.connections:
+                    if other_conn.connection_id == skip_conn_id:
+                        continue
+                    s_b = by_connection.get((other_conn.connection_id, "source"))
+                    t_b = by_connection.get((other_conn.connection_id, "target"))
+                    if s_b is None or t_b is None:
+                        continue
+                    if s_b.node_id != nid and t_b.node_id != nid:
+                        continue
+                    peer_b = t_b if s_b.node_id == nid else s_b
+                    if peer_b.symbol_key == "pipe_tee":
+                        continue
+                    s_n = _outward_normal(rects[s_b.node_id], facts[s_b.node_id], s_b.port_id)
+                    t_n = _outward_normal(rects[t_b.node_id], facts[t_b.node_id], t_b.port_id)
+                    if s_n[1] == 0 and t_n[1] == 0 and s_n[0] != 0 and t_n[0] == -s_n[0]:
+                        p1 = _instance_anchor(rects[s_b.node_id], facts[s_b.node_id], s_b.port_id)
+                        p2 = _instance_anchor(rects[t_b.node_id], facts[t_b.node_id], t_b.port_id)
+                        if abs(p1[1] - p2[1]) <= 1e-6:
+                            return True
+                return False
+
+            tgt_is_branch_tee = (
+                target.symbol_key == "pipe_tee" and total_degree.get(target.node_id, 0) >= 3
+            )
+            src_is_branch_tee = (
+                source.symbol_key == "pipe_tee" and total_degree.get(source.node_id, 0) >= 3
+            )
             move_target = (
+                0 if target.symbol_key == "pipe_tee" else 1,
                 horizontal_degree.get(target.node_id, 0),
                 total_degree.get(target.node_id, 0),
             ) <= (
+                0 if source.symbol_key == "pipe_tee" else 1,
                 horizontal_degree.get(source.node_id, 0),
                 total_degree.get(source.node_id, 0),
             )
@@ -772,6 +816,15 @@ def _align_horizontal_endpoint_ports(
                 else ((source.node_id, -delta), (target.node_id, delta))
             )
             for node_id, adjustment in candidates_to_move:
+                peer_is_branch_tee = (
+                    tgt_is_branch_tee if node_id == source.node_id else src_is_branch_tee
+                )
+                if (
+                    peer_is_branch_tee
+                    and abs(adjustment) > 12.0
+                    and _has_aligned_equipment_peer(node_id, connection.connection_id)
+                ):
+                    continue
                 current = rects[node_id]
                 proposed = Rect(
                     current.x,
@@ -789,6 +842,41 @@ def _align_horizontal_endpoint_ports(
                     break
         if not changed:
             break
+
+    # Align degree-1 top-mounted instruments and relief valves directly above their upward host nozzle
+    node_kinds = dict(plan.node_kinds)
+    for connection in sorted(plan.connections, key=lambda item: item.connection_id):
+        source = by_connection.get((connection.connection_id, "source"))
+        target = by_connection.get((connection.connection_id, "target"))
+        if source is None or target is None:
+            continue
+        if total_degree.get(target.node_id, 0) != 1:
+            continue
+        if node_kinds.get(target.node_id) != "instrument" and "relief" not in target.symbol_key.casefold():
+            continue
+        src_rect = rects[source.node_id]
+        tgt_rect = rects[target.node_id]
+        src_normal = _outward_normal(src_rect, facts[source.node_id], source.port_id)
+        tgt_normal = _outward_normal(tgt_rect, facts[target.node_id], target.port_id)
+        if src_normal == (0.0, -1.0) and tgt_normal == (0.0, 1.0):
+            src_pt = _instance_anchor(src_rect, facts[source.node_id], source.port_id)
+            tgt_pt = _instance_anchor(tgt_rect, facts[target.node_id], target.port_id)
+            port_dx = tgt_pt[0] - tgt_rect.x
+            for stem_len in (36.0, 56.0, 76.0):
+                prop = Rect(
+                    _quantize(src_pt[0] - port_dx),
+                    _quantize(src_pt[1] - stem_len - tgt_rect.height),
+                    tgt_rect.width,
+                    tgt_rect.height,
+                )
+                if not any(
+                    prop.crosses(other.expanded(8.0))
+                    for other_id, other in rects.items()
+                    if other_id != target.node_id
+                ):
+                    rects[target.node_id] = prop
+                    break
+
     aligned = [dict(row) for row in rows]
     for row in aligned:
         rect = rects[row["engineering_id"]]
@@ -904,6 +992,15 @@ def _route_candidates(
         and forward != 0
         and target_normal == (-forward, 0.0)
         and forward * (end[0] - start[0]) > 0
+    ):
+        candidates.append((start, (end[0], start[1]), end))
+        candidates.append((start, (start[0], end[1]), end))
+    v_forward = source_normal[1] or -target_normal[1]
+    if (
+        source_normal[0] == 0
+        and v_forward != 0
+        and target_normal == (0.0, -v_forward)
+        and v_forward * (end[1] - start[1]) > 0
     ):
         candidates.append((start, (end[0], start[1]), end))
         candidates.append((start, (start[0], end[1]), end))
@@ -1134,6 +1231,7 @@ def _attachment_route_rows(
             served=served,
             existing_routes=tracked,
             port_keys=port_keys,
+            allow_compact_elbow=True,
         )
         tap_id = f"tap_{fact.engineering_id}"
         if route is None:
@@ -1338,6 +1436,7 @@ def _first_clear_route(
         ]
     ] = (),
     port_keys: frozenset[tuple[str, str]] = frozenset(),
+    allow_compact_elbow: bool = False,
 ) -> tuple[tuple[float, float], ...] | None:
     """Choose the simplest candidate that clears protected node interiors and prior routes."""
 
@@ -1360,12 +1459,58 @@ def _first_clear_route(
         target_normal=target_normal,
     )
     if allow_top_corridor and obstacles:
+        extra_corridors: list[tuple[tuple[float, float], ...]] = []
+        if len(served) >= 2 and served[-1].y - served[0].bottom >= 48.0:
+            src_rect, dst_rect = served[0], served[-1]
+            upper_bottoms = [
+                rect.bottom
+                for rect in obstacles
+                if rect.bottom <= dst_rect.y - 20.0 and rect.y <= src_rect.bottom + 40.0
+            ]
+            band_top = max(upper_bottoms, default=src_rect.bottom)
+            lower_tops = [
+                rect.y
+                for rect in obstacles
+                if rect.y >= band_top + 20.0 and rect.y <= dst_rect.bottom
+            ]
+            band_bot = min(lower_tops, default=dst_rect.y)
+            y_base = _quantize((band_top + band_bot) / 2)
+            x_right = _quantize(max(src_rect.right + 28.0, start_stub[0]))
+            x_left = _quantize(min(dst_rect.x - 28.0, end_stub[0]))
+            for step in (0, 1, -1, 2, -2):
+                y_c = _quantize(y_base + step * PARALLEL_TRACK_OFFSET_STEP)
+                extra_corridors.append(
+                    (
+                        start,
+                        start_stub,
+                        (start_stub[0], y_c),
+                        (x_left, y_c),
+                        (x_left, end_stub[1]),
+                        end_stub,
+                        end,
+                    )
+                )
+                extra_corridors.append(
+                    (
+                        start,
+                        start_stub,
+                        (x_right, start_stub[1]),
+                        (x_right, y_c),
+                        (x_left, y_c),
+                        (x_left, end_stub[1]),
+                        end_stub,
+                        end,
+                    )
+                )
         # Relief and recycle lines get one explicit top corridor after the ordinary
         # candidates fail. The corridor is above every protected node, never a direct
         # line through equipment, and remains orthogonal.
         top = _quantize(min(rect.y for rect in obstacles) - 48.0 * (1 + corridor_index))
+        bottom = _quantize(max(rect.bottom for rect in obstacles) + 48.0 * (1 + corridor_index))
+        x_outer_r = _quantize(max(rect.right for rect in obstacles) + 36.0 + 20.0 * corridor_index)
         candidates = (
             *candidates,
+            *extra_corridors,
             (
                 start,
                 start_stub,
@@ -1374,13 +1519,47 @@ def _first_clear_route(
                 end_stub,
                 end,
             ),
+            (
+                start,
+                start_stub,
+                (x_outer_r, start_stub[1]),
+                (x_outer_r, end_stub[1]),
+                end_stub,
+                end,
+            ),
+            (
+                start,
+                start_stub,
+                (start_stub[0], bottom),
+                (end_stub[0], bottom),
+                end_stub,
+                end,
+            ),
         )
+
+    def _has_micro_leg(
+        segments: Sequence[tuple[tuple[float, float], tuple[float, float]]],
+    ) -> bool:
+        if len(segments) <= 1:
+            return False
+        for seg_index, (a, b) in enumerate(segments):
+            seg_len = abs(a[0] - b[0]) + abs(a[1] - b[1])
+            if not (0.0 < seg_len < 20.0 - 1e-6):
+                continue
+            # Governed attachment taps allow a 3-segment (4-point) Z-elbow between two
+            # opposing ports whose natural lateral offset is < 20px; process connections
+            # require every leg >= 20px so they stay >= grid_size after sheet framing.
+            if allow_compact_elbow and len(segments) == 3 and seg_index == 1:
+                continue
+            return True
+        return False
 
     def _select_with_policy(
         *,
         allow_shared_port_stub: bool,
         min_parallel_clearance: float,
         ignore_existing: bool = False,
+        forbid_micro_legs: bool = True,
     ) -> tuple[tuple[float, float], ...] | None:
         routes_to_check = () if ignore_existing else existing_routes
         for candidate in candidates:
@@ -1392,6 +1571,8 @@ def _first_clear_route(
             ):
                 continue
             segments = tuple(zip(simple, simple[1:], strict=False))
+            if forbid_micro_legs and _has_micro_leg(segments):
+                continue
             if any(
                 _segment_crosses_rect(a, b, obstacle)
                 for a, b in segments
@@ -1416,6 +1597,8 @@ def _first_clear_route(
             ):
                 continue
             segments = tuple(zip(simple, simple[1:], strict=False))
+            if forbid_micro_legs and _has_micro_leg(segments):
+                continue
             source_rect = served[0] if served else None
             target_rect = served[-1] if served else None
             if any(
@@ -1437,6 +1620,13 @@ def _first_clear_route(
             ):
                 continue
             return simple
+        if forbid_micro_legs:
+            return _select_with_policy(
+                allow_shared_port_stub=allow_shared_port_stub,
+                min_parallel_clearance=min_parallel_clearance,
+                ignore_existing=ignore_existing,
+                forbid_micro_legs=False,
+            )
         return None
 
     if not existing_routes:

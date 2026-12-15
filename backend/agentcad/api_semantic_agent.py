@@ -891,12 +891,23 @@ def _raise_service_error(exc: Exception):
 def _validate_title_block(service: DocumentService, request: AgentDrawingRequest) -> None:
     slots = {
         "project_name",
+        "project_code",
+        "sub_item_code",
+        "specialty",
+        "stage",
         "drawing_number",
         "revision",
+        "sheet_number",
+        "sheet_total",
+        "scale",
+        "confidentiality",
+        "ip_cn",
+        "ip_en",
         "prepared_by",
         "checked_by",
         "reviewed_by",
         "approved_by",
+        "authorized_by",
         "approval_record_id",
     }
     unknown = sorted(set(request.title_block) - slots)
@@ -904,7 +915,7 @@ def _validate_title_block(service: DocumentService, request: AgentDrawingRequest
         raise ValueError(f"标题栏包含未登记字段：{unknown}")
     signatures = [
         request.title_block.get(key, "").strip()
-        for key in ("prepared_by", "checked_by", "reviewed_by", "approved_by")
+        for key in ("prepared_by", "checked_by", "reviewed_by", "approved_by", "authorized_by")
     ]
     if not any(signatures):
         return
@@ -1086,7 +1097,10 @@ def create_semantic_agent_router(
             layout = materialize_canonical_layout(finalized, document_id=document_id)
             sheet = build_agent_drawing_sheet(layout, resolved, request)
             create = CreateDocumentRequest(
-                name=request.name.strip(), width=sheet.width, height=sheet.height
+                name=request.name.strip(),
+                width=sheet.width,
+                height=sheet.height,
+                metadata=dict(sheet.metadata),
             )
             staged = service.preview_document_creation(
                 create, sheet.operations, document_id=document_id
@@ -1129,6 +1143,9 @@ def create_semantic_agent_router(
                         "pipe_notes": request.pipe_notes,
                         "paper_size": request.paper_size,
                         "title_block": request.title_block,
+                        "general_notes": request.general_notes,
+                        "revisions": request.revisions,
+                        "skid_groups": request.skid_groups,
                     }
                 },
             ),
@@ -1179,6 +1196,9 @@ def create_semantic_agent_router(
                 pipe_notes=evidence.get("pipe_notes", {}),
                 paper_size=evidence.get("paper_size"),
                 title_block=evidence.get("title_block") or {},
+                general_notes=evidence.get("general_notes") or [],
+                revisions=evidence.get("revisions") or [],
+                skid_groups=evidence.get("skid_groups") or [],
                 spec=source.spec.model_dump(mode="json"),
             )
             spec = check_drawing_intent(request, full_sheet=full_sheet)
@@ -1188,7 +1208,12 @@ def create_semantic_agent_router(
             if full_sheet:
                 sheet = build_agent_drawing_sheet(layout, spec, request)
                 expected_document = service.preview_document_creation(
-                    CreateDocumentRequest(name=document.name, width=sheet.width, height=sheet.height),
+                    CreateDocumentRequest(
+                        name=document.name,
+                        width=sheet.width,
+                        height=sheet.height,
+                        metadata=dict(sheet.metadata),
+                    ),
                     sheet.operations, document_id=document_id,
                 )
                 mismatch = (

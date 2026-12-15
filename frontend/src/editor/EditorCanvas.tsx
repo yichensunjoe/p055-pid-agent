@@ -416,8 +416,66 @@ function renderElement(
       >{embeddedLabel}</text>
     );
   }
+  const isNcValve = element.metadata.valve_normal_state === "NC";
+  const rawIsaBubble = element.metadata.isa_bubble;
+  const isaBubble = (rawIsaBubble && typeof rawIsaBubble === "object" && "func" in rawIsaBubble)
+    ? (rawIsaBubble as { func?: string; loop?: string; mount?: string })
+    : undefined;
+  const isaCircle = isaBubble?.func
+    ? definition.shapes.find((s): s is Extract<SymbolShape, { type: "circle" }> => s.type === "circle")
+    : undefined;
   return <g transform={`translate(${element.position.x} ${element.position.y}) rotate(${element.rotation} ${element.width / 2} ${element.height / 2}) scale(${scaleX} ${scaleY})`} {...style}>
-    {visibleShapes.map((shape, index) => {
+    {isaCircle && isaBubble?.func ? (
+      <>
+        {definition.shapes.map((shape, index) => {
+          if (shape.type !== "line") return null;
+          const d1 = Math.hypot(shape.x1 - isaCircle.cx, shape.y1 - isaCircle.cy);
+          const d2 = Math.hypot(shape.x2 - isaCircle.cx, shape.y2 - isaCircle.cy);
+          if (Math.max(d1, d2) <= isaCircle.r + 1) return null;
+          return shapeNode(shape, index, element.rotation, element.style.stroke, scaleStrokes);
+        })}
+        {isaBubble.mount === "dcs" ? (
+          <>
+            <rect x={isaCircle.cx - isaCircle.r} y={isaCircle.cy - isaCircle.r} width={2 * isaCircle.r} height={2 * isaCircle.r} fill="#FFFFFF" stroke={element.style.stroke} strokeWidth={0.95} />
+            <circle cx={isaCircle.cx} cy={isaCircle.cy} r={isaCircle.r} fill="none" stroke={element.style.stroke} strokeWidth={0.85} />
+          </>
+        ) : (
+          <circle cx={isaCircle.cx} cy={isaCircle.cy} r={isaCircle.r} fill="#FFFFFF" stroke={element.style.stroke} strokeWidth={1.05} />
+        )}
+        <line
+          x1={isaCircle.cx - isaCircle.r}
+          y1={isaCircle.cy}
+          x2={isaCircle.cx + isaCircle.r}
+          y2={isaCircle.cy}
+          stroke={element.style.stroke}
+          strokeWidth={0.76}
+          transform={element.rotation ? `rotate(${-element.rotation} ${isaCircle.cx} ${isaCircle.cy})` : undefined}
+        />
+        <text
+          x={isaCircle.cx}
+          y={Number((isaCircle.cy - isaCircle.r * 0.22).toFixed(2))}
+          textAnchor="middle"
+          fontSize={Number((isaCircle.r * (isaBubble.func.length >= 4 ? 0.42 : 0.5)).toFixed(2))}
+          fill={element.style.stroke}
+          stroke={scaleStrokes ? "none" : undefined}
+          transform={element.rotation ? `rotate(${-element.rotation} ${isaCircle.cx} ${isaCircle.cy})` : undefined}
+        >{isaBubble.func}</text>
+        {isaBubble.loop ? (
+          <text
+            x={isaCircle.cx}
+            y={Number((isaCircle.cy + isaCircle.r * 0.62).toFixed(2))}
+            textAnchor="middle"
+            fontSize={Number((isaCircle.r * 0.46).toFixed(2))}
+            fill={element.style.stroke}
+            stroke={scaleStrokes ? "none" : undefined}
+            transform={element.rotation ? `rotate(${-element.rotation} ${isaCircle.cx} ${isaCircle.cy})` : undefined}
+          >{isaBubble.loop}</text>
+        ) : null}
+      </>
+    ) : visibleShapes.map((rawShape, index) => {
+      const shape = (isNcValve && rawShape.type === "polyline" && rawShape.closed && rawShape.fill === "#FFFFFF")
+        ? { ...rawShape, fill: "#000000" }
+        : rawShape;
       if (!hasEmbeddedLabel && shape.type === "text" && textOverrides && typeof textOverrides === "object") {
         const override = (textOverrides as Record<string, { x: number; y: number }>)[String(index)];
         if (override) return shapeNode({ ...shape, x: override.x, y: override.y }, index, element.rotation, element.style.stroke, scaleStrokes);

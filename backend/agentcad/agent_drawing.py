@@ -40,6 +40,8 @@ class AgentDrawingRequest(StrictModel):
     general_notes: list[str] = Field(default_factory=list)
     #: Optional upward-growing revision history rows for DTTN framed sheets.
     revisions: list[dict[str, str]] = Field(default_factory=list)
+    #: Optional dash-dot skid / package / shielded-cell envelopes for DTTN framed sheets.
+    skid_groups: list[dict[str, Any]] = Field(default_factory=list)
 
 
 def drawing_guide() -> dict[str, Any]:

@@ -1198,10 +1198,12 @@ class DeterministicRepairPlanner:
     def _repair_node_overlap(self, context: RepairContext) -> list[Any]:
         """Separate two overlapping nodes by the smallest grid-aligned displacement.
 
-        The element that moves is the lexicographically greater id, so the same drawing always
-        yields the same repair, and the displacement is computed from the real bounding boxes
-        rather than from a fixed nudge.
+        Prefer moving the symbol with fewer incident connectors (so an unbound symbol moves away
+        from a connected pipe train rather than dragging connectors or stranding labels), breaking
+        ties by lexicographically greater id for determinism. Across retries, cycle orthogonal
+        escape directions so a horizontal trunk pipe can be cleared vertically.
         """
+        from .repair_scope import incident_connector_ids
 
         pairs = sorted(
             {
@@ -1217,8 +1219,13 @@ class DeterministicRepairPlanner:
         )
         if pair is None:
             return []
-        mover = context.element(pair[-1])
-        other = context.element(pair[0])
+        mover_id = max(
+            pair,
+            key=lambda cid: (-len(incident_connector_ids(context.document, cid)), cid),
+        )
+        other_id = pair[0] if mover_id == pair[-1] else pair[-1]
+        mover = context.element(mover_id)
+        other = context.element(other_id)
         if mover is None or other is None:
             return []
         mover_rect = _element_rect(mover)
@@ -1229,17 +1236,47 @@ class DeterministicRepairPlanner:
         overlap_x = min(mover_rect.x2, other_rect.x2) - max(mover_rect.x1, other_rect.x1)
         overlap_y = min(mover_rect.y2, other_rect.y2) - max(mover_rect.y1, other_rect.y1)
         position = mover.position
+        delta_x = math.ceil((overlap_x + grid) / grid) * grid
+        delta_y = math.ceil((overlap_y + grid) / grid) * grid
+        dir_x = 1 if position.x >= (other_rect.x1 + other_rect.x2) / 2 else -1
+        dir_y = 1 if position.y >= (other_rect.y1 + other_rect.y2) / 2 else -1
         if overlap_x <= overlap_y:
-            delta_x = math.ceil((overlap_x + grid) / grid) * grid
-            direction = 1 if position.x >= (other_rect.x1 + other_rect.x2) / 2 else -1
-            new_position = Point(x=position.x + direction * delta_x, y=position.y)
+            candidates = [
+                (dir_x * delta_x, 0.0),
+                (0.0, dir_y * delta_y),
+                (-dir_x * delta_x, 0.0),
+                (0.0, -dir_y * delta_y),
+                (0.0, dir_y * (delta_y + grid * 2)),
+            ]
         else:
-            delta_y = math.ceil((overlap_y + grid) / grid) * grid
-            direction = 1 if position.y >= (other_rect.y1 + other_rect.y2) / 2 else -1
-            new_position = Point(x=position.x, y=position.y + direction * delta_y)
-        return [
+            candidates = [
+                (0.0, dir_y * delta_y),
+                (dir_x * delta_x, 0.0),
+                (0.0, -dir_y * delta_y),
+                (-dir_x * delta_x, 0.0),
+                (dir_x * (delta_x + grid * 2), 0.0),
+            ]
+        dx, dy = candidates[min(max(context.attempt - 1, 0), len(candidates) - 1)]
+        new_position = Point(x=position.x + dx, y=position.y + dy)
+        ops: list[Any] = [
             UpdateElementOperation(element_id=mover.id, patch={"position": new_position.model_dump(mode="json")})
         ]
+        allowed = set(context.request.scope.allowed_element_ids) if context.request.scope else set()
+        for item in context.document.elements:
+            if isinstance(item, TextElement) and item.id in allowed:
+                host = (
+                    item.metadata.get("subject_element_id")
+                    or item.metadata.get("parent_element_id")
+                    or item.metadata.get("host_element_id")
+                )
+                if host == mover.id:
+                    ops.append(
+                        UpdateElementOperation(
+                            element_id=item.id,
+                            patch={"position": {"x": item.position.x + dx, "y": item.position.y + dy}},
+                        )
+                    )
+        return ops
 
     def _repair_annotation_overlap(self, context: RepairContext) -> list[Any]:
         texts = sorted(

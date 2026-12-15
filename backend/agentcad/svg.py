@@ -26,6 +26,7 @@ DTTN_ARROW_WIDTH_PX = 9.4
 DTTN_HEAT_TRACE_OFFSET_PX = 3.6
 DTTN_HEAT_TRACE_WIDTH_PX = 0.76
 DTTN_HEAT_TRACE_DASH = (6.0, 4.0)
+DTTN_HEAT_TRACE_DASH_STR = "6.0,4.0"
 
 # Note: CairoSVG selects ONLY the first font family before the first comma
 # (`font_family.split(',')[0]`), while browsers walk the full CSS fallback list.
@@ -101,15 +102,21 @@ class _SegmentRecord:
     second: Point
 
 
-def _attrs(style: Style, *, scale_strokes: bool = False) -> str:
+def _attrs(
+    style: Style,
+    *,
+    scale_strokes: bool = False,
+    stroke_width_override: float | None = None,
+) -> str:
     dash = ""
     if style.dash:
         dash = f' stroke-dasharray="{",".join(str(value) for value in style.dash)}"'
     vector_effect = "" if scale_strokes else ' vector-effect="non-scaling-stroke"'
+    sw = style.stroke_width if stroke_width_override is None else stroke_width_override
     return (
         f' stroke="{escape(style.stroke, quote=True)}"'
         f' fill="{escape(style.fill, quote=True)}"'
-        f' stroke-width="{style.stroke_width}"'
+        f' stroke-width="{sw}"'
         f' opacity="{style.opacity}"{dash}'
         f"{vector_effect}"
     )
@@ -224,11 +231,15 @@ def _offset_polyline(points: list[Point], offset: float) -> list[Point]:
         dx = second.x - first.x
         dy = second.y - first.y
         seg_len = hypot(dx, dy)
+        if seg_len <= 1e-6:
+            continue
         tx, ty = dx / seg_len, dy / seg_len
         tangents.append((tx, ty))
         # Right-hand normal (-ty, tx): places horizontal left->right trace at +Y (below pipe,
         # opposite above-pipe line labels) and preserves non-crossing inner/outer miters at bends.
         normals.append((-ty, tx))
+    if not normals:
+        return []
 
     result: list[Point] = [
         Point(
@@ -322,19 +333,51 @@ def _render_element(
             if element.metadata.get("halo") is True
             else ""
         )
+        raw_fw = element.metadata.get("font_weight")
+        fw_attr = (
+            f' font-weight="{escape(str(raw_fw), quote=True)}"'
+            if isinstance(raw_fw, (str, int)) and not isinstance(raw_fw, bool) and str(raw_fw).strip()
+            else ""
+        )
         content = escape(element.text)
         if "\n" in element.text:
-            content = "".join(
-                f'<tspan x="{element.position.x}" '
-                f'dy="{0 if index == 0 else element.font_size * 1.35:g}">'
-                f"{escape(line)}</tspan>"
-                for index, line in enumerate(element.text.split("\n"))
+            raw_line_sizes = element.metadata.get("line_font_sizes")
+            line_sizes = (
+                [float(v) for v in raw_line_sizes if isinstance(v, (int, float)) and not isinstance(v, bool)]
+                if isinstance(raw_line_sizes, list)
+                else []
             )
+            raw_mono = element.metadata.get("monospace_lines")
+            mono_set = (
+                {int(i) for i in raw_mono if isinstance(i, int) and not isinstance(i, bool)}
+                if isinstance(raw_mono, list)
+                else set()
+            )
+            lines_split = element.text.split("\n")
+            tspans: list[str] = []
+            for index, line in enumerate(lines_split):
+                line_fs = (
+                    line_sizes[index]
+                    if index < len(line_sizes) and line_sizes[index] > 0
+                    else None
+                )
+                fs_span_attr = (
+                    f' font-size="{line_fs:g}"'
+                    if line_fs is not None and abs(line_fs - element.font_size) > 1e-3
+                    else ""
+                )
+                ls_attr = ' letter-spacing="0.35"' if index in mono_set else ""
+                dy_val = 0 if index == 0 else element.font_size * 1.35
+                tspans.append(
+                    f'<tspan x="{element.position.x}" dy="{dy_val:g}"{fs_span_attr}{ls_attr}>'
+                    f"{escape(line)}</tspan>"
+                )
+            content = "".join(tspans)
         return (
             f'<text id="{escape(element.id, quote=True)}" x="{element.position.x}" '
             f'y="{element.position.y}" font-size="{element.font_size}" '
             f'text-anchor="{element.anchor}" fill="{escape(element.style.stroke, quote=True)}" '
-            f'opacity="{element.style.opacity}"{halo_attr}{transform_attr}{parent_attribute}{common}>{content}</text>'
+            f'opacity="{element.style.opacity}"{fw_attr}{halo_attr}{transform_attr}{parent_attribute}{common}>{content}</text>'
         )
     if element.type == "junction":
         label = ""
@@ -365,8 +408,9 @@ def _render_element(
         pts_str = _points(element.points)
         if double_walled:
             outer_sw, core_sw = _double_walled_widths(element.style.stroke_width)
-            outer_style = element.style.model_copy(update={"stroke_width": outer_sw})
-            connector_attrs = _attrs(outer_style, scale_strokes=scale_strokes)
+            connector_attrs = _attrs(
+                element.style, scale_strokes=scale_strokes, stroke_width_override=outer_sw
+            )
             dw_attr = ' data-double-walled="true"'
             extra_pieces.append(
                 f'<polyline data-double-walled-core="{escape(element.id, quote=True)}" '
@@ -376,13 +420,12 @@ def _render_element(
         if heat_traced:
             traced_points = _offset_polyline(element.points, DTTN_HEAT_TRACE_OFFSET_PX)
             if len(traced_points) >= 2:
-                dash_str = ",".join(str(v) for v in DTTN_HEAT_TRACE_DASH)
                 extra_pieces.append(
                     f'<polyline data-heat-traced-for="{escape(element.id, quote=True)}" '
                     f'points="{_points(traced_points)}" '
                     f'stroke="{escape(element.style.stroke, quote=True)}" fill="none" '
                     f'stroke-width="{DTTN_HEAT_TRACE_WIDTH_PX}" opacity="{element.style.opacity}" '
-                    f'stroke-dasharray="{dash_str}"{ve_attr} />'
+                    f'stroke-dasharray="{DTTN_HEAT_TRACE_DASH_STR}"{ve_attr} />'
                 )
         base_polyline = (
             f'<polyline id="{escape(element.id, quote=True)}" points="{pts_str}"'
@@ -501,7 +544,57 @@ def _render_element(
                 )
         shapes = "".join(rendered_shapes)
         label_stroke_guard = ' stroke="none"' if scale_strokes else ""
-        if isinstance(embedded_off_page_label, str) and embedded_off_page_label:
+        cavity_meta = element.metadata.get("cavity_label")
+        has_cavity_label = False
+        if isinstance(cavity_meta, dict):
+            raw_cav_lines = cavity_meta.get("lines")
+            cav_lines = (
+                [str(ln) for ln in raw_cav_lines if str(ln).strip()]
+                if isinstance(raw_cav_lines, list)
+                else [ln for ln in str(cavity_meta.get("text", "")).split("\n") if ln.strip()]
+            )
+            if cav_lines:
+                has_cavity_label = True
+                cav_x = round(float(cavity_meta.get("x", definition.width / 2)), 4)
+                cav_y = round(float(cavity_meta.get("y", definition.height / 2)), 4)
+                cav_fs = round(float(cavity_meta.get("font_size", 11.0)), 3)
+                cav_anchor = str(cavity_meta.get("anchor", "middle"))
+                fscale_min = max(0.25, min(sx, sy))
+                world_fs = round(cav_fs * fscale_min, 3)
+                inv_sx = round(1.0 / max(1e-4, sx), 6)
+                inv_sy = round(1.0 / max(1e-4, sy), 6)
+                rot_part = f" rotate({-element.rotation:g})" if element.rotation else ""
+                cav_transform = (
+                    f' transform="translate({cav_x:g} {cav_y:g}) scale({inv_sx:g} {inv_sy:g}){rot_part}"'
+                )
+                cav_fw_raw = cavity_meta.get("font_weight", "600")
+                cav_fw = (
+                    f' font-weight="{escape(str(cav_fw_raw), quote=True)}"'
+                    if cav_fw_raw
+                    else ""
+                )
+                if cavity_meta.get("halo", True) is True:
+                    cav_stroke = (
+                        ' paint-order="stroke fill" stroke="#FFFFFF" '
+                        'stroke-width="3.2" stroke-linejoin="round"'
+                    )
+                else:
+                    cav_stroke = ' stroke="none"'
+                if len(cav_lines) == 1:
+                    cav_content = escape(cav_lines[0])
+                else:
+                    cav_content = "".join(
+                        f'<tspan x="0" dy="{0 if i == 0 else round(world_fs * 1.25, 3):g}">'
+                        f"{escape(ln)}</tspan>"
+                        for i, ln in enumerate(cav_lines)
+                    )
+                shapes += (
+                    f'<text x="0" y="0" text-anchor="{escape(cav_anchor, quote=True)}" '
+                    f'font-size="{world_fs:g}" data-symbol-label="true" data-cavity-label="true" '
+                    f'fill="{escape(element.style.stroke, quote=True)}"'
+                    f"{cav_fw}{cav_stroke}{cav_transform}>{cav_content}</text>"
+                )
+        if not has_cavity_label and isinstance(embedded_off_page_label, str) and embedded_off_page_label:
             label_font_size = max(
                 7.0,
                 min(13.0, 96.0 / max(1, len(embedded_off_page_label))),
@@ -867,12 +960,11 @@ def _render_gap_break(
                 ht_d = f"M {rx1} {round(point.y + ny, 4)} L {rx2} {round(point.y + ny, 4)}"
             else:
                 ht_d = f"M {round(point.x + nx, 4)} {ry1} L {round(point.x + nx, 4)} {ry2}"
-            ht_dash = ",".join(str(v) for v in DTTN_HEAT_TRACE_DASH)
             pieces.append(
                 f'<path data-crossing-restore="gap" data-jump-for="{escape(broken_conn.id, quote=True)}" '
                 f'd="{ht_d}" stroke="{escape(cont_conn.style.stroke, quote=True)}" '
                 f'stroke-width="{DTTN_HEAT_TRACE_WIDTH_PX}" opacity="{cont_conn.style.opacity}" '
-                f'stroke-dasharray="{ht_dash}" stroke-linecap="butt" fill="none"{ve_attr} />'
+                f'stroke-dasharray="{DTTN_HEAT_TRACE_DASH_STR}" stroke-linecap="butt" fill="none"{ve_attr} />'
             )
     return "".join(pieces)
 
@@ -888,15 +980,20 @@ def _render_jumps(
 ) -> tuple[str, dict[str, list[Point]]]:
     junction_points = junctions or []
     records: list[_SegmentRecord] = []
+    record_cells: list[set[tuple[int, int]]] = []
     cells: dict[tuple[int, int], list[int]] = defaultdict(list)
     for connector in connectors:
         for index, (first, second) in enumerate(
             zip(connector.points, connector.points[1:], strict=False)
         ):
+            if abs(first.x - second.x) <= 1e-9 and abs(first.y - second.y) <= 1e-9:
+                continue
             record = _SegmentRecord(connector, index, first, second)
             record_index = len(records)
             records.append(record)
-            for cell in _segment_cells(record, cell_size):
+            seg_cells = _segment_cells(record, cell_size)
+            record_cells.append(seg_cells)
+            for cell in seg_cells:
                 cells[cell].append(record_index)
 
     pieces: list[str] = []
@@ -908,7 +1005,7 @@ def _render_jumps(
         connector = record.connector
         mode_self = _connector_crossing_mode(connector, dttn_profile=dttn_profile)
         candidates: set[int] = set()
-        for cell in _segment_cells(record, cell_size):
+        for cell in record_cells[record_index]:
             candidates.update(cells.get(cell, []))
         seen_points: set[tuple[float, float]] = set()
         for candidate_index in sorted(candidates):
@@ -1177,10 +1274,9 @@ def prepare_svg_for_cairo(svg_markup: str) -> bytes:
 
     if needs_halo_expand:
         def expand_parent(parent: ET.Element) -> None:
-            idx = 0
             children = list(parent)
-            while idx < len(children):
-                child = children[idx]
+            inserted = 0
+            for idx, child in enumerate(children):
                 kind = _local_tag(child.tag)
                 if (
                     kind == "text"
@@ -1191,7 +1287,13 @@ def prepare_svg_for_cairo(svg_markup: str) -> bytes:
                     stroke_width = child.get("stroke-width", "3.0")
                     stroke_join = child.get("stroke-linejoin", "round")
                     underlay = copy.deepcopy(child)
-                    for attr in ("id", "data-parent-element-id", "data-symbol-label", "paint-order"):
+                    for attr in (
+                        "id",
+                        "data-parent-element-id",
+                        "data-symbol-label",
+                        "data-cavity-label",
+                        "paint-order",
+                    ):
                         underlay.attrib.pop(attr, None)
                     underlay.set("fill", "none")
                     underlay.set("data-text-halo-underlay", "true")
@@ -1204,18 +1306,20 @@ def prepare_svg_for_cairo(svg_markup: str) -> bytes:
 
                     for attr in (
                         "paint-order",
-                        "stroke",
                         "stroke-width",
                         "stroke-linejoin",
                         "stroke-linecap",
                     ):
                         child.attrib.pop(attr, None)
+                    child.set("stroke", "none")
+                    for sub in child.iter():
+                        if _local_tag(sub.tag) == "tspan":
+                            sub.set("stroke", "none")
 
-                    real_pos = list(parent).index(child)
-                    parent.insert(real_pos, underlay)
+                    parent.insert(idx + inserted, underlay)
+                    inserted += 1
                 else:
                     expand_parent(child)
-                idx += 1
 
         expand_parent(root)
 

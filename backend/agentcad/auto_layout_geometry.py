@@ -290,14 +290,24 @@ def overlap_problems(rows: Sequence[dict[str, Any]]) -> list[str]:
     what this answers.
     """
 
-    problems: list[str] = []
     rects = _rects_from_rows(rows)
-    ids = sorted(rects)
-    for index, first in enumerate(ids):
-        for second in ids[index + 1 :]:
-            if rects[first].crosses(rects[second]):
-                problems.append(f"nodes {first!r} and {second!r} overlap")
-    return problems
+    if len(rects) < 2:
+        return []
+    ordered = sorted(rects.items(), key=lambda item: (item[1].x, item[0]))
+    hit_pairs: list[tuple[str, str]] = []
+    n = len(ordered)
+    for index in range(n):
+        first_id, first_rect = ordered[index]
+        first_right = first_rect.right
+        for j in range(index + 1, n):
+            second_id, second_rect = ordered[j]
+            if second_rect.x >= first_right - 1e-9:
+                break
+            if first_rect.crosses(second_rect):
+                pair = (first_id, second_id) if first_id < second_id else (second_id, first_id)
+                hit_pairs.append(pair)
+    hit_pairs.sort()
+    return [f"nodes {first!r} and {second!r} overlap" for first, second in hit_pairs]
 
 
 def _axis_gap(first: Rect, second: Rect, axis: str) -> float:
@@ -1089,13 +1099,47 @@ def _route_segments_conflict(
     if not existing_routes:
         return False
     seg_count = len(segments)
+    if seg_count == 0:
+        return False
+    cand_min_x = min(min(a[0], b[0]) for a, b in segments)
+    cand_max_x = max(max(a[0], b[0]) for a, b in segments)
+    cand_min_y = min(min(a[1], b[1]) for a, b in segments)
+    cand_max_y = max(max(a[1], b[1]) for a, b in segments)
+    pad = max(COLLINEAR_ROUTE_TOLERANCE, min_parallel_clearance) + 1e-6
+
+    filtered_routes: list[
+        tuple[
+            bool,
+            int,
+            tuple[tuple[tuple[float, float], tuple[float, float]], ...],
+        ]
+    ] = []
+    for other_ports, other_segs in existing_routes:
+        if not other_segs:
+            continue
+        ox1 = min(min(oa[0], ob[0]) for oa, ob in other_segs)
+        ox2 = max(max(oa[0], ob[0]) for oa, ob in other_segs)
+        if ox2 < cand_min_x - pad or ox1 > cand_max_x + pad:
+            continue
+        oy1 = min(min(oa[1], ob[1]) for oa, ob in other_segs)
+        oy2 = max(max(oa[1], ob[1]) for oa, ob in other_segs)
+        if oy2 < cand_min_y - pad or oy1 > cand_max_y + pad:
+            continue
+        shared_port = bool(port_keys and other_ports and (port_keys & other_ports))
+        filtered_routes.append((shared_port, len(other_segs), other_segs))
+
+    if not filtered_routes:
+        return False
+
     for seg_idx, (a, b) in enumerate(segments):
+        if abs(a[0] - b[0]) + abs(a[1] - b[1]) <= 1e-9:
+            continue
         a_horiz = abs(a[1] - b[1]) <= 1e-9
         a_vert = abs(a[0] - b[0]) <= 1e-9
-        for other_ports, other_segs in existing_routes:
-            other_count = len(other_segs)
-            shared_port = bool(port_keys and other_ports and (port_keys & other_ports))
+        for shared_port, other_count, other_segs in filtered_routes:
             for other_idx, (oa, ob) in enumerate(other_segs):
+                if abs(oa[0] - ob[0]) + abs(oa[1] - ob[1]) <= 1e-9:
+                    continue
                 b_horiz = abs(oa[1] - ob[1]) <= 1e-9
                 b_vert = abs(oa[0] - ob[0]) <= 1e-9
                 if a_horiz and b_horiz:
@@ -1694,6 +1738,18 @@ def annotate_semantic_layout(
             [*route["ordered_waypoints"]],
             strict=False,
         )
+        if abs(point[0] - next_point[0]) + abs(point[1] - next_point[1]) > 1e-9
+    ]
+    route_seg_boxes = [
+        (
+            min(start[0], end[0]),
+            min(start[1], end[1]),
+            max(start[0], end[0]),
+            max(start[1], end[1]),
+            start,
+            end,
+        )
+        for start, end in route_segments
     ]
     placed: list[Rect] = []
     rows: list[dict[str, Any]] = []
@@ -1735,11 +1791,13 @@ def annotate_semantic_layout(
                 return False
             if any(option.crosses(other.expanded(ANNOTATION_CLEARANCE)) for other in placed):
                 return False
-            if any(
-                _segment_crosses_rect(start, end, option.expanded(ANNOTATION_CLEARANCE))
-                for start, end in route_segments
-            ):
-                return False
+            exp_opt = option.expanded(ANNOTATION_CLEARANCE)
+            ox1, oy1, ox2, oy2 = exp_opt.x, exp_opt.y, exp_opt.right, exp_opt.bottom
+            for sx1, sy1, sx2, sy2, start, end in route_seg_boxes:
+                if sx2 <= ox1 or sx1 >= ox2 or sy2 <= oy1 or sy1 >= oy2:
+                    continue
+                if _segment_crosses_rect(start, end, exp_opt):
+                    return False
             if require_voronoi:
                 d_host = _box_gap(option, host_rect)
                 if d_host > 24.0:

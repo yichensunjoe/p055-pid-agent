@@ -1,7 +1,7 @@
 {
   "schema": "pid-agent.symbol-detection-class-map/1",
   "usage_scope": "research_only",
-  "registry_fingerprint": "b6e89637e80cc5185715c15a75cfaa24af6fe94d46ac109a5635857b6456ee3d",
+  "registry_fingerprint": "1407604bf82898980612c682ab7a605394b246968e95b424a5e7c9e4c7d69de8",
   "classes": [
     {"class_id": 0, "class_key": "gate_valve"},
     {"class_id": 1, "class_key": "globe_valve"},

@@ -1,4 +1,4 @@
-"""Read-only audit of symbol size proportions; never edits catalogue geometry."""
+"""Read-only audit of symbol size proportions and CAD visual craftsmanship."""
 
 from __future__ import annotations
 
@@ -26,6 +26,21 @@ _INLINE_VALVE_TO_MAIN_MAX_RATIO = 0.55
 _VALVE_ASSEMBLY_TO_MAIN_MAX_RATIO = 0.75
 _OPC_MAX_HEIGHT = 32.0
 _OPC_MIN_ASPECT_RATIO = 3.0
+_MAX_SHAPES_PER_SYMBOL = 25
+_M7_FROZEN_EXEMPT_KEYS = frozenset(
+    {
+        "buffer_tank",
+        "cylinder_vessel",
+        "fractionation_column",
+        "positive_displacement_pump",
+    }
+)
+_OPEN_FITTING_EXEMPT_KEYS = frozenset(
+    {
+        "blind_flange",
+        "line_break",
+    }
+)
 _CATALOG_NAMES = (
     "symbols.json",
     "standard_symbols.json",
@@ -176,4 +191,70 @@ def audit_symbol_proportions() -> dict[str, Any]:
     }
 
 
-__all__ = ["audit_symbol_proportions"]
+def audit_symbol_visual_craftsmanship() -> dict[str, Any]:
+    """Read-only CAD visual quality audit across all 4 builtin symbol catalogs.
+
+    Verifies that every non-frozen symbol meets DTTN CAD visual craftsmanship rules:
+    - zero >25-segment DWG hairball clutter (`cluttered_symbols == []`),
+    - opaque `#FFFFFF` body masking on closed equipment, valves, instruments, OPCs,
+      and schematic shapes (`missing_white_mask == []`),
+    - dual-layer CAD stroke hierarchy with fine `0.70..1.0` internal strokes
+      (`missing_fine_stroke == []`).
+    """
+    root = Path(__file__).with_name("data")
+    cluttered_symbols: list[dict[str, Any]] = []
+    missing_white_mask: list[dict[str, Any]] = []
+    missing_fine_stroke: list[dict[str, Any]] = []
+    total_checked = 0
+
+    for catalog_name in _CATALOG_NAMES:
+        symbols = json.loads((root / catalog_name).read_text(encoding="utf-8"))["symbols"]
+        for item in symbols:
+            key = str(item["key"])
+            total_checked += 1
+            shapes = item.get("shapes") or []
+            if len(shapes) > _MAX_SHAPES_PER_SYMBOL:
+                cluttered_symbols.append(
+                    {
+                        "catalog": catalog_name,
+                        "symbol_key": key,
+                        "shape_count": len(shapes),
+                    }
+                )
+            if key in _M7_FROZEN_EXEMPT_KEYS or key in _OPEN_FITTING_EXEMPT_KEYS:
+                continue
+            has_white = any(shape.get("fill") == "#FFFFFF" for shape in shapes)
+            if not has_white:
+                missing_white_mask.append(
+                    {
+                        "catalog": catalog_name,
+                        "symbol_key": key,
+                        "category": item.get("category", ""),
+                    }
+                )
+            has_fine = any(
+                isinstance(shape.get("stroke_width"), (int, float))
+                and not isinstance(shape.get("stroke_width"), bool)
+                and 0.70 <= float(shape["stroke_width"]) <= 1.0
+                for shape in shapes
+            )
+            if not has_fine:
+                missing_fine_stroke.append(
+                    {
+                        "catalog": catalog_name,
+                        "symbol_key": key,
+                        "category": item.get("category", ""),
+                    }
+                )
+
+    return {
+        "read_only": True,
+        "total_symbols": total_checked,
+        "max_shapes_limit": _MAX_SHAPES_PER_SYMBOL,
+        "cluttered_symbols": cluttered_symbols,
+        "missing_white_mask": missing_white_mask,
+        "missing_fine_stroke": missing_fine_stroke,
+    }
+
+
+__all__ = ["audit_symbol_proportions", "audit_symbol_visual_craftsmanship"]

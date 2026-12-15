@@ -2,19 +2,25 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-from math import cos, radians, sin
+from math import cos, hypot, radians, sin
 from typing import Any, Literal
+from unicodedata import east_asian_width
 
-from .annotation_layout import measure_annotation_quality, out_of_bounds_annotation_ids
+from .annotation_layout import (
+    measure_annotation_quality,
+    out_of_bounds_annotation_ids,
+    text_bounds,
+)
 from .diagram_quality_models import (
     DiagramQualityIssue,
     DiagramQualityMetrics,
     DiagramQualityReport,
 )
-from .models import ConnectorElement, Document, Point, SymbolElement
+from .models import ConnectorElement, Document, Point, SymbolElement, TextElement
 from .symbols import SymbolRegistry
 
 EPSILON = 1e-6
+COLLINEAR_TOLERANCE = 1e-3
 DRAFTING_CONTRACT_VERSION = 2
 
 
@@ -110,6 +116,9 @@ def drafting_contract(document: Document) -> dict[str, Any]:
                 "PORT_FACING_MISMATCH",
                 "CONNECTOR_OUT_OF_BOUNDS",
                 "ANNOTATION_OUT_OF_BOUNDS",
+                "ANNOTATION_FOREIGN_HOST_PROXIMITY",
+                "CONNECTOR_COLLINEAR_OVERLAP",
+                "SYMBOL_TEXT_OVERFLOW",
                 "DUPLICATE_LABEL",
                 "ANNOTATION_OVERLAP",
                 "QUALITY_SCORE_BELOW_TARGET",
@@ -318,6 +327,389 @@ def _crossing(first: _Segment, second: _Segment) -> Point | None:
     ):
         return None
     return Point(x=x, y=y)
+
+
+def _collinear_overlap(
+    first: _Segment, second: _Segment
+) -> tuple[str, float, Point, Point] | None:
+    """Detect positive-length coaxial horizontal or vertical overlap (> 1e-3)."""
+
+    if first.horizontal and second.horizontal:
+        if abs(first.first.y - second.first.y) > COLLINEAR_TOLERANCE:
+            return None
+        low = max(min(first.first.x, first.second.x), min(second.first.x, second.second.x))
+        high = min(max(first.first.x, first.second.x), max(second.first.x, second.second.x))
+        overlap = high - low
+        if overlap <= COLLINEAR_TOLERANCE:
+            return None
+        y = round((first.first.y + second.first.y) / 2, 6)
+        return (
+            "horizontal",
+            round(overlap, 6),
+            Point(x=round(low, 6), y=y),
+            Point(x=round(high, 6), y=y),
+        )
+    if first.vertical and second.vertical:
+        if abs(first.first.x - second.first.x) > COLLINEAR_TOLERANCE:
+            return None
+        low = max(min(first.first.y, first.second.y), min(second.first.y, second.second.y))
+        high = min(max(first.first.y, first.second.y), max(second.first.y, second.second.y))
+        overlap = high - low
+        if overlap <= COLLINEAR_TOLERANCE:
+            return None
+        x = round((first.first.x + second.first.x) / 2, 6)
+        return (
+            "vertical",
+            round(overlap, 6),
+            Point(x=x, y=round(low, 6)),
+            Point(x=x, y=round(high, 6)),
+        )
+    return None
+
+
+def _rect_distance(first: _Rect, second: _Rect) -> float:
+    dx = max(0.0, first.x1 - second.x2, second.x1 - first.x2)
+    dy = max(0.0, first.y1 - second.y2, second.y1 - first.y2)
+    return hypot(dx, dy)
+
+
+def _rect_contains_rect(outer: _Rect, inner: _Rect) -> bool:
+    return (
+        outer.x1 - EPSILON <= inner.x1
+        and outer.y1 - EPSILON <= inner.y1
+        and outer.x2 + EPSILON >= inner.x2
+        and outer.y2 + EPSILON >= inner.y2
+    )
+
+
+def _point_rect_distance(point: Point, rect: _Rect) -> float:
+    dx = max(0.0, rect.x1 - point.x, point.x - rect.x2)
+    dy = max(0.0, rect.y1 - point.y, point.y - rect.y2)
+    return hypot(dx, dy)
+
+
+def _has_leader_to_host(
+    document: Document,
+    text: TextElement,
+    text_rect: _Rect,
+    host_id: str,
+    host_rect: _Rect,
+) -> bool:
+    for element in document.elements:
+        if element.type == "line":
+            start, end = element.start, element.end
+        elif element.type == "polyline" and len(element.points) >= 2 and not element.closed:
+            start, end = element.points[0], element.points[-1]
+        else:
+            continue
+        meta = element.metadata
+        if meta.get("text_element_id") == text.id or meta.get("leader_for") == text.id:
+            return True
+        if meta.get("annotation_role") == "leader_line" and (
+            meta.get("parent_element_id") == host_id or meta.get("subject_element_id") == host_id
+        ):
+            if min(_point_rect_distance(start, text_rect), _point_rect_distance(end, text_rect)) <= 24.0:
+                return True
+        near_a_text = _point_rect_distance(start, text_rect) <= 16.0
+        near_b_host = _point_rect_distance(end, host_rect) <= 16.0
+        near_b_text = _point_rect_distance(end, text_rect) <= 16.0
+        near_a_host = _point_rect_distance(start, host_rect) <= 16.0
+        if (near_a_text and near_b_host) or (near_b_text and near_a_host):
+            return True
+    return False
+
+
+def _point_to_segment_distance(
+    px: float, py: float, ax: float, ay: float, bx: float, by: float
+) -> float:
+    dx = bx - ax
+    dy = by - ay
+    denom = dx * dx + dy * dy
+    if denom <= 1e-12:
+        return hypot(px - ax, py - ay)
+    t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / denom))
+    return hypot(px - (ax + t * dx), py - (ay + t * dy))
+
+
+def _point_in_or_near_polygon(
+    px: float, py: float, polygon: list[tuple[float, float]], tolerance: float = 1.2
+) -> bool:
+    n = len(polygon)
+    if n < 3:
+        return True
+    for index in range(n):
+        ax, ay = polygon[index]
+        bx, by = polygon[(index + 1) % n]
+        if _point_to_segment_distance(px, py, ax, ay, bx, by) <= tolerance:
+            return True
+    inside = False
+    j = n - 1
+    for i in range(n):
+        xi, yi = polygon[i]
+        xj, yj = polygon[j]
+        if (yi > py) != (yj > py):
+            intersect_x = (xj - xi) * (py - yi) / (yj - yi) + xi
+            if px < intersect_x:
+                inside = not inside
+        j = i
+    return inside
+
+
+def _glyph_ink_box(
+    x: float, y: float, text: str, font_size: float, anchor: str
+) -> tuple[float, float, float, float]:
+    lines = [line for line in text.split("\n")] or [""]
+    width = max(
+        sum(
+            font_size if east_asian_width(ch) in {"W", "F"} else font_size * 0.56
+            for ch in line
+        )
+        for line in lines
+    )
+    offset = width / 2 if anchor == "middle" else width if anchor == "end" else 0.0
+    top = y - font_size * 0.78
+    bottom = y + (len(lines) - 1) * font_size * 1.25 + font_size * 0.14
+    return (x - offset, top, x - offset + width, bottom)
+
+
+def _box_fits_symbol_contour(
+    box: tuple[float, float, float, float],
+    symbol: SymbolElement,
+    definition: Any,
+    tolerance: float = 1.5,
+) -> bool:
+    x1, y1, x2, y2 = box
+    if (
+        x1 < -tolerance
+        or y1 < -tolerance
+        or x2 > symbol.width + tolerance
+        or y2 > symbol.height + tolerance
+    ):
+        return False
+    scale_x = symbol.width / definition.width
+    scale_y = symbol.height / definition.height
+    cx_box = (x1 + x2) / 2
+    cy_box = (y1 + y2) / 2
+    corners = ((x1, y1), (x2, y1), (x2, y2), (x1, y2))
+
+    for shape in definition.shapes:
+        if shape.get("type") == "circle":
+            r = float(shape["r"])
+            if 2 * r < 0.5 * min(definition.width, definition.height):
+                continue
+            cx = float(shape["cx"]) * scale_x
+            cy = float(shape["cy"]) * scale_y
+            rx = r * scale_x
+            ry = r * scale_y
+            if rx <= 1e-6 or ry <= 1e-6:
+                continue
+            if ((cx_box - cx) / rx) ** 2 + ((cy_box - cy) / ry) ** 2 <= 1.0:
+                for px, py in corners:
+                    if ((px - cx) / (rx + tolerance)) ** 2 + (
+                        (py - cy) / (ry + tolerance)
+                    ) ** 2 > 1.0:
+                        return False
+        elif shape.get("type") == "polyline":
+            pts = [(float(p[0]), float(p[1])) for p in shape.get("points", [])]
+            if len(pts) < 3:
+                continue
+            closed = bool(shape.get("closed")) or (
+                hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) <= 1e-3
+            )
+            if not closed:
+                continue
+            if hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) <= 1e-3 and len(pts) > 3:
+                pts = pts[:-1]
+            span_w = max(p[0] for p in pts) - min(p[0] for p in pts)
+            span_h = max(p[1] for p in pts) - min(p[1] for p in pts)
+            if span_w < 0.7 * definition.width or span_h < 0.65 * definition.height:
+                continue
+            scaled_poly = [(p[0] * scale_x, p[1] * scale_y) for p in pts]
+            if _point_in_or_near_polygon(cx_box, cy_box, scaled_poly, tolerance=tolerance):
+                for px, py in corners:
+                    if not _point_in_or_near_polygon(px, py, scaled_poly, tolerance=tolerance):
+                        return False
+    return True
+
+
+def _symbol_text_overflow_issues(
+    document: Document,
+    symbols: list[SymbolElement],
+    all_rects: dict[str, _Rect],
+    registry: SymbolRegistry,
+) -> list[DiagramQualityIssue]:
+    issues: list[DiagramQualityIssue] = []
+    symbol_map = {item.id: item for item in symbols}
+
+    for symbol in symbols:
+        try:
+            definition = registry.get(symbol.symbol_key)
+        except KeyError:
+            continue
+        scale_x = symbol.width / definition.width
+        scale_y = symbol.height / definition.height
+        font_scale = min(scale_x, scale_y)
+        for index, shape in enumerate(definition.shapes):
+            if shape.get("type") != "text":
+                continue
+            raw_text = str(shape.get("text", "")).strip()
+            if not raw_text:
+                continue
+            box = _glyph_ink_box(
+                float(shape["x"]) * scale_x,
+                float(shape["y"]) * scale_y,
+                raw_text,
+                float(shape.get("font_size", 12.0)) * font_scale,
+                str(shape.get("anchor", "middle")),
+            )
+            if not _box_fits_symbol_contour(box, symbol, definition):
+                issues.append(
+                    DiagramQualityIssue(
+                        severity="error",
+                        code="SYMBOL_TEXT_OVERFLOW",
+                        message=(
+                            f"embedded text {raw_text!r} in symbol {symbol.id} "
+                            f"({symbol.symbol_key}) overflows its outer frame"
+                        ),
+                        element_ids=[symbol.id],
+                        details={"shape_index": index, "text": raw_text},
+                    )
+                )
+                break
+
+    for element in document.elements:
+        if element.type != "text" or not element.text.strip():
+            continue
+        host_id = (
+            element.metadata.get("subject_element_id")
+            or element.metadata.get("parent_element_id")
+            or element.metadata.get("host_element_id")
+        )
+        if not isinstance(host_id, str) or host_id not in symbol_map or host_id not in all_rects:
+            continue
+        host = symbol_map[host_id]
+        host_rect = all_rects[host_id]
+        measured = text_bounds(element)
+        center = measured.center
+        declared_inside = bool(element.metadata.get("inside_host")) or (
+            element.metadata.get("placement") in {"inside", "cavity", "interior"}
+        )
+        center_inside = (
+            host_rect.x1 + EPSILON < center.x < host_rect.x2 - EPSILON
+            and host_rect.y1 + EPSILON < center.y < host_rect.y2 - EPSILON
+        )
+        if not declared_inside and not center_inside:
+            continue
+        try:
+            definition = registry.get(host.symbol_key)
+        except KeyError:
+            continue
+        local_x = element.position.x - host.position.x
+        local_y = element.position.y - host.position.y
+        if abs(host.rotation % 360) > EPSILON:
+            angle = radians(-host.rotation)
+            cx = host.width / 2
+            cy = host.height / 2
+            dx = local_x - cx
+            dy = local_y - cy
+            local_x = cx + dx * cos(angle) - dy * sin(angle)
+            local_y = cy + dx * sin(angle) + dy * cos(angle)
+        box = _glyph_ink_box(
+            local_x,
+            local_y,
+            element.text.strip(),
+            element.font_size,
+            element.anchor,
+        )
+        if not _box_fits_symbol_contour(box, host, definition):
+            issues.append(
+                DiagramQualityIssue(
+                    severity="error",
+                    code="SYMBOL_TEXT_OVERFLOW",
+                    message=(
+                        f"internal text {element.id} overflows host symbol {host.id} "
+                        f"({host.symbol_key}) outer contour"
+                    ),
+                    element_ids=[element.id, host.id],
+                    details={"host_symbol_key": host.symbol_key},
+                )
+            )
+    return issues
+
+
+def _foreign_host_proximity_issues(
+    document: Document,
+    symbols: list[SymbolElement],
+    all_rects: dict[str, _Rect],
+) -> list[DiagramQualityIssue]:
+    issues: list[DiagramQualityIssue] = []
+    symbol_map = {item.id: item for item in symbols}
+    for element in document.elements:
+        if element.type != "text" or not element.text.strip():
+            continue
+        host_id = (
+            element.metadata.get("subject_element_id")
+            or element.metadata.get("parent_element_id")
+            or element.metadata.get("host_element_id")
+        )
+        if not isinstance(host_id, str) or host_id not in symbol_map or host_id not in all_rects:
+            continue
+        host = symbol_map[host_id]
+        host_rect = all_rects[host_id]
+        measured = text_bounds(element)
+        t_rect = _Rect(measured.x1, measured.y1, measured.x2, measured.y2, element.id)
+        center = measured.center
+        if (
+            bool(element.metadata.get("inside_host"))
+            or (
+                host_rect.x1 <= center.x <= host_rect.x2
+                and host_rect.y1 <= center.y <= host_rect.y2
+            )
+        ):
+            continue
+        if _has_leader_to_host(document, element, t_rect, host_id, host_rect):
+            continue
+        d_host = _rect_distance(t_rect, host_rect)
+        if d_host <= 24.0:
+            continue
+        host_eng = str(host.properties.get("engineering_id") or host.metadata.get("engineering_id") or "")
+        host_parent = str(host.properties.get("host_engineering_id") or "")
+        nearest_foreign: tuple[float, str] | None = None
+        for other in symbols:
+            if other.id == host_id or other.id not in all_rects:
+                continue
+            other_rect = all_rects[other.id]
+            if _rect_contains_rect(other_rect, host_rect) or _rect_contains_rect(host_rect, other_rect):
+                continue
+            other_eng = str(other.properties.get("engineering_id") or other.metadata.get("engineering_id") or "")
+            other_parent = str(other.properties.get("host_engineering_id") or "")
+            if (host_eng and other_parent == host_eng) or (other_eng and host_parent == other_eng):
+                continue
+            d_other = _rect_distance(t_rect, other_rect)
+            if d_other + 12.0 < d_host and d_other < d_host * 0.75:
+                candidate = (d_other, other.id)
+                if nearest_foreign is None or candidate < nearest_foreign:
+                    nearest_foreign = candidate
+        if nearest_foreign is not None:
+            d_foreign, foreign_id = nearest_foreign
+            issues.append(
+                DiagramQualityIssue(
+                    severity="error",
+                    code="ANNOTATION_FOREIGN_HOST_PROXIMITY",
+                    message=(
+                        f"unleadered annotation {element.id} for host {host_id} sits much closer "
+                        f"to foreign symbol {foreign_id} ({d_foreign:.1f}px vs {d_host:.1f}px)"
+                    ),
+                    element_ids=[element.id, host_id, foreign_id],
+                    details={
+                        "host_element_id": host_id,
+                        "foreign_element_id": foreign_id,
+                        "host_distance": round(d_host, 3),
+                        "foreign_distance": round(d_foreign, 3),
+                    },
+                )
+            )
+    return issues
 
 
 def _bisect_first(items: list[tuple[float, float, float]], value: float) -> int:
@@ -549,6 +941,8 @@ def route_connector_points(
     lanes_x = sorted(
         {
             (start_stub.x + end_stub.x) / 2,
+            (start_stub.x + end_stub.x) / 2 - 20.0,
+            (start_stub.x + end_stub.x) / 2 + 20.0,
             min(start_stub.x, end_stub.x) - lane_margin,
             max(start_stub.x, end_stub.x) + lane_margin,
             *(rect.x1 - lane_margin for rect in obstacles),
@@ -558,6 +952,8 @@ def route_connector_points(
     lanes_y = sorted(
         {
             (start_stub.y + end_stub.y) / 2,
+            (start_stub.y + end_stub.y) / 2 - 20.0,
+            (start_stub.y + end_stub.y) / 2 + 20.0,
             min(start_stub.y, end_stub.y) - lane_margin,
             max(start_stub.y, end_stub.y) + lane_margin,
             *(rect.y1 - lane_margin for rect in obstacles),
@@ -568,6 +964,9 @@ def route_connector_points(
         element
         for element in document.elements
         if element.type == "connector" and element.id != connector.id
+    ]
+    existing_segments = [
+        seg for other in existing for seg in _segments(_simplify(other.points), other.id)
     ]
     vertical_index, horizontal_index = _build_segment_indexes(connector, existing)
     candidates: list[list[Point]] = []
@@ -593,6 +992,11 @@ def route_connector_points(
             for segment in segments
             if any(_segment_intersects_rect(segment, rect) for rect in obstacles)
         )
+        collinear_hits = sum(
+            1
+            for segment in segments
+            if any(_collinear_overlap(segment, other_seg) is not None for other_seg in existing_segments)
+        )
         crossings = _count_crossings(segments, vertical_index, horizontal_index)
         micro = sum(0 < segment.length < grid - EPSILON for segment in segments)
         preferred_leg = max(40.0, grid * 2)
@@ -614,6 +1018,7 @@ def route_connector_points(
             mismatch,
             out_of_bounds,
             obstacle_hits,
+            collinear_hits,
             crossings,
             micro,
             cramped_leg_penalty,
@@ -941,11 +1346,20 @@ def analyze_diagram_quality(
 
     geometric_crossings = 0
     unbridged_crossings = 0
+    collinear_overlaps = 0
     seen_crossings: set[tuple[str, str, float, float]] = set()
     for index, first in enumerate(connectors):
+        first_segments = _segments(_simplify(first.points), first.id)
         for second in connectors[index + 1 :]:
-            for first_segment in _segments(first.points, first.id):
-                for second_segment in _segments(second.points, second.id):
+            second_segments = _segments(_simplify(second.points), second.id)
+            best_collinear: tuple[str, float, Point, Point] | None = None
+            for first_segment in first_segments:
+                for second_segment in second_segments:
+                    overlap_hit = _collinear_overlap(first_segment, second_segment)
+                    if overlap_hit is not None and (
+                        best_collinear is None or overlap_hit[1] > best_collinear[1]
+                    ):
+                        best_collinear = overlap_hit
                     point = _crossing(first_segment, second_segment)
                     if point is None:
                         continue
@@ -970,6 +1384,26 @@ def analyze_diagram_quality(
                                 details={"point": point.model_dump(mode="json")},
                             )
                         )
+            if best_collinear is not None:
+                axis, overlap_len, seg_start, seg_end = best_collinear
+                collinear_overlaps += 1
+                issues.append(
+                    DiagramQualityIssue(
+                        severity="error",
+                        code="CONNECTOR_COLLINEAR_OVERLAP",
+                        message=(
+                            f"connectors {first.id} and {second.id} share a positive-length "
+                            f"{axis} collinear segment ({overlap_len:g}px)"
+                        ),
+                        element_ids=[first.id, second.id],
+                        details={
+                            "axis": axis,
+                            "overlap_length": overlap_len,
+                            "start": seg_start.model_dump(mode="json"),
+                            "end": seg_end.model_dump(mode="json"),
+                        },
+                    )
+                )
 
     out_of_bounds = sum(
         rect.x1 < -EPSILON
@@ -1027,6 +1461,11 @@ def analyze_diagram_quality(
             )
         )
 
+    foreign_host_issues = _foreign_host_proximity_issues(document, symbols, all_rects)
+    issues.extend(foreign_host_issues)
+    symbol_text_issues = _symbol_text_overflow_issues(document, symbols, all_rects, registry)
+    issues.extend(symbol_text_issues)
+
     metrics = DiagramQualityMetrics(
         symbol_count=len(symbols),
         connector_count=len(connectors),
@@ -1060,6 +1499,9 @@ def analyze_diagram_quality(
         + node_overlaps * 12
         + obstacle_hits * 10
         + unbridged_crossings * 8
+        + collinear_overlaps * 15
+        + len(foreign_host_issues) * 10
+        + len(symbol_text_issues) * 12
         + port_direction_mismatches * 15
         + port_exit_mismatches * 8
         + port_facing_mismatches * 8

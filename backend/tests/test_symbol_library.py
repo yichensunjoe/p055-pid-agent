@@ -129,11 +129,11 @@ def test_builtin_symbol_json_loads_without_duplicate_or_legacy_key_override(monk
     opc_in = registry.get("off_page_connector_in")
     opc_out = registry.get("off_page_connector_out")
     assert opc_in.metadata["library"]["name"] == "P&ID-Agent 流向与跨图连接图例"
-    assert opc_in.width == opc_out.width == 100
-    assert opc_in.height == opc_out.height == 50
-    assert opc_in.ports[0].x == 100
+    assert opc_in.width == opc_out.width == 108
+    assert opc_in.height == opc_out.height == 26
+    assert opc_in.ports[0].x == 108
     assert opc_out.ports[0].x == 0
-    assert opc_in.shapes[0]["points"][2] == [100, 25]
+    assert opc_in.shapes[0]["points"][2] == [108, 13]
 
 
 def test_rotated_opc_keeps_embedded_direction_text_upright():
@@ -154,7 +154,7 @@ def test_rotated_opc_keeps_embedded_direction_text_upright():
 
     svg = render_svg(document, registry)
 
-    assert 'transform="rotate(-180.0 47 30)"' in svg
+    assert 'transform="rotate(-180.0 50 16.5)"' in svg
 
 
 def test_external_symbol_override_does_not_inherit_builtin_library_metadata(

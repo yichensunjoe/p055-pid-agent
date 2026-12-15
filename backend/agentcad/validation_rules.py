@@ -128,7 +128,10 @@ DIAGRAM_QUALITY_RULES: tuple[RuleSpec, ...] = tuple(
             ("PORT_FACING_MISMATCH", "error"),
             ("SYMBOL_OUT_OF_BOUNDS", "warning"),
             ("CONNECTOR_OUT_OF_BOUNDS", "error"),
+            ("CONNECTOR_COLLINEAR_OVERLAP", "error"),
             ("ANNOTATION_OUT_OF_BOUNDS", "error"),
+            ("ANNOTATION_FOREIGN_HOST_PROXIMITY", "error"),
+            ("SYMBOL_TEXT_OVERFLOW", "error"),
             ("DUPLICATE_LABEL", "error"),
             ("ANNOTATION_OVERLAP", "error"),
             # The one threshold rule: a profile can raise or lower the required score.

@@ -80,6 +80,10 @@ ANNOTATION_PLACEMENT_ATTEMPTS = 32
 #: A short opposing-port mismatch is repaired by moving the less-connected node, not by
 #: manufacturing a sub-grid jog. Larger offsets remain intentional routing geometry.
 PORT_ALIGNMENT_MAX_DELTA = 96.0
+#: Parallel corridor track-offset pitch and minimum clear parallel spacing (16-24 px).
+PARALLEL_TRACK_OFFSET_STEP = 20.0
+MIN_PARALLEL_TRACK_CLEARANCE = 16.0
+COLLINEAR_ROUTE_TOLERANCE = 1e-3
 
 
 class StepThreeError(SemanticTopologyIngressError):
@@ -219,13 +223,13 @@ def _segment_crosses_rect(
 
     if abs(start[1] - end[1]) <= 1e-9:  # horizontal
         y = start[1]
-        if not (rect.y < y < rect.bottom):
+        if not (rect.y + 1e-9 < y < rect.bottom - 1e-9):
             return False
         low, high = sorted((start[0], end[0]))
         return min(high, rect.right) - max(low, rect.x) > 1e-9
     if abs(start[0] - end[0]) <= 1e-9:  # vertical
         x = start[0]
-        if not (rect.x < x < rect.right):
+        if not (rect.x + 1e-9 < x < rect.right - 1e-9):
             return False
         low, high = sorted((start[1], end[1]))
         return min(high, rect.bottom) - max(low, rect.y) > 1e-9
@@ -684,10 +688,23 @@ def _align_horizontal_endpoint_ports(
     }
     rects = _rects_from_rows(rows)
     by_connection = binding_index(tuple(bindings))
-    degree: dict[str, int] = {}
+    total_degree: dict[str, int] = {}
+    horizontal_degree: dict[str, int] = {}
+    port_load: dict[tuple[str, str], int] = {}
     for binding in bindings:
-        degree[binding.node_id] = degree.get(binding.node_id, 0) + 1
-    for _round in range(3):
+        total_degree[binding.node_id] = total_degree.get(binding.node_id, 0) + 1
+        port_load[(binding.node_id, binding.port_id)] = (
+            port_load.get((binding.node_id, binding.port_id), 0) + 1
+        )
+        normal = _outward_normal(
+            rects[binding.node_id], facts[binding.node_id], binding.port_id
+        )
+        if normal[1] == 0:
+            horizontal_degree[binding.node_id] = (
+                horizontal_degree.get(binding.node_id, 0) + 1
+            )
+
+    for _round in range(6):
         changed = False
         for connection in sorted(plan.connections, key=lambda item: item.connection_id):
             source = by_connection.get((connection.connection_id, "source"))
@@ -702,9 +719,21 @@ def _align_horizontal_endpoint_ports(
             target_normal = _outward_normal(
                 target_rect, facts[target.node_id], target.port_id
             )
-            continuous_chain = max(
-                degree.get(source.node_id, 0), degree.get(target.node_id, 0)
-            ) <= 2
+            # Vertical relief/drain/instrument branches on top/bottom ports do not
+            # break the main horizontal process spine; only horizontal port branching
+            # or shared horizontal manifold ports count against continuous_chain.
+            shared_manifold_port = (
+                port_load.get((source.node_id, source.port_id), 0) > 1
+                or port_load.get((target.node_id, target.port_id), 0) > 1
+            )
+            continuous_chain = (
+                not shared_manifold_port
+                and max(
+                    horizontal_degree.get(source.node_id, 0),
+                    horizontal_degree.get(target.node_id, 0),
+                )
+                <= 2
+            )
             horizontal_pair = (
                 source_normal[1] == 0
                 and target_normal[1] == 0
@@ -723,21 +752,41 @@ def _align_horizontal_endpoint_ports(
                 continue
             source_point = _instance_anchor(source_rect, facts[source.node_id], source.port_id)
             target_point = _instance_anchor(target_rect, facts[target.node_id], target.port_id)
+            forward_dir = source_normal[0] or -target_normal[0]
+            if forward_dir * (target_point[0] - source_point[0]) <= 0:
+                continue
             delta = _quantize(source_point[1] - target_point[1])
             max_delta = PORT_ALIGNMENT_MAX_DELTA if continuous_chain else 20.0
             if abs(delta) <= 1e-9 or abs(delta) >= max_delta:
                 continue
-            move_target = degree.get(target.node_id, 0) <= degree.get(source.node_id, 0)
-            node_id = target.node_id if move_target else source.node_id
-            current = rects[node_id]
-            adjustment = delta if move_target else -delta
-            rects[node_id] = Rect(
-                current.x,
-                _quantize(current.y + adjustment),
-                current.width,
-                current.height,
+            move_target = (
+                horizontal_degree.get(target.node_id, 0),
+                total_degree.get(target.node_id, 0),
+            ) <= (
+                horizontal_degree.get(source.node_id, 0),
+                total_degree.get(source.node_id, 0),
             )
-            changed = True
+            candidates_to_move = (
+                ((target.node_id, delta), (source.node_id, -delta))
+                if move_target
+                else ((source.node_id, -delta), (target.node_id, delta))
+            )
+            for node_id, adjustment in candidates_to_move:
+                current = rects[node_id]
+                proposed = Rect(
+                    current.x,
+                    _quantize(current.y + adjustment),
+                    current.width,
+                    current.height,
+                )
+                if not any(
+                    proposed.crosses(other)
+                    for other_id, other in rects.items()
+                    if other_id != node_id
+                ):
+                    rects[node_id] = proposed
+                    changed = True
+                    break
         if not changed:
             break
     aligned = [dict(row) for row in rows]
@@ -867,19 +916,158 @@ def _route_candidates(
     candidates.append(
         (start, start_stub, (mid_x, start_stub[1]), (mid_x, end_stub[1]), end_stub, end)
     )
+    # Parallel track-offset corridors (20px increments -> clear 16-24px spacing):
+    # try 2-bend vertical x-tracks before 4-bend y-corridor detours.
+    min_terminal_leg = 20.0
+    opposing_h = (
+        source_normal[1] == 0
+        and target_normal[1] == 0
+        and source_normal[0] != 0
+        and target_normal[0] == -source_normal[0]
+        and source_normal[0] * (end[0] - start[0]) >= 2 * min_terminal_leg
+    )
+    bound_low_x = _quantize(min(start[0], end[0]) + min_terminal_leg)
+    bound_high_x = _quantize(max(start[0], end[0]) - min_terminal_leg)
+    if opposing_h and bound_high_x >= bound_low_x:
+        span_x = bound_high_x - bound_low_x
+        track_xs: list[float] = [
+            bound_low_x,
+            bound_high_x,
+        ]
+        for step in (1, -1, 2, -2, 3, -3, 4, -4):
+            offset = step * PARALLEL_TRACK_OFFSET_STEP
+            for base_x in (mid_x, start_stub[0], end_stub[0], bound_low_x, bound_high_x):
+                cand_x = _quantize(base_x + offset)
+                if bound_low_x - 1e-9 <= cand_x <= bound_high_x + 1e-9:
+                    track_xs.append(cand_x)
+        for frac in (0.25, 0.75, 1.0 / 3.0, 2.0 / 3.0, 0.2, 0.4, 0.6, 0.8):
+            track_xs.append(_quantize(bound_low_x + span_x * frac))
+        for x_track in dict.fromkeys(track_xs):
+            candidates.append(
+                (start, (x_track, start[1]), (x_track, end[1]), end)
+            )
+    else:
+        for step in (1, -1, 2, -2, 3, -3, 4, -4):
+            offset = step * PARALLEL_TRACK_OFFSET_STEP
+            x_track = _quantize(mid_x + offset)
+            candidates.append(
+                (start, start_stub, (x_track, start_stub[1]), (x_track, end_stub[1]), end_stub, end)
+            )
+            if source_normal[1] == 0 and source_normal[0] != 0 and step > 0:
+                x_out = _quantize(start_stub[0] + source_normal[0] * abs(offset))
+                candidates.append(
+                    (start, (x_out, start[1]), (x_out, mid_y), (end_stub[0], mid_y), end_stub, end)
+                )
     candidates.append(
         (start, start_stub, (start_stub[0], mid_y), (end_stub[0], mid_y), end_stub, end)
     )
+    for step in (1, -1, 2, -2, 3, -3, 4, -4):
+        y_mid = _quantize(mid_y + step * PARALLEL_TRACK_OFFSET_STEP)
+        candidates.append(
+            (start, start_stub, (start_stub[0], y_mid), (end_stub[0], y_mid), end_stub, end)
+        )
+        if source_normal[1] == 0 and source_normal[0] != 0:
+            x_out = _quantize(start_stub[0] + source_normal[0] * PARALLEL_TRACK_OFFSET_STEP)
+            candidates.append(
+                (start, (x_out, start[1]), (x_out, y_mid), (end_stub[0], y_mid), end_stub, end)
+            )
     return tuple(candidates)
 
 
+def _route_segments_conflict(
+    segments: Sequence[tuple[tuple[float, float], tuple[float, float]]],
+    existing_routes: Sequence[
+        tuple[
+            frozenset[tuple[str, str]],
+            tuple[tuple[tuple[float, float], tuple[float, float]], ...],
+        ]
+    ],
+    port_keys: frozenset[tuple[str, str]],
+    *,
+    allow_shared_port_stub: bool,
+    min_parallel_clearance: float,
+) -> bool:
+    """Reject positive-length collinear overlap and enforce parallel track clearance."""
+
+    if not existing_routes:
+        return False
+    seg_count = len(segments)
+    for seg_idx, (a, b) in enumerate(segments):
+        a_horiz = abs(a[1] - b[1]) <= 1e-9
+        a_vert = abs(a[0] - b[0]) <= 1e-9
+        for other_ports, other_segs in existing_routes:
+            other_count = len(other_segs)
+            shared_port = bool(port_keys and other_ports and (port_keys & other_ports))
+            for other_idx, (oa, ob) in enumerate(other_segs):
+                b_horiz = abs(oa[1] - ob[1]) <= 1e-9
+                b_vert = abs(oa[0] - ob[0]) <= 1e-9
+                if a_horiz and b_horiz:
+                    low = max(min(a[0], b[0]), min(oa[0], ob[0]))
+                    high = min(max(a[0], b[0]), max(oa[0], ob[0]))
+                    overlap = high - low
+                    if overlap <= COLLINEAR_ROUTE_TOLERANCE:
+                        continue
+                    dy = abs(a[1] - oa[1])
+                    if dy <= COLLINEAR_ROUTE_TOLERANCE:
+                        is_terminal_stub = (
+                            allow_shared_port_stub
+                            and shared_port
+                            and seg_idx in (0, seg_count - 1)
+                            and other_idx in (0, other_count - 1)
+                            and overlap <= ROUTE_STUB_LENGTH + COLLINEAR_ROUTE_TOLERANCE
+                        )
+                        if not is_terminal_stub:
+                            return True
+                    elif (
+                        min_parallel_clearance > 0
+                        and dy < min_parallel_clearance - COLLINEAR_ROUTE_TOLERANCE
+                        and 0 < seg_idx < seg_count - 1
+                        and 0 < other_idx < other_count - 1
+                    ):
+                        return True
+                elif a_vert and b_vert:
+                    low = max(min(a[1], b[1]), min(oa[1], ob[1]))
+                    high = min(max(a[1], b[1]), max(oa[1], ob[1]))
+                    overlap = high - low
+                    if overlap <= COLLINEAR_ROUTE_TOLERANCE:
+                        continue
+                    dx = abs(a[0] - oa[0])
+                    if dx <= COLLINEAR_ROUTE_TOLERANCE:
+                        is_terminal_stub = (
+                            allow_shared_port_stub
+                            and shared_port
+                            and seg_idx in (0, seg_count - 1)
+                            and other_idx in (0, other_count - 1)
+                            and overlap <= ROUTE_STUB_LENGTH + COLLINEAR_ROUTE_TOLERANCE
+                        )
+                        if not is_terminal_stub:
+                            return True
+                    elif (
+                        min_parallel_clearance > 0
+                        and dx < min_parallel_clearance - COLLINEAR_ROUTE_TOLERANCE
+                        and 0 < seg_idx < seg_count - 1
+                        and 0 < other_idx < other_count - 1
+                    ):
+                        return True
+    return False
+
+
 def _attachment_route_rows(
-    plan: SemanticLayoutPlan, snapshot: SymbolGeometrySnapshot
+    plan: SemanticLayoutPlan,
+    snapshot: SymbolGeometrySnapshot,
+    existing_routes: list[
+        tuple[
+            frozenset[tuple[str, str]],
+            tuple[tuple[tuple[float, float], tuple[float, float]], ...],
+        ]
+    ]
+    | None = None,
 ) -> list[dict[str, Any]]:
     """Route resolved instrument taps before annotation placement, using the process router."""
 
     from .m7_attachment_targets import instrument_land_port_id, resolve_attachment_target
 
+    tracked = existing_routes if existing_routes is not None else []
     rects = _rects_from_rows(plan.placement)
     facts = {fact.engineering_id: fact for fact in plan.engineering_entities}
     symbols = dict(plan.node_symbols)
@@ -931,6 +1119,12 @@ def _attachment_route_rows(
             _quantize(end[1] + target_normal[1] * ROUTE_STUB_LENGTH),
         )
         served = [host_rect, instrument_rect]
+        port_keys = frozenset(
+            {
+                (host_id, resolution.resolved_port_id),
+                (fact.engineering_id, land_port),
+            }
+        )
         route = _first_clear_route(
             start,
             end,
@@ -938,6 +1132,8 @@ def _attachment_route_rows(
             end_stub,
             list(rects.values()),
             served=served,
+            existing_routes=tracked,
+            port_keys=port_keys,
         )
         tap_id = f"tap_{fact.engineering_id}"
         if route is None:
@@ -946,6 +1142,7 @@ def _attachment_route_rows(
                 f"{host_id!r}.{resolution.resolved_port_id} to "
                 f"{fact.engineering_id!r}.{land_port} without crossing protected node bounds"
             )
+        tracked.append((port_keys, tuple(zip(route, route[1:], strict=False))))
         rows.append(
             {
                 "placement_kind": "routing",
@@ -996,6 +1193,13 @@ def route_semantic_layout(
     facts_by_symbol = {fact.symbol_key: fact for fact in snapshot.facts}
 
     rows: list[dict[str, Any]] = []
+    tracked_routes: list[
+        tuple[
+            frozenset[tuple[str, str]],
+            tuple[tuple[tuple[float, float], tuple[float, float]], ...],
+        ]
+    ] = []
+    attachment_rows = _attachment_route_rows(plan, snapshot, tracked_routes)
     top_corridor_slot = 0
     for connection in plan.connections:
         source_binding = bindings.get((connection.connection_id, "source"))
@@ -1033,6 +1237,12 @@ def route_semantic_layout(
         corridor_index = top_corridor_slot
         if allow_top_corridor:
             top_corridor_slot += 1
+        port_keys = frozenset(
+            {
+                (source_binding.node_id, source_binding.port_id),
+                (target_binding.node_id, target_binding.port_id),
+            }
+        )
         route = _first_clear_route(
             start,
             end,
@@ -1042,6 +1252,8 @@ def route_semantic_layout(
             served=served,
             allow_top_corridor=allow_top_corridor,
             corridor_index=corridor_index,
+            existing_routes=tracked_routes,
+            port_keys=port_keys,
         )
         if route is None:
             raise UnroutableEdgeError(
@@ -1050,6 +1262,7 @@ def route_semantic_layout(
                 f"{target_binding.node_id!r}.{target_binding.port_id} without crossing "
                 f"{len(obstacles)} other node bounds"
             )
+        tracked_routes.append((port_keys, tuple(zip(route, route[1:], strict=False))))
         rows.append(
             {
                 "placement_kind": "routing",
@@ -1066,7 +1279,7 @@ def route_semantic_layout(
             f"routing produced {len(rows)} routes for {len(plan.connections)} connections: "
             "every semantic connection is routed exactly once"
         )
-    rows.extend(_attachment_route_rows(plan, snapshot))
+    rows.extend(attachment_rows)
     rows.sort(key=lambda row: (row["placement_kind"], row["engineering_id"]))
     return replace(plan, routing=tuple(rows))
 
@@ -1118,8 +1331,15 @@ def _first_clear_route(
     target_normal: tuple[float, float] | None = None,
     allow_top_corridor: bool = False,
     corridor_index: int = 0,
+    existing_routes: Sequence[
+        tuple[
+            frozenset[tuple[str, str]],
+            tuple[tuple[tuple[float, float], tuple[float, float]], ...],
+        ]
+    ] = (),
+    port_keys: frozenset[tuple[str, str]] = frozenset(),
 ) -> tuple[tuple[float, float], ...] | None:
-    """Choose the simplest candidate that clears all protected node interiors."""
+    """Choose the simplest candidate that clears protected node interiors and prior routes."""
 
     from .diagram_quality import _normal_mismatches
 
@@ -1155,44 +1375,106 @@ def _first_clear_route(
                 end,
             ),
         )
-    for candidate in candidates:
-        simple = _simplify(candidate)
-        if ROUTING_IS_ORTHOGONAL_ONLY and not _axis_aligned(simple):
-            continue
-        if _normal_mismatches(
-            [Point(x=x, y=y) for x, y in simple], source_check, target_check
-        ):
-            continue
-        if any(
-            _segment_crosses_rect(a, b, obstacle)
-            for a, b in zip(simple, simple[1:], strict=False)
-            for obstacle in obstacles
-        ):
-            continue
-        return simple
-    for candidate in candidates:
-        simple = _simplify(candidate)
-        if ROUTING_IS_ORTHOGONAL_ONLY and not _axis_aligned(simple):
-            continue
-        if _normal_mismatches(
-            [Point(x=x, y=y) for x, y in simple], source_check, target_check
-        ):
-            continue
-        segments = list(zip(simple, simple[1:], strict=False))
-        source_rect = served[0] if served else None
-        target_rect = served[-1] if served else None
-        if any(
-            _segment_crosses_rect(a, b, obstacle)
-            and not (
-                (index == 0 and obstacle == source_rect)
-                or (index == len(segments) - 1 and obstacle == target_rect)
-            )
-            for index, (a, b) in enumerate(segments)
-            for obstacle in obstacles
-        ):
-            continue
-        return simple
-    return None
+
+    def _select_with_policy(
+        *,
+        allow_shared_port_stub: bool,
+        min_parallel_clearance: float,
+        ignore_existing: bool = False,
+    ) -> tuple[tuple[float, float], ...] | None:
+        routes_to_check = () if ignore_existing else existing_routes
+        for candidate in candidates:
+            simple = _simplify(candidate)
+            if ROUTING_IS_ORTHOGONAL_ONLY and not _axis_aligned(simple):
+                continue
+            if _normal_mismatches(
+                [Point(x=x, y=y) for x, y in simple], source_check, target_check
+            ):
+                continue
+            segments = tuple(zip(simple, simple[1:], strict=False))
+            if any(
+                _segment_crosses_rect(a, b, obstacle)
+                for a, b in segments
+                for obstacle in obstacles
+            ):
+                continue
+            if routes_to_check and _route_segments_conflict(
+                segments,
+                routes_to_check,
+                port_keys,
+                allow_shared_port_stub=allow_shared_port_stub,
+                min_parallel_clearance=min_parallel_clearance,
+            ):
+                continue
+            return simple
+        for candidate in candidates:
+            simple = _simplify(candidate)
+            if ROUTING_IS_ORTHOGONAL_ONLY and not _axis_aligned(simple):
+                continue
+            if _normal_mismatches(
+                [Point(x=x, y=y) for x, y in simple], source_check, target_check
+            ):
+                continue
+            segments = tuple(zip(simple, simple[1:], strict=False))
+            source_rect = served[0] if served else None
+            target_rect = served[-1] if served else None
+            if any(
+                _segment_crosses_rect(a, b, obstacle)
+                and not (
+                    (index == 0 and obstacle == source_rect)
+                    or (index == len(segments) - 1 and obstacle == target_rect)
+                )
+                for index, (a, b) in enumerate(segments)
+                for obstacle in obstacles
+            ):
+                continue
+            if routes_to_check and _route_segments_conflict(
+                segments,
+                routes_to_check,
+                port_keys,
+                allow_shared_port_stub=allow_shared_port_stub,
+                min_parallel_clearance=min_parallel_clearance,
+            ):
+                continue
+            return simple
+        return None
+
+    if not existing_routes:
+        return _select_with_policy(
+            allow_shared_port_stub=False,
+            min_parallel_clearance=0.0,
+            ignore_existing=True,
+        )
+
+    shares_any_port = any(
+        bool(port_keys and other_ports and (port_keys & other_ports))
+        for other_ports, _ in existing_routes
+    )
+    policies: list[tuple[bool, float]] = [
+        (False, MIN_PARALLEL_TRACK_CLEARANCE),
+        (False, 0.0),
+    ]
+    if shares_any_port:
+        policies.extend(
+            [
+                (True, MIN_PARALLEL_TRACK_CLEARANCE),
+                (True, 0.0),
+            ]
+        )
+    for allow_stub, clearance in policies:
+        selected = _select_with_policy(
+            allow_shared_port_stub=allow_stub, min_parallel_clearance=clearance
+        )
+        if selected is not None:
+            return selected
+    # Last-resort geometric fallback when multiple connections are tightly bound to one
+    # port or constrained around adjacent equipment: still enforces strict orthogonality,
+    # port outward normals, and obstacle interior avoidance without re-entering _first_clear_route.
+    return _select_with_policy(
+        allow_shared_port_stub=False,
+        min_parallel_clearance=0.0,
+        ignore_existing=True,
+    )
 
 
 def annotate_semantic_layout(
@@ -1247,39 +1529,71 @@ def annotate_semantic_layout(
         x = _quantize(node.x + (node.width - width) / 2)
         y = _quantize(node.bottom + ANNOTATION_LABEL_GAP)
         candidate = Rect(x, y, width, height)
+        def _box_gap(a: Rect, b: Rect) -> float:
+            dx = max(0.0, a.x - b.right, b.x - a.right)
+            dy = max(0.0, a.y - b.bottom, b.y - a.bottom)
+            return (dx * dx + dy * dy) ** 0.5
+
+        def _is_clear_and_voronoi(
+            option: Rect,
+            *,
+            require_voronoi: bool,
+            host_id: str = node_id,
+            host_rect: Rect = node,
+        ) -> bool:
+            if any(option.crosses(obstacle) for obstacle in obstacles):
+                return False
+            if any(option.crosses(other.expanded(ANNOTATION_CLEARANCE)) for other in placed):
+                return False
+            if any(
+                _segment_crosses_rect(start, end, option.expanded(ANNOTATION_CLEARANCE))
+                for start, end in route_segments
+            ):
+                return False
+            if require_voronoi:
+                d_host = _box_gap(option, host_rect)
+                if d_host > 24.0:
+                    for other_id, other_rect in rects.items():
+                        if other_id == host_id:
+                            continue
+                        d_other = _box_gap(option, other_rect)
+                        if d_other + 12.0 < d_host and d_other < d_host * 0.75:
+                            return False
+            return True
+
         attempts = 0
+        fallback_clear: Rect | None = None
         while attempts < ANNOTATION_PLACEMENT_ATTEMPTS:
             options = (
                 candidate,
                 Rect(node.right + ANNOTATION_LABEL_GAP, _quantize(node.y + (node.height - height) / 2), width, height),
                 Rect(node.x - width - ANNOTATION_LABEL_GAP, _quantize(node.y + (node.height - height) / 2), width, height),
-                Rect(x, node.y - height - ANNOTATION_LABEL_GAP, width, height),
+                Rect(x, _quantize(node.y - height - ANNOTATION_LABEL_GAP), width, height),
             )
             chosen = next(
-                (
-                    option
-                    for option in options
-                    if not any(option.crosses(obstacle) for obstacle in obstacles)
-                    and not any(option.crosses(other.expanded(ANNOTATION_CLEARANCE)) for other in placed)
-                    and not any(
-                        _segment_crosses_rect(start, end, option.expanded(ANNOTATION_CLEARANCE))
-                        for start, end in route_segments
-                    )
-                ),
+                (option for option in options if _is_clear_and_voronoi(option, require_voronoi=True)),
                 None,
             )
             if chosen is not None:
                 candidate = chosen
                 break
+            if fallback_clear is None:
+                fallback_clear = next(
+                    (option for option in options if _is_clear_and_voronoi(option, require_voronoi=False)),
+                    None,
+                )
             y = _quantize(y + height + ANNOTATION_CLEARANCE)
             candidate = Rect(x, y, width, height)
             attempts += 1
         else:
-            raise AnnotationPlacementError(
-                f"the label of node {node_id!r} found no clear space in "
-                f"{ANNOTATION_PLACEMENT_ATTEMPTS} pushes: an unbounded search is not a placement "
-                "rule"
-            )
+            if fallback_clear is not None:
+                candidate = fallback_clear
+            else:
+                raise AnnotationPlacementError(
+                    f"the label of node {node_id!r} found no clear space in "
+                    f"{ANNOTATION_PLACEMENT_ATTEMPTS} pushes: an unbounded search is not a placement "
+                    "rule"
+                )
         placed.append(candidate)
         rows.append(
             {

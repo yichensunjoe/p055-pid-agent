@@ -49,7 +49,10 @@ def test_annotation_boundary_rule_is_an_explicit_additive_extension():
     report = run_gate()
     assert report.ok is True, report.codes()
     assert report.payload()["declaration_extensions"] == [
+        "diagram-quality.ANNOTATION_FOREIGN_HOST_PROXIMITY",
         "diagram-quality.ANNOTATION_OUT_OF_BOUNDS",
+        "diagram-quality.CONNECTOR_COLLINEAR_OVERLAP",
+        "diagram-quality.SYMBOL_TEXT_OVERFLOW",
         "process-engineering.CHECK_VALVE_FLOW_CONFLICT",
         "process-engineering.INSTRUMENT_LOOP_INCONSISTENT",
         "process-engineering.ISA_INSTRUMENT_TAG_FORMAT",

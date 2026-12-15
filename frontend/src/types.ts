@@ -139,12 +139,12 @@ export type HistoryEntry = {
 };
 
 export type SymbolShape =
-  | { type: "line"; x1: number; y1: number; x2: number; y2: number; dash?: number[] }
-  | { type: "polyline"; points: [number, number][]; closed?: boolean; fill?: string; dash?: number[] }
-  | { type: "rect"; x: number; y: number; width: number; height: number; rx?: number; dash?: number[] }
-  | { type: "circle"; cx: number; cy: number; r: number; dash?: number[] }
-  | { type: "path"; d: string; dash?: number[] }
-  | { type: "text"; x: number; y: number; text: string; font_size?: number; anchor?: string };
+  | { type: "line"; x1: number; y1: number; x2: number; y2: number; stroke?: string; stroke_width?: number; fill?: string; dash?: number[] }
+  | { type: "polyline"; points: [number, number][]; closed?: boolean; stroke?: string; stroke_width?: number; fill?: string; dash?: number[] }
+  | { type: "rect"; x: number; y: number; width: number; height: number; rx?: number; stroke?: string; stroke_width?: number; fill?: string; dash?: number[] }
+  | { type: "circle"; cx: number; cy: number; r: number; stroke?: string; stroke_width?: number; fill?: string; dash?: number[] }
+  | { type: "path"; d: string; stroke?: string; stroke_width?: number; fill?: string; dash?: number[] }
+  | { type: "text"; x: number; y: number; text: string; font_size?: number; anchor?: string; stroke?: string; stroke_width?: number; fill?: string; dash?: number[] };
 
 export type SymbolPort = {
   id: string;

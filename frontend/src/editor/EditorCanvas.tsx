@@ -20,7 +20,7 @@ import type {
   SymbolPort,
   SymbolShape,
 } from "../types";
-import { visibleFlowArrowConnectors } from "./flowArrowSelection";
+import { isNoArrowConnector, visibleFlowArrowConnectors } from "./flowArrowSelection";
 import {
   dedupePoints,
   insertEditableSegment,
@@ -183,25 +183,112 @@ const MINIMAP_WIDTH = 188;
 const MINIMAP_HEIGHT = 124;
 const newElementId = () => `el_${crypto.randomUUID().replaceAll("-", "").slice(0, 12)}`;
 
-function shapeNode(shape: SymbolShape, key: number, counterRotation = 0) {
-  const dashValue = "dash" in shape && shape.dash ? shape.dash.join(" ") : undefined;
+const DTTN_GAP_HALF_PX = 4.7;
+const DTTN_ARROW_LENGTH_PX = 14.0;
+const DTTN_ARROW_WIDTH_PX = 9.4;
+const DTTN_HEAT_TRACE_OFFSET_PX = 3.6;
+const DTTN_HEAT_TRACE_WIDTH_PX = 0.76;
+
+function doubleWalledWidths(strokeWidth: number): { outer: number; core: number } {
+  const outer = Number(Math.max(4.4, strokeWidth * 2.3).toFixed(2));
+  const wall = Math.max(1.1, strokeWidth * 0.62);
+  const core = Number(Math.max(2.0, outer - 2 * wall).toFixed(2));
+  return { outer, core };
+}
+
+function offsetPolylinePoints(points: Point[], offset: number): Point[] {
+  const cleaned = points.filter(
+    (pt, idx) => idx === 0 || Math.hypot(pt.x - points[idx - 1].x, pt.y - points[idx - 1].y) > 1e-6,
+  );
+  if (cleaned.length < 2) return cleaned;
+  const tangents: Array<{ x: number; y: number }> = [];
+  const normals: Array<{ x: number; y: number }> = [];
+  for (let i = 0; i < cleaned.length - 1; i += 1) {
+    const dx = cleaned[i + 1].x - cleaned[i].x;
+    const dy = cleaned[i + 1].y - cleaned[i].y;
+    const len = Math.hypot(dx, dy);
+    const tx = dx / len;
+    const ty = dy / len;
+    tangents.push({ x: tx, y: ty });
+    normals.push({ x: -ty, y: tx });
+  }
+  const result: Point[] = [{
+    x: Number((cleaned[0].x + offset * normals[0].x).toFixed(4)),
+    y: Number((cleaned[0].y + offset * normals[0].y).toFixed(4)),
+  }];
+  for (let i = 1; i < cleaned.length - 1; i += 1) {
+    const v = cleaned[i];
+    const t1 = tangents[i - 1];
+    const t2 = tangents[i];
+    const n1 = normals[i - 1];
+    const n2 = normals[i];
+    const denom = t1.x * t2.y - t1.y * t2.x;
+    if (Math.abs(denom) > 1e-6) {
+      const dnx = n2.x - n1.x;
+      const dny = n2.y - n1.y;
+      const maxMiter = Math.abs(offset) * 2;
+      const s = Math.max(-maxMiter, Math.min(maxMiter, (offset * (dnx * t2.y - dny * t2.x)) / denom));
+      result.push({
+        x: Number((v.x + offset * n1.x + s * t1.x).toFixed(4)),
+        y: Number((v.y + offset * n1.y + s * t1.y).toFixed(4)),
+      });
+    } else {
+      result.push({
+        x: Number((v.x + offset * n2.x).toFixed(4)),
+        y: Number((v.y + offset * n2.y).toFixed(4)),
+      });
+    }
+  }
+  const last = cleaned[cleaned.length - 1];
+  const lastN = normals[normals.length - 1];
+  result.push({
+    x: Number((last.x + offset * lastN.x).toFixed(4)),
+    y: Number((last.y + offset * lastN.y).toFixed(4)),
+  });
+  return result;
+}
+
+function shapeNode(
+  shape: SymbolShape,
+  key: number,
+  counterRotation = 0,
+  textFill?: string,
+  scaleStrokes = false,
+) {
+  const dashValue = shape.dash && shape.dash.length ? shape.dash.join(" ") : undefined;
+  const strokeOverride = shape.stroke ? { stroke: shape.stroke } : undefined;
+  const swOverride = typeof shape.stroke_width === "number" && shape.stroke_width > 0
+    ? { strokeWidth: shape.stroke_width }
+    : undefined;
   const dash = dashValue ? { strokeDasharray: dashValue } : undefined;
-  if (shape.type === "line") return <line key={key} x1={shape.x1} y1={shape.y1} x2={shape.x2} y2={shape.y2} {...dash} />;
+  if (shape.type === "line") {
+    return <line key={key} x1={shape.x1} y1={shape.y1} x2={shape.x2} y2={shape.y2} fill={shape.fill ?? "none"} {...strokeOverride} {...swOverride} {...dash} />;
+  }
   if (shape.type === "polyline") {
     const points = shape.points.map((point) => point.join(",")).join(" ");
     return shape.closed
-      ? <polygon key={key} points={points} fill={shape.fill ?? "none"} {...dash} />
-      : <polyline key={key} points={points} {...dash} />;
+      ? <polygon key={key} points={points} fill={shape.fill ?? "none"} {...strokeOverride} {...swOverride} {...dash} />
+      : <polyline key={key} points={points} fill={shape.fill ?? "none"} {...strokeOverride} {...swOverride} {...dash} />;
   }
-  if (shape.type === "rect") return <rect key={key} x={shape.x} y={shape.y} width={shape.width} height={shape.height} rx={shape.rx ?? 0} {...dash} />;
-  if (shape.type === "circle") return <circle key={key} cx={shape.cx} cy={shape.cy} r={shape.r} {...dash} />;
-  if (shape.type === "path") return <path key={key} d={shape.d} {...dash} />;
+  if (shape.type === "rect") {
+    return <rect key={key} x={shape.x} y={shape.y} width={shape.width} height={shape.height} rx={shape.rx ?? 0} fill={shape.fill ?? "none"} {...strokeOverride} {...swOverride} {...dash} />;
+  }
+  if (shape.type === "circle") {
+    return <circle key={key} cx={shape.cx} cy={shape.cy} r={shape.r} fill={shape.fill ?? "none"} {...strokeOverride} {...swOverride} {...dash} />;
+  }
+  if (shape.type === "path") {
+    return <path key={key} d={shape.d} fill={shape.fill ?? "none"} {...strokeOverride} {...swOverride} {...dash} />;
+  }
   return <text
     key={key}
     x={shape.x}
     y={shape.y}
     fontSize={shape.font_size ?? 12}
     textAnchor={shape.anchor === "start" || shape.anchor === "end" ? shape.anchor : "middle"}
+    fill={shape.fill ?? (scaleStrokes ? textFill : undefined)}
+    stroke={shape.stroke ?? (scaleStrokes ? "none" : undefined)}
+    {...swOverride}
+    {...dash}
     transform={counterRotation ? `rotate(${-counterRotation} ${shape.x} ${shape.y})` : undefined}
   >{shape.text}</text>;
 }
@@ -218,27 +305,87 @@ function previewTint(element: Element, stroke: string, dash: number[] = [7, 5], 
   return clone;
 }
 
-function styleProps(element: Element) {
+function styleProps(element: Element, scaleStrokes = false) {
   return {
     stroke: element.style.stroke,
     fill: element.style.fill,
     strokeWidth: element.style.stroke_width,
     opacity: element.style.opacity,
     strokeDasharray: element.style.dash.join(" ") || undefined,
-    vectorEffect: "non-scaling-stroke" as const,
+    ...(scaleStrokes ? {} : { vectorEffect: "non-scaling-stroke" as const }),
   };
 }
 
-function renderElement(element: Element, symbols: Map<string, SymbolDefinition>) {
-  const style = styleProps(element);
+function renderElement(
+  element: Element,
+  symbols: Map<string, SymbolDefinition>,
+  background = "#ffffff",
+  scaleStrokes = false,
+) {
+  const style = styleProps(element, scaleStrokes);
   if (element.type === "line") return <line x1={element.start.x} y1={element.start.y} x2={element.end.x} y2={element.end.y} {...style} />;
-  if (element.type === "polyline" || element.type === "connector") return <polyline points={element.points.map((point) => `${point.x},${point.y}`).join(" ")} {...style} />;
+  if (element.type === "polyline") return <polyline points={element.points.map((point) => `${point.x},${point.y}`).join(" ")} {...style} />;
+  if (element.type === "connector") {
+    const pointsText = element.points.map((point) => `${point.x},${point.y}`).join(" ");
+    const doubleWalled = element.metadata.double_walled === true;
+    const heatTraced = element.metadata.heat_traced === true;
+    if (!doubleWalled && !heatTraced) {
+      return <polyline points={pointsText} {...style} />;
+    }
+    const dw = doubleWalled ? doubleWalledWidths(element.style.stroke_width) : null;
+    const tracedPts = heatTraced ? offsetPolylinePoints(element.points, DTTN_HEAT_TRACE_OFFSET_PX) : [];
+    const veProp = scaleStrokes ? {} : { vectorEffect: "non-scaling-stroke" as const };
+    return <>
+      <polyline
+        points={pointsText}
+        {...style}
+        strokeWidth={dw ? dw.outer : element.style.stroke_width}
+        data-double-walled={doubleWalled ? "true" : undefined}
+      />
+      {dw ? <polyline
+        data-double-walled-core={element.id}
+        points={pointsText}
+        stroke={background}
+        fill="none"
+        strokeWidth={dw.core}
+        opacity={element.style.opacity}
+        {...veProp}
+      /> : null}
+      {heatTraced && tracedPts.length >= 2 ? <polyline
+        data-heat-traced-for={element.id}
+        points={tracedPts.map((pt) => `${pt.x},${pt.y}`).join(" ")}
+        stroke={element.style.stroke}
+        fill="none"
+        strokeWidth={DTTN_HEAT_TRACE_WIDTH_PX}
+        opacity={element.style.opacity}
+        strokeDasharray="6 4"
+        {...veProp}
+      /> : null}
+    </>;
+  }
   if (element.type === "rectangle") return <rect x={element.x} y={element.y} width={element.width} height={element.height} rx={element.corner_radius} {...style} />;
   if (element.type === "circle") return <circle cx={element.center.x} cy={element.center.y} r={element.radius} {...style} />;
-  if (element.type === "text") return <text x={element.position.x} y={element.position.y} fontSize={element.font_size} textAnchor={element.anchor} fill={element.style.stroke} opacity={element.style.opacity}>{element.text.split("\n").map((line, index) => <tspan key={index} x={element.position.x} dy={index === 0 ? 0 : Number((element.font_size * 1.35).toFixed(6))}>{line}</tspan>)}</text>;
+  if (element.type === "text") {
+    const rawRotation = element.metadata.rotation;
+    const rotation = typeof rawRotation === "number" && Math.abs(rawRotation) > 1e-9 ? rawRotation : 0;
+    const halo = element.metadata.halo === true;
+    return <text
+      x={element.position.x}
+      y={element.position.y}
+      fontSize={element.font_size}
+      textAnchor={element.anchor}
+      fill={element.style.stroke}
+      opacity={element.style.opacity}
+      transform={rotation ? `rotate(${rotation} ${element.position.x} ${element.position.y})` : undefined}
+      stroke={halo ? "#FFFFFF" : undefined}
+      strokeWidth={halo ? 3 : undefined}
+      strokeLinejoin={halo ? "round" : undefined}
+      style={halo ? { paintOrder: "stroke fill" } : undefined}
+    >{element.text.split("\n").map((line, index) => <tspan key={index} x={element.position.x} dy={index === 0 ? 0 : Number((element.font_size * 1.35).toFixed(6))}>{line}</tspan>)}</text>;
+  }
   if (element.type === "junction") {
     return <g>
-      <circle cx={element.position.x} cy={element.position.y} r={element.radius} fill={element.style.stroke} stroke={element.style.stroke} opacity={element.style.opacity} vectorEffect="non-scaling-stroke" />
+      <circle cx={element.position.x} cy={element.position.y} r={element.radius} fill={element.style.stroke} stroke={element.style.stroke} opacity={element.style.opacity} {...(scaleStrokes ? {} : { vectorEffect: "non-scaling-stroke" as const })} />
       {element.label ? <text x={element.position.x + 8} y={element.position.y - 8} fontSize={12} fill={element.style.stroke}>{element.label}</text> : null}
     </g>;
   }
@@ -255,14 +402,17 @@ function renderElement(element: Element, symbols: Map<string, SymbolDefinition>)
   let embeddedNode = null;
   if (hasEmbeddedLabel) {
     const embeddedFontSize = Math.max(7, Math.min(13, 96 / Math.max(1, embeddedLabel.length)));
+    const midX = definition.width / 2;
+    const midY = definition.height / 2;
     embeddedNode = (
       <text
-        x={47}
-        y={30}
+        x={midX}
+        y={midY}
         textAnchor="middle"
         fontSize={embeddedFontSize}
         fill={element.style.stroke}
-        transform={element.rotation ? `rotate(${-element.rotation} 47 30)` : undefined}
+        stroke={scaleStrokes ? "none" : undefined}
+        transform={element.rotation ? `rotate(${-element.rotation} ${midX} ${midY})` : undefined}
       >{embeddedLabel}</text>
     );
   }
@@ -270,9 +420,9 @@ function renderElement(element: Element, symbols: Map<string, SymbolDefinition>)
     {visibleShapes.map((shape, index) => {
       if (!hasEmbeddedLabel && shape.type === "text" && textOverrides && typeof textOverrides === "object") {
         const override = (textOverrides as Record<string, { x: number; y: number }>)[String(index)];
-        if (override) return shapeNode({ ...shape, x: override.x, y: override.y }, index, element.rotation);
+        if (override) return shapeNode({ ...shape, x: override.x, y: override.y }, index, element.rotation, element.style.stroke, scaleStrokes);
       }
-      return shapeNode(shape, index, element.rotation);
+      return shapeNode(shape, index, element.rotation, element.style.stroke, scaleStrokes);
     })}
     {embeddedNode}
     {element.label ? <text
@@ -281,6 +431,7 @@ function renderElement(element: Element, symbols: Map<string, SymbolDefinition>)
       textAnchor="middle"
       fontSize={12}
       fill={element.style.stroke}
+      stroke={scaleStrokes ? "none" : undefined}
       transform={element.rotation ? `rotate(${-element.rotation} ${definition.width / 2} ${definition.height + 15})` : undefined}
     >{element.label}</text> : null}
   </g>;
@@ -487,8 +638,49 @@ function pointAlongPath(points: Point[], fraction: number): { point: Point; angl
   return { point: last.second, angle: Math.atan2(last.second.y - last.first.y, last.second.x - last.first.x) };
 }
 
-function FlowArrow({ connector }: { connector: ConnectorElement }) {
-  if (connector.flow_direction === "none") return null;
+function selectPrimaryForwardSegment(connector: ConnectorElement): { first: Point; second: Point; length: number } {
+  const ordered = connector.flow_direction === "reverse" ? [...connector.points].reverse() : connector.points;
+  const segments = ordered.slice(0, -1).map((first, idx) => {
+    const second = ordered[idx + 1];
+    return { first, second, length: Math.hypot(second.x - first.x, second.y - first.y) };
+  }).filter((seg) => seg.length > 1e-6);
+  if (!segments.length) return { first: ordered[0], second: ordered[0], length: 0 };
+  const netDx = ordered[ordered.length - 1].x - ordered[0].x;
+  const netDy = ordered[ordered.length - 1].y - ordered[0].y;
+  const forward = segments.filter(
+    (seg) => (seg.second.x - seg.first.x) * netDx + (seg.second.y - seg.first.y) * netDy >= -1e-9,
+  );
+  const pool = forward.length ? forward : segments;
+  return pool.reduce((best, item) => (item.length > best.length ? item : best), pool[0]);
+}
+
+function FlowArrow({ connector, dttnProfile = false }: { connector: ConnectorElement; dttnProfile?: boolean }) {
+  if (isNoArrowConnector(connector)) return null;
+  if (dttnProfile) {
+    const seg = selectPrimaryForwardSegment(connector);
+    if (seg.length <= 1e-6) return null;
+    const angle = Math.atan2(seg.second.y - seg.first.y, seg.second.x - seg.first.x);
+    const ux = Math.cos(angle);
+    const uy = Math.sin(angle);
+    const vx = -uy;
+    const vy = ux;
+    const arrowLen = seg.length >= DTTN_ARROW_LENGTH_PX + 0.5 ? DTTN_ARROW_LENGTH_PX : Math.max(5, seg.length * 0.85);
+    const arrowWidth = arrowLen * (DTTN_ARROW_WIDTH_PX / DTTN_ARROW_LENGTH_PX);
+    const halfLen = arrowLen / 2;
+    const halfWidth = arrowWidth / 2;
+    const fraction = connector.arrow_position === "start" ? 0.18 : connector.arrow_position === "end" ? 0.82 : 0.5;
+    const centerDist = seg.length > arrowLen
+      ? Math.min(seg.length - halfLen, Math.max(halfLen, seg.length * fraction))
+      : seg.length * 0.5;
+    const cx = seg.first.x + ux * centerDist;
+    const cy = seg.first.y + uy * centerDist;
+    const tip = { x: cx + ux * halfLen, y: cy + uy * halfLen };
+    const bx = cx - ux * halfLen;
+    const by = cy - uy * halfLen;
+    const left = { x: bx + vx * halfWidth, y: by + vy * halfWidth };
+    const right = { x: bx - vx * halfWidth, y: by - vy * halfWidth };
+    return <polygon className="connector-flow-arrow" data-arrow-for={connector.id} points={`${tip.x},${tip.y} ${left.x},${left.y} ${right.x},${right.y}`} fill={connector.style.stroke} opacity={connector.style.opacity} pointerEvents="none" />;
+  }
   const fraction = connector.arrow_position === "start" ? 0.15 : connector.arrow_position === "end" ? 0.85 : 0.5;
   const located = pointAlongPath(connector.points, fraction);
   const angle = located.angle + (connector.flow_direction === "reverse" ? Math.PI : 0);
@@ -517,7 +709,124 @@ function sharesSemanticEndpoint(a: ConnectorElement, b: ConnectorElement): boole
   return [b.source?.element_id, b.target?.element_id].some((id) => id && aIds.has(id));
 }
 
-function ConnectorJumps({ connector, connectors, background }: { connector: ConnectorElement; connectors: ConnectorElement[]; background: string }) {
+function connectorCrossingMode(connector: ConnectorElement, dttnProfile: boolean): "gap" | "arc" {
+  const raw = String(connector.metadata.jump_style ?? connector.metadata.crossing_mode ?? "").trim().toLowerCase();
+  if (raw === "gap" || raw === "arc") return raw;
+  return dttnProfile ? "gap" : "arc";
+}
+
+function connectorPriority(connector: ConnectorElement): [number, number] {
+  const tier = String(connector.metadata.line_service_tier ?? "").trim().toLowerCase();
+  const rank = tier === "primary"
+    ? 3
+    : (connector.style.dash.length > 0 || tier === "instrument")
+      ? 1
+      : 2;
+  return [rank, Number(connector.style.stroke_width.toFixed(4))];
+}
+
+function comparePriority(a: [number, number], b: [number, number]): number {
+  return a[0] !== b[0] ? a[0] - b[0] : a[1] - b[1];
+}
+
+function DttnGapCrossings({
+  connectors,
+  junctions,
+  background,
+  dttnProfile,
+}: {
+  connectors: ConnectorElement[];
+  junctions: Point[];
+  background: string;
+  dttnProfile: boolean;
+}) {
+  const items: Array<{
+    key: string;
+    brokenId: string;
+    brokenSegIdx: number;
+    maskD: string;
+    maskWidth: number;
+    restoreD: string;
+    cont: ConnectorElement;
+  }> = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < connectors.length; i += 1) {
+    const c1 = connectors[i];
+    const m1 = connectorCrossingMode(c1, dttnProfile);
+    for (let j = i + 1; j < connectors.length; j += 1) {
+      const c2 = connectors[j];
+      const m2 = connectorCrossingMode(c2, dttnProfile);
+      if (m1 !== "gap" && m2 !== "gap") continue;
+      c1.points.slice(0, -1).forEach((a1, s1) => {
+        const a2 = c1.points[s1 + 1];
+        c2.points.slice(0, -1).forEach((b1, s2) => {
+          const b2 = c2.points[s2 + 1];
+          const pt = crossingPoint(a1, a2, b1, b2);
+          if (!pt) return;
+          if (junctions.some((jp) => Math.abs(jp.x - pt.x) < 1e-6 && Math.abs(jp.y - pt.y) < 1e-6)) return;
+          const pairIds = [c1.id, c2.id].sort();
+          const key = `${pairIds[0]}:${pairIds[1]}:${pt.x.toFixed(4)}:${pt.y.toFixed(4)}`;
+          if (seen.has(key)) return;
+          seen.add(key);
+          const cmp = comparePriority(connectorPriority(c1), connectorPriority(c2));
+          const c1Continuous = cmp > 0 || (cmp === 0 && a1.y === a2.y);
+          const cont = c1Continuous ? c1 : c2;
+          const contFirst = c1Continuous ? a1 : b1;
+          const contSecond = c1Continuous ? a2 : b2;
+          const broken = c1Continuous ? c2 : c1;
+          const brokenFirst = c1Continuous ? b1 : a1;
+          const brokenSecond = c1Continuous ? b2 : a2;
+          const brokenSegIdx = c1Continuous ? s2 : s1;
+          const baseW = broken.metadata.double_walled === true
+            ? doubleWalledWidths(broken.style.stroke_width).outer
+            : broken.style.stroke_width;
+          const maskWidth = baseW + (broken.metadata.heat_traced === true ? 9.0 : 3.2);
+          let gapHalf = DTTN_GAP_HALF_PX;
+          if (cont.metadata.double_walled === true) {
+            gapHalf += Math.max(0, (doubleWalledWidths(cont.style.stroke_width).outer - cont.style.stroke_width) * 0.5);
+          }
+          if (cont.metadata.heat_traced === true) {
+            gapHalf = Math.max(gapHalf, DTTN_GAP_HALF_PX + DTTN_HEAT_TRACE_OFFSET_PX);
+          }
+          const maskD = brokenFirst.y === brokenSecond.y
+            ? `M ${Math.max(Math.min(brokenFirst.x, brokenSecond.x), pt.x - gapHalf)} ${pt.y} L ${Math.min(Math.max(brokenFirst.x, brokenSecond.x), pt.x + gapHalf)} ${pt.y}`
+            : `M ${pt.x} ${Math.max(Math.min(brokenFirst.y, brokenSecond.y), pt.y - gapHalf)} L ${pt.x} ${Math.min(Math.max(brokenFirst.y, brokenSecond.y), pt.y + gapHalf)}`;
+          const restoreHalf = maskWidth / 2 + 1.5;
+          const restoreD = contFirst.y === contSecond.y
+            ? `M ${Math.max(Math.min(contFirst.x, contSecond.x), pt.x - restoreHalf)} ${pt.y} L ${Math.min(Math.max(contFirst.x, contSecond.x), pt.x + restoreHalf)} ${pt.y}`
+            : `M ${pt.x} ${Math.max(Math.min(contFirst.y, contSecond.y), pt.y - restoreHalf)} L ${pt.x} ${Math.min(Math.max(contFirst.y, contSecond.y), pt.y + restoreHalf)}`;
+          items.push({ key, brokenId: broken.id, brokenSegIdx, maskD, maskWidth, restoreD, cont });
+        });
+      });
+    }
+  }
+  if (!items.length) return null;
+  const veProp = dttnProfile ? {} : { vectorEffect: "non-scaling-stroke" as const };
+  return <g className="connector-jumps" pointerEvents="none">{items.map((item) => {
+    const dw = item.cont.metadata.double_walled === true ? doubleWalledWidths(item.cont.style.stroke_width) : null;
+    const dash = item.cont.style.dash.join(" ") || undefined;
+    return <g key={item.key}>
+      <path data-crossing-bridge="gap" data-jump-for={item.brokenId} data-segment={item.brokenSegIdx} d={item.maskD} stroke={background} strokeWidth={item.maskWidth} strokeLinecap="butt" fill="none" />
+      {dw ? <>
+        <path data-crossing-restore="gap" d={item.restoreD} stroke={item.cont.style.stroke} strokeWidth={dw.outer} opacity={item.cont.style.opacity} strokeDasharray={dash} strokeLinecap="butt" fill="none" {...veProp} />
+        <path data-crossing-restore="gap" d={item.restoreD} stroke={background} strokeWidth={dw.core} opacity={item.cont.style.opacity} strokeLinecap="butt" fill="none" {...veProp} />
+      </> : <path data-crossing-restore="gap" d={item.restoreD} stroke={item.cont.style.stroke} strokeWidth={item.cont.style.stroke_width} opacity={item.cont.style.opacity} strokeDasharray={dash} strokeLinecap="butt" fill="none" {...veProp} />}
+    </g>;
+  })}</g>;
+}
+
+function ConnectorJumps({
+  connector,
+  connectors,
+  background,
+  dttnProfile = false,
+}: {
+  connector: ConnectorElement;
+  connectors: ConnectorElement[];
+  background: string;
+  dttnProfile?: boolean;
+}) {
+  if (connectorCrossingMode(connector, dttnProfile) === "gap") return null;
   if (connector.crossing_style !== "jump") return null;
   const jumps: Array<{ key: string; point: Point; horizontal: boolean; segmentIndex: number }> = [];
   const seen = new Set<string>();
@@ -525,6 +834,7 @@ function ConnectorJumps({ connector, connectors, background }: { connector: Conn
     const second = connector.points[segmentIndex + 1];
     for (const other of connectors) {
       if (other.id === connector.id || sharesSemanticEndpoint(connector, other)) continue;
+      if (connectorCrossingMode(other, dttnProfile) === "gap") continue;
       other.points.slice(0, -1).forEach((third, otherIndex) => {
         const fourth = other.points[otherIndex + 1];
         const point = crossingPoint(first, second, third, fourth);
@@ -1679,7 +1989,9 @@ export function EditorCanvas({ agentPreview = null, focusRequest = null, command
     return candidateElements.map((element) => direct.get(element.id) ?? (element.type === "connector" && moved.size ? syncConnectorPreview(element, moved, symbolMap) : element));
   })();
 
+  const isDttnCad = String(document.metadata.cad_profile ?? "").trim().toLowerCase() === "dttn";
   const connectors = activeElements.filter((element): element is ConnectorElement => element.type === "connector");
+  const junctionPoints = activeElements.filter((element): element is JunctionElement => element.type === "junction").map((j) => j.position);
   const arrowConnectors = visibleFlowArrowConnectors(connectors);
   const portScale = view.width / (svgRef.current?.clientWidth || 1000);
   const portRadius = 5 * portScale;
@@ -1826,16 +2138,17 @@ export function EditorCanvas({ agentPreview = null, focusRequest = null, command
         onPointerLeave={() => setHoveredElementId((current) => current === element.id ? null : current)}
         onPointerDown={(event: React.PointerEvent<SVGGElement>) => onElementPointerDown(event, element)}
         onContextMenu={(event: React.MouseEvent<SVGGElement>) => onElementContextMenu(event, element)}
-      >{renderHitTarget(element, hitPadding)}{renderElement(element, symbolMap)}</g>)}
-      {connectors.map((connector) => <ConnectorJumps key={`jumps-${connector.id}`} connector={connector} connectors={connectors} background={document.canvas.background} />)}
-      {arrowConnectors.map((connector) => <FlowArrow key={`arrow-${connector.id}`} connector={connector} />)}
+      >{renderHitTarget(element, hitPadding)}{renderElement(element, symbolMap, document.canvas.background, isDttnCad)}</g>)}
+      <DttnGapCrossings connectors={connectors} junctions={junctionPoints} background={document.canvas.background} dttnProfile={isDttnCad} />
+      {connectors.map((connector) => <ConnectorJumps key={`jumps-${connector.id}`} connector={connector} connectors={connectors} background={document.canvas.background} dttnProfile={isDttnCad} />)}
+      {arrowConnectors.map((connector) => <FlowArrow key={`arrow-${connector.id}`} connector={connector} dttnProfile={isDttnCad} />)}
       {agentSimulation?.ok ? <g data-testid="agent-ghost-preview" className="agent-ghost-preview" pointerEvents="none">
-        {agentSimulation.deleted.map((change) => change.before ? <g key={`delete-${change.id}`} className="agent-ghost-deleted">{renderElement(previewTint(change.before, "#dc2626"), symbolMap)}</g> : null)}
+        {agentSimulation.deleted.map((change) => change.before ? <g key={`delete-${change.id}`} className="agent-ghost-deleted">{renderElement(previewTint(change.before, "#dc2626"), symbolMap, document.canvas.background, isDttnCad)}</g> : null)}
         {agentSimulation.updated.map((change) => <g key={`update-${change.id}`}>
-          {change.before ? <g className="agent-ghost-updated-before">{renderElement(previewTint(change.before, "#7c3aed", [5, 5], 0.45), symbolMap)}</g> : null}
-          {change.after ? <g className="agent-ghost-updated-after">{renderElement(previewTint(change.after, "#7c3aed", [8, 4]), symbolMap)}</g> : null}
+          {change.before ? <g className="agent-ghost-updated-before">{renderElement(previewTint(change.before, "#7c3aed", [5, 5], 0.45), symbolMap, document.canvas.background, isDttnCad)}</g> : null}
+          {change.after ? <g className="agent-ghost-updated-after">{renderElement(previewTint(change.after, "#7c3aed", [8, 4]), symbolMap, document.canvas.background, isDttnCad)}</g> : null}
         </g>)}
-        {agentSimulation.added.map((change) => change.after ? <g key={`add-${change.id}`} className="agent-ghost-added">{renderElement(previewTint(change.after, "#16a34a", [8, 4]), symbolMap)}</g> : null)}
+        {agentSimulation.added.map((change) => change.after ? <g key={`add-${change.id}`} className="agent-ghost-added">{renderElement(previewTint(change.after, "#16a34a", [8, 4]), symbolMap, document.canvas.background, isDttnCad)}</g> : null)}
       </g> : null}
       {activeElements.filter(isElementEditLocked).map((element) => {
         const bounds = rectForElement(element);

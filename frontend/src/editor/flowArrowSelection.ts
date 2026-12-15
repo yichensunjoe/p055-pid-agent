@@ -7,10 +7,16 @@ function routeLength(connector: ConnectorElement): number {
   }, 0);
 }
 
+export function isNoArrowConnector(connector: ConnectorElement): boolean {
+  return connector.flow_direction === "none"
+    || connector.style.dash.length > 0
+    || String(connector.metadata.line_service_tier ?? "").trim().toLowerCase() === "instrument";
+}
+
 export function visibleFlowArrowConnectors(connectors: ConnectorElement[]): ConnectorElement[] {
   const selected = new Map<string, ConnectorElement>();
   for (const connector of connectors) {
-    if (connector.flow_direction === "none") continue;
+    if (isNoArrowConnector(connector)) continue;
     const routeValue = connector.metadata.main_route_id;
     const routeId = typeof routeValue === "string" && routeValue ? routeValue : connector.id;
     const key = `${routeId}\u0000${connector.flow_direction}`;

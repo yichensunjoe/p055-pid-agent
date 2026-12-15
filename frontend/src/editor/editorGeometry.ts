@@ -208,12 +208,35 @@ export function rectForElement(element: Element): Rect {
       sum + (isWideCodePoint(character.codePointAt(0) ?? 0) ? element.font_size : element.font_size * 0.6)
     ), 0))));
     const offset = element.anchor === "middle" ? width / 2 : element.anchor === "end" ? width : 0;
-    return {
+    const local = {
       x1: element.position.x - offset,
       y1: element.position.y - element.font_size,
       x2: element.position.x - offset + width,
       y2: element.position.y + element.font_size * (0.3 + (lines.length - 1) * 1.35),
     };
+    const rawRotation = element.metadata.rotation;
+    if (typeof rawRotation === "number" && Math.abs(rawRotation) > EPSILON) {
+      const rad = (rawRotation * Math.PI) / 180;
+      const cos = Math.cos(rad);
+      const sin = Math.sin(rad);
+      const corners = [
+        { x: local.x1, y: local.y1 },
+        { x: local.x2, y: local.y1 },
+        { x: local.x2, y: local.y2 },
+        { x: local.x1, y: local.y2 },
+      ].map((pt) => {
+        const dx = pt.x - element.position.x;
+        const dy = pt.y - element.position.y;
+        return {
+          x: element.position.x + dx * cos - dy * sin,
+          y: element.position.y + dx * sin + dy * cos,
+        };
+      });
+      const xs = corners.map((pt) => pt.x);
+      const ys = corners.map((pt) => pt.y);
+      return { x1: Math.min(...xs), y1: Math.min(...ys), x2: Math.max(...xs), y2: Math.max(...ys) };
+    }
+    return local;
   }
   if (element.type === "rectangle") {
     return { x1: element.x, y1: element.y, x2: element.x + element.width, y2: element.y + element.height };

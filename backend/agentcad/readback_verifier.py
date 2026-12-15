@@ -96,6 +96,7 @@ class _Observation:
     pages: list[list[str]] = field(default_factory=list)
     junctions: list[tuple[float, float]] = field(default_factory=list)
     jump_geometries: dict[str, list[str]] = field(default_factory=lambda: defaultdict(list))
+    gap_bridges: list[tuple[float, float, float, float]] = field(default_factory=list)
     pdf_variants: list[list[str]] = field(default_factory=list)
 
 
@@ -125,9 +126,11 @@ def _multiply(left: tuple[float, ...], right: tuple[float, ...]) -> tuple[float,
 
 def _transform(value: str) -> tuple[float, ...]:
     matrix = _IDENTITY
-    for operation, raw in re.findall(r"(translate|rotate|scale)\(([^)]*)\)", value):
+    for operation, raw in re.findall(r"(translate|rotate|scale|matrix)\(([^)]*)\)", value):
         numbers = [float(item) for item in re.findall(r"[-+]?(?:\d*\.)?\d+(?:[eE][-+]?\d+)?", raw)]
-        if operation == "translate" and numbers:
+        if operation == "matrix" and len(numbers) == 6:
+            current = tuple(numbers)
+        elif operation == "translate" and numbers:
             x = numbers[0]
             y = numbers[1] if len(numbers) > 1 else 0.0
             current = (1.0, 0.0, 0.0, 1.0, x, y)
@@ -270,14 +273,50 @@ def _svg_observation(payload: bytes) -> tuple[_Observation, list[VisualClarityFi
                 bounds = None
             text_id = node.get("id", "") or f"svg_text_{len(texts)}"
             texts.append(_Text(element_id=text_id, lines=lines, bounds=bounds))
+        if node.get("data-crossing-bridge") == "gap":
+            gap_pts: list[tuple[float, float]] = []
+            if kind == "path":
+                gap_pts = [_apply(matrix, pt) for pt in _points(node.get("d", ""))]
+            elif kind == "line":
+                try:
+                    gap_pts = [
+                        _apply(matrix, (float(node.get("x1", "0")), float(node.get("y1", "0")))),
+                        _apply(matrix, (float(node.get("x2", "0")), float(node.get("y2", "0")))),
+                    ]
+                except ValueError:
+                    gap_pts = []
+            elif kind == "rect":
+                try:
+                    rx = float(node.get("x", "0"))
+                    ry = float(node.get("y", "0"))
+                    rw = float(node.get("width", "0"))
+                    rh = float(node.get("height", "0"))
+                    gap_pts = [
+                        _apply(matrix, (rx, ry)),
+                        _apply(matrix, (rx + rw, ry + rh)),
+                    ]
+                except ValueError:
+                    gap_pts = []
+            if gap_pts:
+                observation.gap_bridges.append(
+                    (
+                        min(pt[0] for pt in gap_pts),
+                        min(pt[1] for pt in gap_pts),
+                        max(pt[0] for pt in gap_pts),
+                        max(pt[1] for pt in gap_pts),
+                    )
+                )
         if kind == "path":
-            jump_for = node.get("data-jump-for", "")
-            if jump_for:
-                observation.jump_geometries[jump_for].append(node.get("d", ""))
-                last_jump = jump_for
-            elif last_jump:
-                observation.jump_geometries[last_jump].append(node.get("d", ""))
+            if node.get("data-crossing-bridge") == "gap" or node.get("data-crossing-restore") == "gap":
                 last_jump = ""
+            else:
+                jump_for = node.get("data-jump-for", "")
+                if jump_for:
+                    observation.jump_geometries[jump_for].append(node.get("d", ""))
+                    last_jump = jump_for
+                elif last_jump:
+                    observation.jump_geometries[last_jump].append(node.get("d", ""))
+                    last_jump = ""
         if kind == "polyline" and node.get("data-flow-direction") is not None:
             observation.connectors[node.get("id", "")] = _Connector(
                 source=node.get("data-source-element-id", ""),
@@ -386,6 +425,13 @@ def _has_jump_geometry(
     return containing >= 2
 
 
+def _has_gap_bridge(observation: _Observation, point: tuple[float, float]) -> bool:
+    return any(
+        x1 - 1e-6 <= point[0] <= x2 + 1e-6 and y1 - 1e-6 <= point[1] <= y2 + 1e-6
+        for x1, y1, x2, y2 in observation.gap_bridges
+    )
+
+
 def _svg_crossing_findings(observation: _Observation) -> list[VisualClarityFinding]:
     findings: list[VisualClarityFinding] = []
     seen: set[tuple[str, str, float, float]] = set()
@@ -402,11 +448,15 @@ def _svg_crossing_findings(observation: _Observation) -> list[VisualClarityFindi
                     ):
                         continue
                     if (
-                        left.crossing_style == "jump"
-                        and _has_jump_geometry(observation, left_id, point)
-                    ) or (
-                        right.crossing_style == "jump"
-                        and _has_jump_geometry(observation, right_id, point)
+                        _has_gap_bridge(observation, point)
+                        or (
+                            left.crossing_style == "jump"
+                            and _has_jump_geometry(observation, left_id, point)
+                        )
+                        or (
+                            right.crossing_style == "jump"
+                            and _has_jump_geometry(observation, right_id, point)
+                        )
                     ):
                         continue
                     key = (left_id, right_id, round(point[0], 6), round(point[1], 6))

@@ -353,9 +353,10 @@ export function ProcessInteractionEnhancements() {
     setDraft(value);
   };
 
+  const isDttnCad = String(workspace.document?.metadata.cad_profile ?? "").trim().toLowerCase() === "dttn";
   const crossings = useMemo(
-    () => workspace.document ? connectorCrossings(workspace.document) : [],
-    [workspace.document],
+    () => workspace.document && !isDttnCad ? connectorCrossings(workspace.document) : [],
+    [workspace.document, isDttnCad],
   );
   const blockedConnectorIds = useMemo(
     () => workspace.document ? blockedDownstreamConnectorIds(workspace.document, workspace.symbols) : new Set<string>(),

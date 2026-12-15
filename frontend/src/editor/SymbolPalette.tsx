@@ -5,22 +5,27 @@ import { SYMBOL_DRAG_MIME } from "./shapeVarieties";
 import { filterSymbolCatalog, orderedSymbolCategories } from "./symbolCatalog";
 
 function Shape({ shape }: { shape: SymbolShape }) {
+  const dash = shape.dash && shape.dash.length ? { strokeDasharray: shape.dash.join(" ") } : undefined;
+  const stroke = shape.stroke ? { stroke: shape.stroke } : undefined;
+  const strokeWidth = typeof shape.stroke_width === "number" && shape.stroke_width > 0 ? { strokeWidth: shape.stroke_width } : undefined;
   if (shape.type === "line") {
-    return <line x1={shape.x1} y1={shape.y1} x2={shape.x2} y2={shape.y2} />;
+    return <line x1={shape.x1} y1={shape.y1} x2={shape.x2} y2={shape.y2} fill={shape.fill ?? "none"} {...stroke} {...strokeWidth} {...dash} />;
   }
   if (shape.type === "polyline") {
     const points = shape.points.map((point) => point.join(",")).join(" ");
-    return shape.closed ? <polygon points={points} /> : <polyline points={points} />;
+    return shape.closed
+      ? <polygon points={points} fill={shape.fill ?? "none"} {...stroke} {...strokeWidth} {...dash} />
+      : <polyline points={points} fill={shape.fill ?? "none"} {...stroke} {...strokeWidth} {...dash} />;
   }
   if (shape.type === "rect") {
-    return <rect x={shape.x} y={shape.y} width={shape.width} height={shape.height} rx={shape.rx ?? 0} />;
+    return <rect x={shape.x} y={shape.y} width={shape.width} height={shape.height} rx={shape.rx ?? 0} fill={shape.fill ?? "none"} {...stroke} {...strokeWidth} {...dash} />;
   }
   if (shape.type === "circle") {
-    return <circle cx={shape.cx} cy={shape.cy} r={shape.r} />;
+    return <circle cx={shape.cx} cy={shape.cy} r={shape.r} fill={shape.fill ?? "none"} {...stroke} {...strokeWidth} {...dash} />;
   }
-  if (shape.type === "path") return <path d={shape.d} />;
+  if (shape.type === "path") return <path d={shape.d} fill={shape.fill ?? "none"} {...stroke} {...strokeWidth} {...dash} />;
   return (
-    <text x={shape.x} y={shape.y} fontSize={shape.font_size ?? 12} textAnchor="middle">
+    <text x={shape.x} y={shape.y} fontSize={shape.font_size ?? 12} textAnchor={shape.anchor === "start" || shape.anchor === "end" ? shape.anchor : "middle"} fill={shape.fill ?? "currentColor"} stroke={shape.stroke ?? "none"}>
       {shape.text}
     </text>
   );

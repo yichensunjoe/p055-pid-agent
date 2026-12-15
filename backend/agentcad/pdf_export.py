@@ -12,7 +12,13 @@ from pydantic import Field
 from .exporting import ExportBounds
 from .models import Document, StrictModel
 from .project_io import ProjectSettings
-from .svg import SVG_FONT_FAMILY, load_cairosvg, render_svg_fragment
+from .svg import (
+    SVG_FONT_FAMILY,
+    is_dttn_profile,
+    load_cairosvg,
+    prepare_svg_for_cairo,
+    render_svg_fragment,
+)
 from .symbols import SymbolRegistry
 
 PaperSize = Literal["A4", "A3", "A2", "A1", "A0"]
@@ -206,9 +212,16 @@ def build_pdf_export_plan(
     limit = page_limit or max_pdf_pages()
 
     if options.layout == "fit":
+        full_bleed_dttn = (
+            is_dttn_profile(document) and not options.frame and not options.title_block
+        )
+        avail_x = 0.0 if full_bleed_dttn else geometry.drawing_x
+        avail_y = 0.0 if full_bleed_dttn else geometry.drawing_y
+        avail_w = geometry.page_width if full_bleed_dttn else geometry.drawing_width
+        avail_h = geometry.page_height if full_bleed_dttn else geometry.drawing_height
         scale = min(
-            geometry.drawing_width / source_bounds.width,
-            geometry.drawing_height / source_bounds.height,
+            avail_w / source_bounds.width,
+            avail_h / source_bounds.height,
         )
         placed_width = source_bounds.width * scale
         placed_height = source_bounds.height * scale
@@ -219,10 +232,8 @@ def build_pdf_export_plan(
                 row=1,
                 column=1,
                 source_bounds=source_bounds.as_dict(),
-                drawing_x_pt=geometry.drawing_x
-                + (geometry.drawing_width - placed_width) / 2,
-                drawing_y_pt=geometry.drawing_y
-                + (geometry.drawing_height - placed_height) / 2,
+                drawing_x_pt=avail_x + (avail_w - placed_width) / 2,
+                drawing_y_pt=avail_y + (avail_h - placed_height) / 2,
                 drawing_width_pt=placed_width,
                 drawing_height_pt=placed_height,
             )
@@ -319,16 +330,17 @@ def _text(
     size: float = 8.0,
     weight: int = 400,
     max_width: float | None = None,
+    color: str = "#111827",
 ) -> str:
     displayed = _fit_text(value, max_width, size) if max_width is not None else value
     return (
         f'<text x="{x}" y="{y}" font-family="{SVG_FONT_FAMILY}" '
         f'font-size="{size}" font-weight="{weight}" '
-        f'fill="#111827">{escape(displayed)}</text>'
+        f'fill="{color}">{escape(displayed)}</text>'
     )
 
 
-def _title_block_svg(plan: PdfExportPlan, page: PdfPagePlan) -> str:
+def _title_block_svg(plan: PdfExportPlan, page: PdfPagePlan, *, ink: str = "#111827") -> str:
     if not plan.title_block:
         return ""
     x = plan.page_width_pt - plan.margin_pt - plan.title_block_width_pt
@@ -343,26 +355,26 @@ def _title_block_svg(plan: PdfExportPlan, page: PdfPagePlan) -> str:
     value_size = 8.5
     pieces = [
         f'<g data-title-block="true"><rect x="{x}" y="{y}" width="{width}" '
-        f'height="{height}" fill="#ffffff" stroke="#111827" stroke-width="0.8" />',
+        f'height="{height}" fill="#ffffff" stroke="{ink}" stroke-width="0.8" />',
         f'<line x1="{x + left_width}" y1="{y}" x2="{x + left_width}" '
-        f'y2="{y + height}" stroke="#111827" stroke-width="0.6" />',
+        f'y2="{y + height}" stroke="{ink}" stroke-width="0.6" />',
         f'<line x1="{x}" y1="{y + half}" x2="{x + left_width}" '
-        f'y2="{y + half}" stroke="#111827" stroke-width="0.5" />',
+        f'y2="{y + half}" stroke="{ink}" stroke-width="0.5" />',
     ]
     for index in (1, 2):
         row_y = y + right_row * index
         pieces.append(
             f'<line x1="{x + left_width}" y1="{row_y}" x2="{x + width}" '
-            f'y2="{row_y}" stroke="#111827" stroke-width="0.5" />'
+            f'y2="{row_y}" stroke="{ink}" stroke-width="0.5" />'
         )
     right_mid = x + left_width + right_width * 0.56
     pieces.append(
         f'<line x1="{right_mid}" y1="{y + right_row}" x2="{right_mid}" '
-        f'y2="{y + height}" stroke="#111827" stroke-width="0.5" />'
+        f'y2="{y + height}" stroke="{ink}" stroke-width="0.5" />'
     )
     pieces.extend(
         [
-            _text(x + 5, y + 9, "PROJECT", size=label_size, weight=600),
+            _text(x + 5, y + 9, "PROJECT", size=label_size, weight=600, color=ink),
             _text(
                 x + 5,
                 y + half - 5,
@@ -370,8 +382,9 @@ def _title_block_svg(plan: PdfExportPlan, page: PdfPagePlan) -> str:
                 size=11,
                 weight=600,
                 max_width=left_width - 10,
+                color=ink,
             ),
-            _text(x + 5, y + half + 9, "DRAWING TITLE", size=label_size, weight=600),
+            _text(x + 5, y + half + 9, "DRAWING TITLE", size=label_size, weight=600, color=ink),
             _text(
                 x + 5,
                 y + height - 5,
@@ -379,8 +392,9 @@ def _title_block_svg(plan: PdfExportPlan, page: PdfPagePlan) -> str:
                 size=10,
                 weight=600,
                 max_width=left_width - 10,
+                color=ink,
             ),
-            _text(x + left_width + 5, y + 9, "DRAWING NO.", size=label_size, weight=600),
+            _text(x + left_width + 5, y + 9, "DRAWING NO.", size=label_size, weight=600, color=ink),
             _text(
                 x + left_width + 5,
                 y + right_row - 5,
@@ -388,38 +402,43 @@ def _title_block_svg(plan: PdfExportPlan, page: PdfPagePlan) -> str:
                 size=value_size,
                 weight=600,
                 max_width=right_width - 10,
+                color=ink,
             ),
-            _text(x + left_width + 5, y + right_row + 9, "REVISION", size=label_size, weight=600),
+            _text(x + left_width + 5, y + right_row + 9, "REVISION", size=label_size, weight=600, color=ink),
             _text(
                 x + left_width + 5,
                 y + right_row * 2 - 5,
                 _shorten(plan.title.revision, 12),
                 size=value_size,
                 max_width=right_mid - (x + left_width) - 9,
+                color=ink,
             ),
-            _text(right_mid + 4, y + right_row + 9, "PAGE", size=label_size, weight=600),
+            _text(right_mid + 4, y + right_row + 9, "PAGE", size=label_size, weight=600, color=ink),
             _text(
                 right_mid + 4,
                 y + right_row * 2 - 5,
                 f"{page.page_number}/{page.page_count}",
                 size=value_size,
                 max_width=x + width - right_mid - 8,
+                color=ink,
             ),
-            _text(x + left_width + 5, y + right_row * 2 + 9, "DATE", size=label_size, weight=600),
+            _text(x + left_width + 5, y + right_row * 2 + 9, "DATE", size=label_size, weight=600, color=ink),
             _text(
                 x + left_width + 5,
                 y + height - 5,
                 _shorten(plan.title.drawing_date, 18),
                 size=value_size,
                 max_width=right_mid - (x + left_width) - 9,
+                color=ink,
             ),
-            _text(right_mid + 4, y + right_row * 2 + 9, "SHEET", size=label_size, weight=600),
+            _text(right_mid + 4, y + right_row * 2 + 9, "SHEET", size=label_size, weight=600, color=ink),
             _text(
                 right_mid + 4,
                 y + height - 5,
                 f"{plan.paper_size} {plan.orientation[0].upper()}",
                 size=value_size,
                 max_width=x + width - right_mid - 8,
+                color=ink,
             ),
             "</g>",
         ]
@@ -438,6 +457,7 @@ def render_print_sheet_svg(
             f"page number must be between 1 and {plan.page_count}",
             code="invalid_pdf_page",
         )
+    ink = "#000000" if is_dttn_profile(document) else "#111827"
     page = plan.pages[page_number - 1]
     bounds = ExportBounds(**page.source_bounds)
     drawing = render_svg_fragment(
@@ -455,7 +475,7 @@ def render_print_sheet_svg(
             f'<rect x="{plan.margin_pt}" y="{plan.margin_pt}" '
             f'width="{plan.page_width_pt - plan.margin_pt * 2}" '
             f'height="{plan.page_height_pt - plan.margin_pt * 2}" '
-            f'fill="none" stroke="#111827" stroke-width="1" />'
+            f'fill="none" stroke="{ink}" stroke-width="1" />'
         )
     return (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
@@ -466,7 +486,7 @@ def render_print_sheet_svg(
         f'data-layout="{plan.layout}" data-page-number="{page.page_number}" '
         f'data-page-count="{page.page_count}">'
         f'<rect x="0" y="0" width="{plan.page_width_pt}" height="{plan.page_height_pt}" '
-        f'fill="#ffffff" />{drawing}{frame}{_title_block_svg(plan, page)}</svg>'
+        f'fill="#ffffff" />{drawing}{frame}{_title_block_svg(plan, page, ink=ink)}</svg>'
     )
 
 
@@ -484,7 +504,7 @@ def render_pdf_bytes(
     writer = PdfWriter()
     for page_number in range(1, plan.page_count + 1):
         sheet = render_print_sheet_svg(document, registry, plan, page_number)
-        page_pdf = cairosvg.svg2pdf(bytestring=sheet.encode("utf-8"))
+        page_pdf = cairosvg.svg2pdf(bytestring=prepare_svg_for_cairo(sheet))
         reader = PdfReader(BytesIO(page_pdf))
         writer.add_page(reader.pages[0])
     writer.add_metadata(

@@ -1,4 +1,4 @@
-"""A3/A2 engineering frame and real SVG/PDF/DXF readback."""
+"""DTTN A3/A2/A1/A0 engineering frame governance and real SVG/PDF/DXF readback."""
 
 from __future__ import annotations
 
@@ -65,10 +65,14 @@ def _drawing():
 def _visible_svg_text(content: bytes) -> str:
     from xml.etree import ElementTree
 
-    return " ".join(
-        node.text or ""
-        for node in ElementTree.fromstring(content).iter("{http://www.w3.org/2000/svg}text")
-    )
+    pieces: list[str] = []
+    for node in ElementTree.fromstring(content).iter("{http://www.w3.org/2000/svg}text"):
+        if node.text:
+            pieces.append(node.text)
+        for child in node:
+            if child.text:
+                pieces.append(child.text)
+    return " ".join(pieces)
 
 
 def test_a3_frame_has_zones_title_block_and_no_fabricated_signatures(client):
@@ -85,11 +89,31 @@ def test_a3_frame_has_zones_title_block_and_no_fabricated_signatures(client):
             f"/api/v2/documents/{document.id}/agent/verified.svg?revision={document.revision}"
         ).content
     )
-    for value in ("项目：", "图名：合成接口图", "图号：", "版次：", "编制：", "校核：", "审核：", "批准："):
+    for value in (
+        "国家电投 SPIC",
+        "电投钍能 DTTN",
+        "合成接口图",
+        "工程号",
+        "图纸编号",
+        "版次",
+        "设计",
+        "校核",
+        "审核",
+        "审定",
+        "批准",
+    ):
         assert value in text
     for zone in ("A", "B", "C", "D", "1", "2", "3", "4", "5", "6"):
         assert zone in text
     assert "签审" not in text
+    element_ids = {el.id for el in document.elements}
+    for sig_val_id in (
+        "title_prepared_val",
+        "title_checked_val",
+        "title_reviewed_val",
+        "title_approved_val",
+    ):
+        assert sig_val_id not in element_ids
     quality = measure_annotation_quality(document, client.app.state.service.symbols)
     assert quality.text_text_overlaps == 0
     assert quality.text_symbol_overlaps == 0
@@ -144,13 +168,16 @@ def test_a2_title_block_uses_only_supplied_real_approval_values(client):
             f"/api/v2/documents/{document.id}/agent/verified.svg?revision={document.revision}"
         ).content
     )
-    assert "项目：真实项目" in text
-    assert "图号：PID-001" in text
-    assert "版次：A" in text
-    assert "编制：人工编制者" in text
-    assert "批准：人工批准者" in text
-    assert "校核：" in text
-    assert "审核：" in text
+    assert "真实项目" in text
+    assert "PID-001" in text
+    assert "A" in text
+    assert "人工编制者" in text
+    assert "人工批准者" in text
+    assert "校核" in text
+    assert "审核" in text
+    element_ids = {el.id for el in document.elements}
+    assert "title_checked_val" not in element_ids
+    assert "title_reviewed_val" not in element_ids
 
 
 def test_a3_svg_pdf_and_dxf_exports_read_back_without_clipping(client):
@@ -220,21 +247,41 @@ def test_signed_title_block_requires_a_real_human_approval_record(client) -> Non
 
 
 def test_zone_ticks_never_enter_the_inner_drawing_area() -> None:
-    from agentcad.engineering_sheet_composer import PAPER_SIZES, engineering_frame
+    from agentcad.engineering_sheet_composer import (
+        PAPER_SIZES,
+        dttn_frame_geometry,
+        engineering_frame,
+    )
 
-    for paper_size, (width, height) in PAPER_SIZES.items():
+    for paper_size in PAPER_SIZES:
+        geom = dttn_frame_geometry(paper_size)
         operations = engineering_frame(paper_size, drawing_name="边框刻度")
         zone_lines = [
             operation.element
             for operation in operations
             if operation.element.id.startswith("zone_line_")
         ]
-        assert len(zone_lines) == 16
+        if geom.zones is None:
+            assert zone_lines == []
+            continue
+        cols, rows = geom.zones
+        assert len(zone_lines) == 2 * (cols - 1) + 2 * (rows - 1)
         for line in zone_lines:
-            assert min(line.start.x, line.end.x) >= 12
-            assert max(line.start.x, line.end.x) <= width - 12
-            assert min(line.start.y, line.end.y) >= 12
-            assert max(line.start.y, line.end.y) <= height - 12
-            enters_inner_x = max(line.start.x, line.end.x) > 28 and min(line.start.x, line.end.x) < width - 28
-            enters_inner_y = max(line.start.y, line.end.y) > 28 and min(line.start.y, line.end.y) < height - 28
-            assert not (enters_inner_x and enters_inner_y), (paper_size, line.id, line.start, line.end)
+            assert min(line.start.x, line.end.x) >= geom.outer_left - 1e-6
+            assert max(line.start.x, line.end.x) <= geom.outer_right + 1e-6
+            assert min(line.start.y, line.end.y) >= geom.outer_top - 1e-6
+            assert max(line.start.y, line.end.y) <= geom.outer_bottom + 1e-6
+            enters_inner_x = (
+                max(line.start.x, line.end.x) > geom.inner_left + 1e-6
+                and min(line.start.x, line.end.x) < geom.inner_right - 1e-6
+            )
+            enters_inner_y = (
+                max(line.start.y, line.end.y) > geom.inner_top + 1e-6
+                and min(line.start.y, line.end.y) < geom.inner_bottom - 1e-6
+            )
+            assert not (enters_inner_x and enters_inner_y), (
+                paper_size,
+                line.id,
+                line.start,
+                line.end,
+            )

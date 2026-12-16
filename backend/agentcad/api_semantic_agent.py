@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import threading
+from collections.abc import Mapping
 from dataclasses import dataclass
 from dataclasses import replace as dataclass_replace
 from time import perf_counter
@@ -11,7 +12,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Response
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import Field
+from pydantic import Field, ValidationError
 
 from .agent_drawing import (
     DRAWING_AUDIT_KEY,
@@ -24,6 +25,19 @@ from .agent_drawing import (
     drawing_guide,
 )
 from .agent_drawing_sheet import build_agent_drawing_sheet
+from .agent_plant_layout import (
+    PLANT_LAYOUT_AUDIT_KEY,
+    PLANT_LAYOUT_GUIDE_VERSION,
+    PLANT_LAYOUT_TOOL,
+    SIGNOFF_SLOTS,
+    TITLE_BLOCK_SLOT_SET,
+    AgentPlantLayoutRequest,
+    merge_plant_layout_spec,
+    plant_layout_guide,
+    plant_layout_spec_digest,
+    resolve_base_plant_layout_spec,
+    serialize_plant_layout_validation,
+)
 from .agent_semantic import analyze_transaction
 from .agent_semantic_models import (
     AgentOperationIssue,
@@ -101,6 +115,7 @@ from .m7_synthesis_models import build_not_evaluated_evidence, build_proposal_ev
 from .m7_text_edit import TypesafeSpecEditor
 from .m7_text_planner import TypesafeDiagramSpecPlanner
 from .models import (
+    AddElementOperation,
     AgentPlan,
     ConnectorElement,
     CreateDocumentRequest,
@@ -115,6 +130,11 @@ from .nl_surface_models import NlSourceResult, TextEditRequest, TextPlanRequest,
 from .permissive_semantic_compiler import (
     COMPILER_VERSION,
     PermissiveSemanticTransactionCompiler,
+)
+from .plant_layout_composer import (
+    PlantLayoutSpec,
+    compose_dttn_plant_layout_sheet,
+    validate_plant_layout,
 )
 from .revision_diagnostics import emit_revision_diagnostics
 from .semantic_diff import preview_transaction_evidence, semantic_diff_from_history_details
@@ -888,45 +908,28 @@ def _raise_service_error(exc: Exception):
     raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-def _validate_title_block(service: DocumentService, request: AgentDrawingRequest) -> None:
-    slots = {
-        "project_name",
-        "project_code",
-        "sub_item_code",
-        "specialty",
-        "stage",
-        "drawing_number",
-        "revision",
-        "sheet_number",
-        "sheet_total",
-        "scale",
-        "confidentiality",
-        "ip_cn",
-        "ip_en",
-        "prepared_by",
-        "checked_by",
-        "reviewed_by",
-        "approved_by",
-        "authorized_by",
-        "approval_record_id",
-    }
-    unknown = sorted(set(request.title_block) - slots)
+def _validate_title_block_dict(
+    service: DocumentService, title_block: Mapping[str, str]
+) -> str | None:
+    unknown = sorted(set(title_block) - TITLE_BLOCK_SLOT_SET)
     if unknown:
         raise ValueError(f"标题栏包含未登记字段：{unknown}")
-    signatures = [
-        request.title_block.get(key, "").strip()
-        for key in ("prepared_by", "checked_by", "reviewed_by", "approved_by", "authorized_by")
-    ]
-    if not any(signatures):
-        return
-    record_id = request.title_block.get("approval_record_id", "").strip()
+    signatures = [str(title_block.get(key, "")).strip() for key in SIGNOFF_SLOTS]
+    record_id = str(title_block.get("approval_record_id", "")).strip()
+    if not any(signatures) and not record_id:
+        return None
     if not record_id:
         raise ValueError("签审内容必须绑定真实人工审批记录。")
     approval = service.store.get_tool_approval(record_id)
     if approval is None or approval.status not in {"approved", "consumed"} or not approval.resolved_by:
         raise ValueError("签审批记录不存在或尚未由人工批准。")
-    if request.title_block.get("approved_by", "").strip() != approval.resolved_by:
+    if any(signatures) and str(title_block.get("approved_by", "")).strip() != approval.resolved_by:
         raise ValueError("标题栏批准人与真实审批记录中的批准人不一致。")
+    return approval.resolved_by
+
+
+def _validate_title_block(service: DocumentService, request: AgentDrawingRequest) -> None:
+    _validate_title_block_dict(service, request.title_block)
 
 
 def _agent_drawing_quality(service: DocumentService, document: Document) -> dict[str, Any]:
@@ -1082,6 +1085,99 @@ def create_semantic_agent_router(
     def external_drawing_guide():
         return drawing_guide()
 
+    @router.get("/agent/plant-layout-guide")
+    def external_plant_layout_guide():
+        return plant_layout_guide()
+
+    @router.post("/agent/draw-plant-layout", status_code=201)
+    def draw_plant_layout(request: AgentPlantLayoutRequest):
+        document_id = new_id("doc")
+        try:
+            if not request.name.strip():
+                raise ValueError("请输入图纸名称。")
+            base_spec = resolve_base_plant_layout_spec(request)
+            merged_title_block = {**base_spec.title_block, **request.title_block}
+            approved_by = _validate_title_block_dict(service, merged_title_block)
+            resolved_spec = merge_plant_layout_spec(
+                base_spec,
+                request,
+                merged_title_block=merged_title_block,
+                approved_by=approved_by,
+                document_id=document_id,
+            )
+            composed = compose_dttn_plant_layout_sheet(resolved_spec, validate=False)
+            create = CreateDocumentRequest(
+                name=composed.name,
+                width=composed.canvas.width,
+                height=composed.canvas.height,
+                metadata=dict(composed.metadata),
+            )
+            operations = [AddElementOperation(element=el) for el in composed.elements]
+            staged = service.preview_document_creation(
+                create, operations, document_id=document_id
+            )
+        except (ValidationError, ValueError, InvalidOperationError) as exc:
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "invalid_plant_layout_spec", "message": str(exc)},
+            ) from exc
+
+        report = validate_plant_layout(resolved_spec, staged)
+        validation = serialize_plant_layout_validation(report)
+        digest = plant_layout_spec_digest(resolved_spec)
+        receipt = {
+            "spec_digest": digest,
+            "canvas": {"width": staged.canvas.width, "height": staged.canvas.height},
+            "element_count": len(staged.elements),
+            "validation": validation,
+        }
+        if request.dry_run:
+            return JSONResponse({"committed": False, **receipt})
+        if not report.passed:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "plant_layout_validation_failed",
+                    "message": "1:100 厂房平面布置图几何校验未通过，请按检查意见调整后重试。",
+                    "validation": validation,
+                },
+            )
+        audit = AuditContext(
+            actor="external-agent",
+            surface="rest",
+            tool_name=PLANT_LAYOUT_TOOL,
+            metadata={
+                PLANT_LAYOUT_AUDIT_KEY: {
+                    "task_id": request.task_id,
+                    "guide_version": PLANT_LAYOUT_GUIDE_VERSION,
+                    "preset": request.preset,
+                    "paper_size": resolved_spec.paper_size,
+                    "spec_digest": digest,
+                    "spec": resolved_spec.model_dump(mode="json", exclude={"document_id"}),
+                }
+            },
+        )
+        try:
+            result = service.create_document_with_operations(
+                create,
+                document_id=document_id,
+                operations=operations,
+                label="Agent 1:100 厂房平面布置图",
+                source="system",
+                audit=audit,
+            )
+        except InvalidOperationError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "invalid_plant_layout_document", "message": str(exc)},
+            ) from exc
+        return {
+            "committed": True,
+            "document_id": document_id,
+            "revision": result.document.revision,
+            **receipt,
+        }
+
     @router.post("/agent/draw-spec", status_code=201)
     def draw_diagram_spec(request: AgentDrawingRequest):
         document_id = new_id("doc")
@@ -1171,6 +1267,84 @@ def create_semantic_agent_router(
             **receipt,
         }
 
+    def _export_verified_plant_layout(
+        document: Document, revision: int, evidence: dict[str, Any]
+    ) -> Response:
+        guide_version = str(evidence.get("guide_version", ""))
+        task_id = str(evidence.get("task_id", "")).strip()
+        raw_spec = evidence.get("spec")
+        if (
+            guide_version != PLANT_LAYOUT_GUIDE_VERSION
+            or not task_id
+            or not isinstance(raw_spec, dict)
+        ):
+            raise HTTPException(
+                status_code=422, detail="本版平面布置图制图记录不完整，请重新编制。"
+            )
+        try:
+            stored_spec = PlantLayoutSpec.model_validate(raw_spec).model_copy(
+                update={"document_id": document.id}
+            )
+            approved_by = _validate_title_block_dict(service, stored_spec.title_block)
+            for row in stored_spec.revisions:
+                rev_approver = str(row.get("approved_by", "")).strip()
+                if rev_approver and rev_approver != (approved_by or ""):
+                    raise ValueError("版次批准人与真实人工审批记录不一致。")
+            computed_digest = plant_layout_spec_digest(stored_spec)
+            recorded_digest = str(evidence.get("spec_digest", "")).strip()
+            if recorded_digest and computed_digest != recorded_digest:
+                raise ValueError("平面布置图规格摘要与已登记审计记录不一致。")
+            composed = compose_dttn_plant_layout_sheet(stored_spec, validate=False)
+            expected_document = service.preview_document_creation(
+                CreateDocumentRequest(
+                    name=composed.name,
+                    width=composed.canvas.width,
+                    height=composed.canvas.height,
+                    metadata=dict(composed.metadata),
+                ),
+                [AddElementOperation(element=el) for el in composed.elements],
+                document_id=document.id,
+            )
+        except (ValidationError, ValueError, InvalidOperationError) as exc:
+            raise HTTPException(
+                status_code=422,
+                detail={"code": "plant_layout_source_mismatch", "message": str(exc)},
+            ) from exc
+
+        if (
+            expected_document.elements != document.elements
+            or expected_document.canvas != document.canvas
+            or expected_document.layers != document.layers
+            or expected_document.systems != document.systems
+        ):
+            raise HTTPException(
+                status_code=422, detail="本版平面布置图与已登记的厂房布置规格不符。"
+            )
+        report = validate_plant_layout(stored_spec, document)
+        if not report.passed:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "plant_layout_validation_failed",
+                    "message": "1:100 厂房平面布置图几何校验未通过。",
+                    "validation": serialize_plant_layout_validation(report),
+                },
+            )
+        content = render_svg(document, service.symbols).encode("utf-8")
+        return Response(
+            content,
+            media_type="image/svg+xml",
+            headers={
+                "X-PID-Drawing-Task": task_id,
+                "X-PID-Drawing-Revision": str(revision),
+                "X-PID-Drawing-Guide": guide_version,
+                "X-PID-Drawing-Spec-SHA256": computed_digest,
+                "X-PID-Drawing-SHA256": hashlib.sha256(content).hexdigest(),
+                "X-PID-Drawing-Score": "100",
+                "X-PID-Drawing-Connections": "0",
+            },
+        )
+
     @router.get("/documents/{document_id}/agent/verified.svg")
     def export_verified_agent_drawing(document_id: str, revision: int = Query(ge=0)):
         try:
@@ -1179,8 +1353,11 @@ def create_semantic_agent_router(
             raise HTTPException(status_code=404, detail="找不到该图纸。") from exc
         if document.revision != revision:
             raise HTTPException(status_code=409, detail="图纸版次已变更，请核对当前版。")
-        source = service.store.semantic_spec(document_id, revision)
         audit = service.store.get_audit_record_for_revision(document_id, revision)
+        if audit is not None and audit.tool_name == PLANT_LAYOUT_TOOL:
+            evidence = audit.evidence.get("metadata", {}).get(PLANT_LAYOUT_AUDIT_KEY, {})
+            return _export_verified_plant_layout(document, revision, evidence)
+        source = service.store.semantic_spec(document_id, revision)
         if source is None or audit is None or audit.tool_name != DRAWING_TOOL:
             raise HTTPException(status_code=422, detail="本版缺少结构化制图记录，请重新编制。")
         evidence = audit.evidence.get("metadata", {}).get(DRAWING_AUDIT_KEY, {})

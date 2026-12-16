@@ -2,16 +2,20 @@
 
 > 渐进式交接入口（严格 `≤4 KB`）：延续任务开工仅读本文件与 `REUSE_AND_PITFALL_LOG.md` 前 50 行速查表。2026-12-12 及更早全部历史轮次已无损原样归档至 [`docs/archive/HANDOFF-history-through-2026-12-12.md`](docs/archive/HANDOFF-history-through-2026-12-12.md)。
 
-## 当前状态（2026-12-16 —— DTTN 院标 V3 合入 `main`、已推送 `origin/main` 并重启 `8000` 生产服务）
+## 当前状态（2026-12-16 —— DTTN V3 + `1:100` 厂房设备平面布置图 Agent HTTP API 上线 `8000`）
 
-- **四路合流交付与生产部署（已备份现场库、构建生产前端、重启 `8000` 服务 PID `28539`、已推送 `origin/main`）**：
-  1. **全库 144 可见图例精修与缓存（`data/*.json` / `symbols.py`）**：彻底重绘 56 段 `6q3c15`、66 段 `tritium_storage_bed` 等 59 项粗糙 DWG 图例（净减 ~3.4 万行碎线），全库补齐 `#FFFFFF` 白底遮罩与 `1.32/0.76 px` 双层线宽（锁死 M7 冻结 4 符号闭包与 `derived_from` 同源约束），新增 `SymbolRegistry` `blake2b` 只读缓存（500 次查询 `<1 ms`）。
-  2. **`1:100` 厂房设备平面布置图合成器（`plant_layout_composer.py`）**：原生支持 `A1/A0` `1:100` 闭合圆圈轴网（`①~⑦ × Ⓐ~Ⓓ`）、外围三道 `45°` 短斜线闭合尺寸链、28 根 `600×600` 实心黑柱、`800~1000 mm` 双线辐射屏蔽墙与迷宫门、`E-3` 重屏蔽间 `3×3=9` 台加压衰变箱真实物理圆投影与十字中心线、`PR-01` 双线管廊与穿墙套管、指北针及三合一附表（物理房间禁入抽象 `OPC` fail-closed，28 台/1,460 图元合成+校验+SVG 仅 **`~43 ms`**）。
-  3. **PFD/P&ID 微构件与亚 80 ms 确定性加速（`engineering_sheet_composer.py` / `diagram_quality.py` / `svg.py`）**：新增本图跨层分区接续窄旗标（彻底消除 3800 px 空回程死线）、容器白腔居中位号、`±90°` 竖向窄旗标、管口双短线法兰 `||`、同心大小头（`65×50`/`32×25`）、`FO/FC` 故障标、`H/L/HH` 报警标与嵌入式 3 列联锁动作微表；引入空间桶/AABB 预筛后，A0 PFD（386 图元，`99.75` 分）**`43.9 ms`**、A0 P&ID 1/2（444 图元，`99.25` 分）**`63.0 ms`**、A0 P&ID 2/2（495 图元，`98.75` 分）**`77.0 ms`**，双跑 SVG SHA-256 100% 一致。
-  4. **Gemini 4 Carbon 顶层文档重构**：落地精炼 `AGENTS.md`（`4.48 KB`）、`GEMINI.md`、`.agents/skills/dttn-cad-drawing/SKILL.md`、瘦身版 `HANDOFF.md`（`≤4 KB`）及 `REUSE_AND_PITFALL_LOG.md` 顶部速查表。
-- **验证与现场**：全仓 0 旧院名禁词；`ruff check backend scripts` 全绿；隔离库全量后端 **`2945 passed / 0 failed`**；前端 **`185 passed`** + 生产构建 `frontend/dist` + 隔离端口 `8019/4179` Playwright Web 画布 E2E 通过；全套 9 张 V3 高清实渲 PNG 逐张 `read_file` 肉眼终审通过。部署前完整快照备份至 `data/backups/pid-agent-pre-dttn-v3-20261216.db`（校验 `ok`），本机 `8000` 服务（PID `28539`）只读健康核验全绿（首页 UI、`/health`、`/api/v2/health`、`173` 图、`144` 可见 V3 图例、`A0..A4` 绘图指南及历史图 SVG 导出均 `200 OK`），现场库 `data/pid-agent.db` 保持 **173 图 / v17 / integrity ok / 零写入**。
+- **`1:100` 厂房设备平面布置图官方 Agent HTTP API（`agent_plant_layout.py` / `api_semantic_agent.py` / `tool_registry.py` / `surface_contract.py`）**：
+  1. `GET /api/v2/agent/plant-layout-guide`：发布 `e001-plant-layout/1` 契约、`PlantLayoutSpec` JSON Schema、`A1/A0` 图幅、19 项院标标题栏槽位、零 OPC/防伪规则与 `offgas_default` 预设。
+  2. `POST /api/v2/agent/draw-plant-layout`（`AgentPlantLayoutRequest` `StrictModel`，`tool_name="agent_draw_plant_layout"`）：支持自定义 `spec` 或 `preset="offgas_default"`、`paper_size` / `title_block` / `general_notes` / `revisions` 覆盖，复用 19 槽位防伪校验并强制置空未绑定真实 `ToolApproval` 的 `revisions[].approved_by`；`dry_run=true` 返回 `200 OK` 零写库，`dry_run=false` 经 fail-closed `validate_plant_layout` 通过后单事务落库（`201 Created`），碰撞/越界/OPC/伪造签审均 `422` 拒写。
+  3. `GET /api/v2/documents/{document_id}/agent/verified.svg?revision={revision}`：扩展支持 `agent_draw_plant_layout` 审计回放、规格重算一致性比对、确定性 `1:100` DTTN SVG 渲染与同款 `X-PID-Drawing-*` 校验响应头。
+- **DTTN 院标 V3 核心基线**：
+  1. **144 可见图例精修与缓存（`data/*.json` / `symbols.py`）**：重绘 59 项 DWG 粗糙图例、补齐白底遮罩与 `1.32/0.76 px` 双层线宽，引入 `SymbolRegistry` `blake2b` 缓存。
+  2. **`1:100` 厂房设备平面布置图合成器（`plant_layout_composer.py`）**：`A1/A0` 闭合轴网、三道 `45°` 尺寸链、28 根 `600×600` 柱、双线辐射屏蔽墙/迷宫门、`3×3=9` 衰变箱物理投影、双线管廊穿墙套管与三合一附表（物理房间禁入 `OPC` fail-closed）。
+  3. **PFD/P&ID 微构件与亚 80 ms 加速（`engineering_sheet_composer.py` / `diagram_quality.py` / `svg.py`）**：跨层分区接续窄旗标、白腔位号、法兰/大小头/`FO/FC`/联锁微表与空间桶预筛，双跑 SVG SHA-256 100% 一致。
+  4. **顶层文档治理**：精炼 `AGENTS.md`、`GEMINI.md`、`.agents/skills/dttn-cad-drawing/SKILL.md` 与 `REUSE_AND_PITFALL_LOG.md` 速查表。
+- **验证与部署**：全仓 0 旧院名禁词；`ruff check backend scripts` 全绿；隔离库后端全量 **`2958 passed / 0 failed`**（含新增 `test_api_plant_layout.py` 13 项）；隔离库 `verified.svg` 实渲白底 PNG 肉眼核验通过（轴网/墙柱/3×3 衰变箱/空白签审栏/零 `□` 乱码）。重启前备份 `data/backups/pid-agent-pre-plant-layout-api-20261216.db`（`PRAGMA integrity_check = ok`），平滑重启 `8000` 服务并只读核验全绿，现场库保持 **173 图 / integrity ok / 零写入**。
 
 ## 近期背景与下一步
 
-- **近期基线**：2026-12-15（`main@76ba4d9`）完成 `cad_profile="dttn"` 五级纯黑线宽、`2.5 mm` 断口跳空、`Heiti SC` 零 `□` 乱码与共线/最近宿主质量门禁；2026-12-14 完成归档 SVG 独立审查与根因定位。
-- **下一步**：基于已上线 `8000` 生产服务（V3 全库 144 精修图例、`1:100` 厂房平面布置图与 PFD/P&ID 微构件合成能力）承接后续工艺系统院标套图交付与按需扩展。
+- **近期基线**：2026-12-16 `main@e22d8bb` 上线 DTTN V3；2026-12-15 `main@76ba4d9` 完成 `cad_profile="dttn"` 五级纯黑线宽、`2.5 mm` 跳空与 `Heiti SC` 零乱码。
+- **下一步**：支撑上游 `ai-design-harness` 通过 `/api/v2/agent/plant-layout-guide`、`draw-plant-layout` 与 `verified.svg` 端到端交付 `1:100` 院标厂房设备平面布置图。

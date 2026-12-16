@@ -508,6 +508,10 @@ class PlantLayoutValidationReport:
     def ok(self) -> bool:
         return len(self.errors) == 0 and self.declared_equipment_units == self.rendered_equipment_units
 
+    @property
+    def passed(self) -> bool:
+        return self.ok
+
 
 # --------------------------------------------------------------------------- #
 # Internal Coordinate & Geometry Helpers

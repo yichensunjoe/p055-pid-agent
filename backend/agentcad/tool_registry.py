@@ -726,6 +726,29 @@ def get_default_tool_registry() -> ToolRegistry:
                 tags=["draw", "semantic", "engineering-change"],
             ),
             ToolDefinition(
+                name="agent_draw_plant_layout",
+                description=(
+                    "Compose and fail-closed validate a deterministic 1:100 DTTN architectural & "
+                    "process equipment plant layout sheet (A1/A0) into one new draft."
+                ),
+                input_schema=_object_schema(
+                    "Name, task id, PlantLayoutSpec or preset ('offgas_default'), paper_size, "
+                    "title_block, general_notes, revisions and optional dry_run."
+                ),
+                output_schema=_object_schema(
+                    "Spec digest, canvas dimensions, element count, validation report and, "
+                    "after commit, document_id and revision."
+                ),
+                permission="allow",
+                risk="engineering_change",
+                has_side_effect=True,
+                preview_supported=True,
+                idempotency="non_idempotent",
+                audit_event="tool.agent_draw_plant_layout",
+                surfaces=["rest"],
+                tags=["draw", "plant-layout", "dttn", "engineering-change"],
+            ),
+            ToolDefinition(
                 name="draw_text_plan",
                 description=(
                     "Draw one new P&ID from a single natural-language sentence: code reads the "

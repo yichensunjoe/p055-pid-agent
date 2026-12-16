@@ -450,6 +450,17 @@ HTTP_SURFACE_BINDINGS: tuple[SurfaceBinding, ...] = (
     ),
     _http(
         "POST",
+        "/api/v2/agent/draw-plant-layout",
+        "engineering_write",
+        tool="agent_draw_plant_layout",
+        audited=True,
+        notes=(
+            "Composes and fail-closed validates a 1:100 DTTN architectural & equipment "
+            "plant layout sheet in one governed transaction; dry_run previews without writing."
+        ),
+    ),
+    _http(
+        "POST",
         "/api/v2/documents/{document_id}/agent/text-edit",
         "engineering_write",
         tool="edit_text_plan",

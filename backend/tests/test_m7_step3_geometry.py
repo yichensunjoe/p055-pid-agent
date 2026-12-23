@@ -249,8 +249,8 @@ def test_real_sizes_replace_the_rule_sizes() -> None:
     plan = materialize_semantic_layout(fixture_a_plan(), snapshot)
     sizes = {row["engineering_id"]: (row["width"], row["height"]) for row in plan.placement}
     assert sizes["el_ar_tank"] == (90.0, 140.0)
-    assert sizes["el_purifier"] == (60.0, 40.0)
-    assert sizes["el_pt_101"] == (50.0, 60.0)
+    assert sizes["el_purifier"] == (100.0, 60.0)
+    assert sizes["el_pt_101"] == (36.0, 42.0)
     assert INSTANCE_SCALE_FACTOR == 1.0
 
 

@@ -75,9 +75,10 @@ def _editor(recorder: _Recorder) -> TypesafeSpecEditor:
 
 
 def _editor_without_tt(recorder: _Recorder) -> TypesafeSpecEditor:
-    """The TT-less catalogue: with temperature_transmitter visible, the generic 仪表
-    trigger resolves through it and the gap ledger this test pins stops triggering. The
-    test exercises the gap LEDGER, so it pins the pre-unhide catalogue shape."""
+    """The TT-less catalogue: with temperature_transmitter or the four generic GB instrument
+    frames visible, the generic 仪表 trigger resolves through them and the gap ledger this
+    test pins stops triggering. The test exercises the gap LEDGER, so it pins the pre-unhide
+    catalogue shape via _RegistryWithoutTT's five-key filter."""
 
     from test_m7_text_planner import _RegistryWithoutTT
 

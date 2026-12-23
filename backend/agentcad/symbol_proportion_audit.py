@@ -38,7 +38,13 @@ _M7_FROZEN_EXEMPT_KEYS = frozenset(
 _OPEN_FITTING_EXEMPT_KEYS = frozenset(
     {
         "blind_flange",
+        "flange_pair",
+        "flexible_hose",
         "line_break",
+        "orifice_plate",
+        "pipe_cross",
+        "pipe_tee",
+        "vent_to_atmosphere",
     }
 )
 _CATALOG_NAMES = (

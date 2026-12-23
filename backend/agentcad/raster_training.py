@@ -22,7 +22,7 @@ from .pid_detector_dataset import DetectionClassMap, load_detection_class_map_by
 FRAMEWORK_CLASS_MAPPING_SCHEMA = "pid-agent.framework-class-mapping/1"
 TRAINING_VIEW_SCHEMA = "pid-agent.detector-training-view/1"
 TRAINING_RESULT_SCHEMA = "pid-agent.detector-training-result/1"
-EXPECTED_PERSISTENT_IDS = tuple(id_ for id_ in range(150) if id_ != 14)
+EXPECTED_PERSISTENT_IDS = tuple(id_ for id_ in range(169) if id_ != 14)
 TORCH_VERSION = "2.12.1"
 TORCHVISION_VERSION = "0.27.1"
 ULTRALYTICS_VERSION = "8.4.234"
@@ -141,10 +141,10 @@ def _mapping_hash_bytes(content: dict[str, Any]) -> bytes:
 def _validate_framework_mapping(mapping: FrameworkClassMapping) -> None:
     persistent_ids = tuple(sorted(mapping.persistent_to_framework))
     framework_ids = tuple(sorted(mapping.framework_to_persistent))
-    if persistent_ids != EXPECTED_PERSISTENT_IDS or framework_ids != tuple(range(149)):
+    if persistent_ids != EXPECTED_PERSISTENT_IDS or framework_ids != tuple(range(168)):
         raise ValueError("framework mapping must use the exact persistent class IDs and gap")
-    if len(mapping.framework_class_keys) != 149:
-        raise ValueError("framework mapping must contain 149 class keys")
+    if len(mapping.framework_class_keys) != 168:
+        raise ValueError("framework mapping must contain 168 class keys")
     for persistent_id in EXPECTED_PERSISTENT_IDS:
         framework_id = mapping.persistent_to_framework[persistent_id]
         if mapping.framework_to_persistent.get(framework_id) != persistent_id:
@@ -162,7 +162,7 @@ def build_framework_class_mapping(
     ordered = tuple(sorted(class_map.classes, key=lambda entry: entry.class_id))
     if tuple(entry.class_id for entry in ordered) != EXPECTED_PERSISTENT_IDS:
         raise ValueError(
-            "persistent class IDs must be exactly 0–149 except intentional gap 14"
+            "persistent class IDs must be exactly 0–168 except intentional gap 14"
         )
     persistent_to_framework = {
         entry.class_id: framework_id for framework_id, entry in enumerate(ordered)

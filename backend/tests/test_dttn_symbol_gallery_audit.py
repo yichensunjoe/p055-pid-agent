@@ -1,4 +1,4 @@
-"""Audit and regression tests for V3 DTTN 144+ symbol craftsmanship, caching, and gallery."""
+"""Audit and regression tests for DTTN 167-symbol (143 visible) craft, caching, and gallery."""
 
 from __future__ import annotations
 
@@ -40,17 +40,17 @@ def _load_gallery_module():
     return module
 
 
-def test_all_148_builtin_symbols_pass_visual_craftsmanship_and_m7_freeze() -> None:
+def test_all_167_builtin_symbols_pass_visual_craftsmanship_and_m7_freeze() -> None:
     registry = SymbolRegistry()
     frozen = freeze_symbol_geometry(
         ["buffer_tank", "cylinder_vessel", "fractionation_column", "positive_displacement_pump"],
         registry=registry,
     )
-    assert frozen.digest == "166da50367b92acef08f336850518d1bab20760951790173af4e5bee4e6062f0"
+    assert frozen.digest == "7253f2d415d12df0360e76d22c4a21f2220b6e9ba94848734c762739cea7cc1f"
 
     craft = audit_symbol_visual_craftsmanship()
     assert craft["read_only"] is True
-    assert craft["total_symbols"] == 148
+    assert craft["total_symbols"] == 167
     assert craft["cluttered_symbols"] == []
     assert craft["missing_white_mask"] == []
     assert craft["missing_fine_stroke"] == []
@@ -80,10 +80,10 @@ def test_all_148_builtin_symbols_pass_visual_craftsmanship_and_m7_freeze() -> No
         assert any(s.get("fill") == "#FFFFFF" for s in sym.shapes), f"{key} missing #FFFFFF mask"
 
 
-def test_all_144_visible_symbols_render_cleanly_across_svg_dxf_and_quality_gate() -> None:
+def test_all_143_visible_symbols_render_cleanly_across_svg_dxf_and_quality_gate() -> None:
     registry = SymbolRegistry()
     visible = registry.list()
-    assert len(visible) == 144
+    assert len(visible) == 143
 
     elements = []
     cols = 12
@@ -110,7 +110,7 @@ def test_all_144_visible_symbols_render_cleanly_across_svg_dxf_and_quality_gate(
     assert "SYMBOL_TEXT_OVERFLOW" not in {issue.code for issue in report.issues}
 
     svg_text = render_svg(doc, registry)
-    assert 'data-symbol-key="dwg_gas_control_valve_6q3c15"' in svg_text
+    assert 'data-symbol-key="dwg_gas_krypton_separation_unit"' in svg_text
     assert 'data-symbol-key="dwg_gas_tritium_storage_bed"' in svg_text
 
     dxf_result = render_dxf(doc, registry, ExportBounds(0, 0, 2600, 2600))
@@ -213,13 +213,76 @@ def test_symbol_registry_readonly_caches_and_reload_invalidation(
     }
 
 
+def test_gallery_classifies_all_visible_and_new_symbols_into_whitelisted_sheets() -> None:
+    gallery = _load_gallery_module()
+    registry = SymbolRegistry()
+    whitelisted = (
+        gallery.SHEET1_CATEGORIES
+        | gallery.SHEET2_CATEGORIES
+        | gallery.SHEET3_CATEGORIES
+        | gallery.SHEET4_CATEGORIES
+    )
+    buckets = gallery.partition_gallery_symbols(registry)
+    for symbol in registry.list():
+        assert symbol.category in whitelisted or symbol.key in gallery.PUMP_CAPSULE_KEYS
+        expected_sheet = (
+            "sheet2" if symbol.key in gallery.PUMP_CAPSULE_KEYS
+            else next(
+                slug
+                for slug, cats in (
+                    ("sheet1", gallery.SHEET1_CATEGORIES),
+                    ("sheet2", gallery.SHEET2_CATEGORIES),
+                    ("sheet3", gallery.SHEET3_CATEGORIES),
+                    ("sheet4", gallery.SHEET4_CATEGORIES),
+                )
+                if symbol.category in cats
+            )
+        )
+        assert gallery.classify_symbol_sheet(symbol) == expected_sheet, symbol.key
+
+    expected_new_sheets = {
+        "compressor": "sheet2",
+        "centrifugal_fan": "sheet2",
+        "turbine_expander": "sheet2",
+        "ejector": "sheet2",
+        "packed_column": "sheet1",
+        "fixed_bed_reactor": "sheet1",
+        "reboiler": "sheet1",
+        "spherical_tank": "sheet1",
+        "pneumatic_shutoff_valve": "sheet3",
+        "breather_valve": "sheet3",
+        "air_damper": "sheet3",
+        "pipe_cross": "sheet3",
+        "pipe_cap": "sheet3",
+        "y_strainer": "sheet2",
+        "local_instrument": "sheet4",
+        "panel_instrument": "sheet4",
+        "dcs_instrument": "sheet4",
+        "sis_instrument": "sheet4",
+        "inline_flowmeter": "sheet4",
+    }
+    for key, sheet in expected_new_sheets.items():
+        symbol = registry.get(key)
+        assert registry.is_hidden(key) is False, key
+        assert gallery.classify_symbol_sheet(symbol) == sheet, key
+        assert key in {item.key for item in buckets[sheet]}
+
+    for key in (
+        "dwg_gas_coolant_salt_pump_capsule",
+        "dwg_gas_fertile_salt_pump_capsule",
+        "dwg_gas_fuel_salt_pump_capsule",
+    ):
+        assert gallery.classify_symbol_sheet(registry.get(key)) == "sheet2"
+
+
 def test_gallery_partition_and_4_contact_sheet_rendering(tmp_path: Path) -> None:
     gallery = _load_gallery_module()
     registry = SymbolRegistry()
     buckets = gallery.partition_gallery_symbols(registry)
     assert set(buckets) == {"sheet1", "sheet2", "sheet3", "sheet4"}
     all_keys = [sym.key for items in buckets.values() for sym in items]
-    assert len(all_keys) == len(set(all_keys)) == len(registry.list()) == 144
+    assert len(all_keys) == len(set(all_keys)) == len(registry.list()) == 143
+    assert all(registry.is_hidden(key) is False for key in all_keys)
 
     paths = gallery.render_symbol_gallery(tmp_path, raster_scale=1.0)
     assert len(paths) == 4

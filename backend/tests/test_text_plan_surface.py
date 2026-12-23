@@ -352,8 +352,8 @@ def test_port_ambiguity_has_a_confirmation_ledger_matching_receipt_and_session(
             "answers": {
                 question: {
                     "choice": (
-                        "cylinder_vessel"
-                        if any("vessel" in criterion for criterion in definition["criteria"])
+                        "horizontal_vessel"
+                        if "horizontal_vessel" in definition["criteria"]
                         else sorted(definition["criteria"])[0]
                     ),
                     "confidence": 0.9,
@@ -403,7 +403,8 @@ def test_dry_run_returns_the_machine_visible_catalogue_gap(client: TestClient) -
     # The gap contract stays frozen even though the current built-in catalogue plus the
     # built-in phrase vocabulary happens to leave no natural gap trigger: an external
     # catalogue override or a future visibility change can produce one again. Pin the
-    # pre-unhide catalogue shape by hiding temperature_transmitter for this request only.
+    # pre-unhide catalogue shape by filtering temperature_transmitter and the four generic
+    # GB instrument frames (5 keys total) for this request only.
     from test_m7_text_planner import _RegistryWithoutTT
 
     service = client.app.state.service
@@ -970,8 +971,8 @@ def test_selected_port_binding_is_reflected_in_requirement_and_session_receipts(
             "answers": {
                 question: {
                     "choice": (
-                        "cylinder_vessel"
-                        if any("vessel" in criterion for criterion in definition["criteria"])
+                        "horizontal_vessel"
+                        if "horizontal_vessel" in definition["criteria"]
                         else sorted(definition["criteria"])[0]
                     ),
                     "confidence": 0.9,
@@ -985,7 +986,7 @@ def test_selected_port_binding_is_reflected_in_requirement_and_session_receipts(
     response = _draw(
         client,
         document_id,
-        "添加一台燃料盐泵 P-101，添加一个罐 V-101，把 P-101 接到 V-101 的侧面进口",
+        "添加一台燃料盐泵 P-101，添加一个罐 V-101，把 P-101 接到 V-101 的入口",
     )
     assert response.status_code == 200, response.text
     result = response.json()

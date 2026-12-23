@@ -1631,7 +1631,7 @@ def render_showcase(
                             "occupancy_ratio": 1.0,
                         }
                     )
-                # Also copy remaining two gallery sheets for complete 144-symbol coverage
+                # Also copy remaining two gallery sheets for complete visible-symbol coverage
                 (png_dir / f"{prefix}_symbol_gallery_pumps_gas_units.png").write_bytes(
                     gallery_paths[1].read_bytes()
                 )

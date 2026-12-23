@@ -153,8 +153,8 @@ def _base_two_tanks(sample_number: int) -> DiagramSpec:
 
 def _parallel_spec(sample_number: int) -> DiagramSpec:
     entities = [
-        _entity("el_source", "parallelogram_io", f"IN-{sample_number}", "工艺入口"),
-        _entity("el_target", "parallelogram_io", f"OUT-{sample_number}", "工艺出口"),
+        _entity("el_source", "buffer_tank", f"IN-{sample_number}", "工艺入口"),
+        _entity("el_target", "buffer_tank", f"OUT-{sample_number}", "工艺出口"),
     ]
     connections: list[DiagramConnection] = []
     for branch in ("A", "B"):
@@ -238,7 +238,7 @@ def _gallery_spec(sample_number: int, registry: SymbolRegistry, seed: int) -> Di
                 sorted(incoming, key=lambda port: (port.x, port.id))[0].id,
             )
             entities.append(
-                _entity(boundary_id, "parallelogram_io", f"COV-IN-{sample_number}", "覆盖介质入口")
+                _entity(boundary_id, "buffer_tank", f"COV-IN-{sample_number}", "覆盖介质入口")
             )
             connections.append(
                 _connection(
@@ -264,7 +264,7 @@ def _gallery_spec(sample_number: int, registry: SymbolRegistry, seed: int) -> Di
                 sorted(outgoing, key=lambda port: (-port.x, port.id))[0].id,
             )
             entities.append(
-                _entity(boundary_id, "parallelogram_io", f"COV-OUT-{sample_number}", "覆盖介质出口")
+                _entity(boundary_id, "buffer_tank", f"COV-OUT-{sample_number}", "覆盖介质出口")
             )
             connections.append(
                 _connection(

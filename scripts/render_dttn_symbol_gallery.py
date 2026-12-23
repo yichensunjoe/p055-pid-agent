@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Render all visible builtin P&ID symbols into 4 @96DPI DTTN contact sheets.
 
-Partitions the entire visible SymbolRegistry (all 4 JSON catalogs, 144+ symbols)
+Partitions the entire visible SymbolRegistry (all 4 JSON catalogs, 143 visible symbols)
 into 4 high-resolution white-background PNG contact sheets at true 1:1 @96DPI
 physical proportions (`cad_profile="dttn"`):
   1. dttn_symbol_gallery_01_vessels_exchangers.png  (Towers, vessels, tanks, reactors, heat exchangers)

@@ -5178,6 +5178,25 @@ _DEFAULT_LEGEND_SYMBOL_CATALOG: tuple[tuple[tuple[str, ...], str, str], ...] = (
     (("temperature_indicator",), "就地温度指示表（TI）", "现场设备或管道直接安装的温度测量表"),
     (("flow_indicator", "analyzer_indicator"), "就地流量 / 分析仪表（FI/AI）", "现场流量指示及放射性活度/成分监测表"),
     (("off_page_connector_out",), "跨页工艺接续窄旗标", "双行标注介质去向与对端图纸分区 GPS 坐标"),
+    (("compressor",), "气体压缩机", "气体增压输送与工艺循环压缩主机"),
+    (("centrifugal_fan",), "离心鼓风机", "工艺气体离心增压与输送风机"),
+    (("turbine_expander",), "透平膨胀机", "高压气体膨胀做功与能量回收设备"),
+    (("ejector",), "蒸汽喷射器", "利用工作蒸汽引射抽吸气体的真空设备"),
+    (("packed_column",), "填料塔", "内装填料层的吸收洗涤与分离塔器"),
+    (("fixed_bed_reactor",), "固定床反应器", "内置固定催化剂或吸附剂床层反应器"),
+    (("reboiler",), "再沸器", "塔底物料加热汽化循环换热器"),
+    (("spherical_tank",), "球形储罐", "带支座正投影球形压力贮存容器"),
+    (("pneumatic_shutoff_valve",), "气动切断阀", "配气动活塞执行机构远程切断阀"),
+    (("breather_valve",), "储罐呼吸阀", "储罐顶呼吸超压与真空保护阀"),
+    (("air_damper",), "风道挡板", "风道内蝶板调节与截断风门"),
+    (("pipe_cross",), "四通管件", "四向正交分支管路连接管件"),
+    (("pipe_cap",), "管帽", "管道末端封闭堵头管件"),
+    (("y_strainer",), "Y型过滤器", "Y形壳体在线机械杂质过滤元件"),
+    (("local_instrument",), "就地仪表", "现场安装单圆圈测量指示仪表框"),
+    (("panel_instrument",), "盘装仪表", "盘面安装带横线圆圈仪表框"),
+    (("dcs_instrument",), "共享显示仪表", "方框内接圆及横线共享显示仪表框"),
+    (("sis_instrument",), "安全联锁仪表", "方框内接菱形及横线联锁仪表框"),
+    (("inline_flowmeter",), "在线流量计", "管道直装带几何标记流量测量本体"),
 )
 
 
@@ -5252,6 +5271,8 @@ def compose_dttn_symbol_legend_sheet(
         for candidates, clean_nm, clean_desc in _DEFAULT_LEGEND_SYMBOL_CATALOG:
             picked = None
             for cand in candidates:
+                if sym_reg.is_hidden(cand):
+                    continue
                 try:
                     sym_reg.get(cand)
                     picked = cand
@@ -5444,6 +5465,18 @@ def compose_dttn_symbol_legend_sheet(
                 fit_s = min(max_gw / defn.width, max_gh / defn.height, 1.05)
                 draw_w = round(defn.width * fit_s, 3)
                 draw_h = round(defn.height * fit_s, 3)
+                legend_meta: dict[str, Any] = {"annotation_role": "legend_symbol"}
+                local_func_code = {
+                    "pressure_indicator": "PI",
+                    "temperature_indicator": "TI",
+                    "flow_indicator": "FI",
+                }.get(sym_key)
+                if local_func_code is not None:
+                    legend_meta["isa_bubble"] = {
+                        "func": local_func_code,
+                        "loop": "",
+                        "mount": "local",
+                    }
                 ops.append(
                     AddElementOperation(
                         element=SymbolElement(
@@ -5457,7 +5490,7 @@ def compose_dttn_symbol_legend_sheet(
                             height=draw_h,
                             label="",
                             style=Style(stroke=PURE_BLACK, stroke_width=STROKE_SECONDARY),
-                            metadata={"annotation_role": "legend_symbol"},
+                            metadata=legend_meta,
                         )
                     )
                 )
@@ -5880,7 +5913,7 @@ def compose_dttn_symbol_legend_sheet(
             state_rows = (
                 ("no_valve", "常开手动阀（NO）", "空心白底领结双三角，正常工况全开运行"),
                 ("nc_valve", "常闭隔离/排凝阀（NC）", "实心黑底领结双三角，正常工况关闭备用或排凝"),
-                ("local_inst", "现场就地安装仪表", "单一圆圈带水平分界线（上半功能码、下半回路号）"),
+                ("local_inst", "现场就地安装仪表", "单一白底细实线圆圈（无中横线，上半功能码、下半回路号）"),
                 ("dcs_inst", "主控室 DCS 显示控制", "外方内圆带水平中横线，信号进入集中控制系统"),
             )
             s4_tbl_top = sec4_top + 44.0
@@ -5965,16 +5998,6 @@ def compose_dttn_symbol_legend_sheet(
                                 radius=15.0,
                                 style=Style(stroke=PURE_BLACK, fill=PURE_WHITE, stroke_width=STROKE_SECONDARY),
                                 metadata={"annotation_role": "engineering_frame"},
-                            )
-                        )
-                    )
-                    ops.append(
-                        AddElementOperation(
-                            element=_frame_line(
-                                "leg_s4_local_bar",
-                                Point(x=gcx - 15.0, y=rmid),
-                                Point(x=gcx + 15.0, y=rmid),
-                                stroke_width=STROKE_THIN_FRAME,
                             )
                         )
                     )

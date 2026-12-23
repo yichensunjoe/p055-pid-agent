@@ -5338,7 +5338,7 @@
     {
       "key": "dwg_gas_fuel_salt_pump_capsule",
       "name": "燃料盐泵A",
-      "category": "容器与储罐",
+      "category": "泵",
       "description": "气路系统总图：燃料盐泵A；按源轮廓提取，标签独立配置，流向由连接器指定。",
       "width": 120.0,
       "height": 65.7485,
@@ -5614,7 +5614,7 @@
     {
       "key": "dwg_gas_coolant_salt_pump_capsule",
       "name": "冷却盐泵C",
-      "category": "容器与储罐",
+      "category": "泵",
       "description": "气路系统总图：冷却盐泵C；按源轮廓提取，标签独立配置，流向由连接器指定。",
       "width": 113.1267,
       "height": 120.0,
@@ -6646,7 +6646,74 @@
         },
         {
           "type": "path",
-          "d": "M 60.078 0.09 L 60.078 3.0 M 56.5 1.5 L 63.5 1.5 M 60.025 57.2 L 60.025 60.115 M 56.5 58.7 L 63.5 58.7 M 8 8 L 112 8 L 112 52.2 L 8 52.2 Z M 16 30 L 23 15 L 31 45 L 39 15 L 47 45 L 54 30 L 68 30 M 68 13 L 98 13 L 98 47 L 68 47 Z M 68 21 L 98 21 M 68 30 L 98 30 M 68 39 L 98 39",
+          "d": "M 16 18 A 12 7 0 0 1 40 18 L 40 42 A 12 7 0 0 1 16 42 Z",
+          "fill": "#FFFFFF",
+          "stroke_width": 0.76
+        },
+        {
+          "type": "line",
+          "x1": 16,
+          "y1": 22,
+          "x2": 40,
+          "y2": 22,
+          "stroke_width": 0.76
+        },
+        {
+          "type": "line",
+          "x1": 16,
+          "y1": 30,
+          "x2": 40,
+          "y2": 30,
+          "stroke_width": 0.76
+        },
+        {
+          "type": "line",
+          "x1": 16,
+          "y1": 38,
+          "x2": 40,
+          "y2": 38,
+          "stroke_width": 0.76
+        },
+        {
+          "type": "path",
+          "d": "M 76 18 A 12 7 0 0 1 100 18 L 100 42 A 12 7 0 0 1 76 42 Z",
+          "fill": "#FFFFFF",
+          "stroke_width": 0.76
+        },
+        {
+          "type": "line",
+          "x1": 78,
+          "y1": 31,
+          "x2": 98,
+          "y2": 31,
+          "stroke_width": 0.76
+        },
+        {
+          "type": "polyline",
+          "points": [
+            [80, 38],
+            [84, 33],
+            [88, 38],
+            [92, 33],
+            [96, 38]
+          ],
+          "closed": false,
+          "stroke_width": 0.76
+        },
+        {
+          "type": "line",
+          "x1": 78,
+          "y1": 40,
+          "x2": 98,
+          "y2": 40,
+          "stroke_width": 0.76
+        },
+        {
+          "type": "line",
+          "x1": 40,
+          "y1": 26,
+          "x2": 76,
+          "y2": 26,
           "stroke_width": 0.76
         }
       ],
@@ -9175,7 +9242,7 @@
     {
       "key": "dwg_gas_fertile_salt_pump_capsule",
       "name": "增殖盐泵",
-      "category": "容器与储罐",
+      "category": "泵",
       "description": "气路系统总图：增殖盐泵；按源轮廓提取，标签独立配置，流向由连接器指定。",
       "width": 120.0,
       "height": 65.7485,

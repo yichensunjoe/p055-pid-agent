@@ -29,14 +29,23 @@ from agentcad.symbol_paths import (
 from agentcad.symbol_paths import (
     path_points as shared_path_points,
 )
-from agentcad.symbols import SymbolRegistry
+from agentcad.symbols import HIDDEN_BUILTIN_SYMBOL_KEYS, SymbolRegistry
 
 
 def _builtin_path_shapes() -> list[tuple[str, int, str]]:
-    """Every path shape the built-in catalogue carries, with its symbol and index."""
+    """Every path shape the built-in catalogue carries, with its symbol and index.
 
+    Hidden definitions still render to DXF for historical documents, so include them
+    alongside the visible listing."""
+
+    registry = SymbolRegistry()
+    definitions = list(registry.list())
+    for keys in HIDDEN_BUILTIN_SYMBOL_KEYS.values():
+        for key in sorted(keys):
+            if registry.exists(key):
+                definitions.append(registry.get(key))
     shapes: list[tuple[str, int, str]] = []
-    for definition in SymbolRegistry().list():
+    for definition in definitions:
         for index, shape in enumerate(definition.shapes):
             if shape.get("type") == "path" and shape.get("d"):
                 shapes.append((definition.key, index, str(shape["d"])))
@@ -90,8 +99,24 @@ def test_the_shared_grammar_reproduces_the_frozen_point_sets_exactly() -> None:
         f"{symbol_key}#{shape_index}": described
         for symbol_key, shape_index, described in _builtin_path_shapes()
     }
+    retired_paths = {
+        "hexagon_tag#0": "M 20,5 L 60,5 L 80,35 L 60,65 L 20,65 L 0,35 Z",
+        "centrifugal_pump#2": "M 38 38 Q 58 22 48 0",
+        "vacuum_pump#3": "M 45 44 Q 70 20 55 16 Q 45 12 45 0",
+        "butterfly_valve#1": "M 10 6 Q 20 14 10 22 Z",
+        "butterfly_valve#2": "M 30 6 Q 20 14 30 22 Z",
+        "rupture_disc#1": "M 12 4 Q 20 12 12 20",
+        "rupture_disc#2": "M 28 4 Q 20 12 28 20",
+        "agitator#3": "M 14 104 Q 35 94 56 104",
+        "flexible_hose#0": "M 0 25 L 15 25 Q 25 5 35 25 Q 45 45 55 25 Q 65 5 75 25 L 100 25",
+        "pressure_reducing_valve#0": "M 0 6 L 20 12 L 0 18 Z",
+        "pressure_reducing_valve#1": "M 40 6 L 20 12 L 40 18 Z",
+        "pressure_reducing_valve#4": "M 32 12 L 32 3.2 L 27 3.2",
+    }
     for key, expected in GOLDEN_PATH_POINTS.items():
-        assert [list(p) for p in shared_path_points(current_paths[key])] == expected, (
+        described = current_paths.get(key, retired_paths.get(key))
+        assert described is not None
+        assert [list(p) for p in shared_path_points(described)] == expected, (
             f"{key}: shared grammar changed what a frozen path means"
         )
 

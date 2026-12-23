@@ -15,6 +15,13 @@
 | **1:100 厂房布置图** | 物理房间按 `1:100` 真实毫米投影，严禁抽象 `OPC` 入室 | 闭合轴网+三道尺寸链+双线屏蔽墙+足额阵列展开（如 `3×3=9` 台），OPC 入室直接 `ValueError` | `1:100` `OPC` |
 | **冻结契约与受控写入** | M4/M5/M6/M7 历史指纹与唯一事务写面不可回退 | 新增规则走 `DECLARATION_EXTENSIONS`；`derived_from` 符号 `shapes` 须同步；M6 仅产 `proposed` | `DECLARATION_EXTENSIONS` `derived_from` |
 
+## 2026-12-23 · 图例可见性变更须同步指纹与全部消费者，开放白底不等于开放描边，贴边弧顶宜用 Q 贝塞尔（E001-流程图引擎）
+
+- 场景：GB 图例两轮全量 143/143 校对精修、隐藏非标 key 或新增通用符号后，注册表指纹、检测 class map、A1 默认目录、gallery、文本规划候选与多模态语料会同时变化；`registry.get()` 仍可取隐藏定义，默认目录若不过滤会继续展示隐藏项。开放槽白底若使用 `closed: true` 多边形会把顶口封住；`m7_symbol_geometry` 对 SVG `A` 圆弧按 `cx ± rx, cy ± ry` 计算保守包围盒，靠近画布边缘的膜头易触发越界；修改 `test_dxf_symbol_paths.py` 中 `GOLDEN_PATH_POINTS` 覆盖的图例若沿用原 `path` 下标会破坏共享语法回归表。
+- 结论做法：可见性/几何收口后统一重算 `SymbolRegistry.fingerprint()`，令 class map 的 symbol mappings 精确等于可见集；默认目录显式跳过 `is_hidden`。`GB/T 2625` 就地 `mount=="local"` 仪表圆泡必须无中横线，仅 `panel`/`dcs`/`sis` 绘制中横线。开放白底用 `closed: false` 填充 polyline；贴边弧顶改用二次贝塞尔 `Q` 路径；退役 `GOLDEN_PATH_POINTS` 路径须迁入 `retired_paths` 并错开新 `path` 下标。`medium="signal"` 桥线统一 `0.76` 短虚线并与外部连接线零共段；三通 `JunctionElement` 默认及 DTTN 渲染统一 `#000000` 实心圆（自定义颜色保留）。
+- 验证：最终 167 定义/143 可见/24 隐藏，168 类/143 映射，指纹 `b49ff5fe...`；隔离库后端全量 `3052 passed / 0 failed`、`quality-harness 9/9`、前端 `185+build`、A1/A2 图例 `100.0` 分，6 张最新实渲 PNG 逐张肉眼终审通过。
+- 适用场景：内置符号库新增/隐藏/重绘、检测映射与合成语料维护、开放容器白底遮罩、SVG 弧边界与共享路径语法回归、DTTN 仪表信号线视觉验收。
+
 ## 2026-12-16 · 全库 144 图例精修、1:100 厂房平面布置图合成器、本图跨层窄旗标与亚 80 ms 加速（E001-流程图引擎）
 
 - 场景：第二代院标套图仍存在 DWG 遗留 56~66 段碎线黑团阀门/储氚床、多层折行 3800 px 空回程死线、缺少 P&ID 法兰/变径/联锁微表与 `1:100` 物理厂房设备平面布置图，且顶层 `HANDOFF.md` 累积至 112 KB 挤占首轮上下文。

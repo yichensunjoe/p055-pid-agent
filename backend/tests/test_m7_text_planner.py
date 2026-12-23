@@ -61,18 +61,26 @@ def _planner(recorder: _Recorder, **kwargs) -> TypesafeDiagramSpecPlanner:
 
 
 class _RegistryWithoutTT:
-    """The live catalogue minus temperature_transmitter: with TT visible, the current
-    built-in catalogue plus the built-in phrase vocabulary has no natural sample that
-    triggers a catalogue gap (every hint group matches at least one row). The gap record
-    is frozen contract, though -- an external catalogue override or a future hint can
-    produce one again -- so these tests exercise the RECORD machinery against the
-    pre-unhide catalogue shape rather than deleting the contract test."""
+    """The live catalogue minus temperature_transmitter and the four generic GB instrument
+    frames: with temperature_transmitter visible, the current built-in catalogue plus the
+    built-in phrase vocabulary has no natural sample that triggers a catalogue gap, and
+    Task 6's generic instrument frames also match the generic 仪表 hint once TT is filtered.
+    Hiding exactly those five keys restores the TT-less gap shape. The gap record is frozen
+    contract, though -- an external catalogue override or a future hint can produce one
+    again -- so these tests exercise the RECORD machinery rather than deleting the test."""
 
     def __init__(self, inner):
         self._inner = inner
 
     def list(self):
-        return [s for s in self._inner.list() if s.key != "temperature_transmitter"]
+        excluded = {
+            "temperature_transmitter",
+            "local_instrument",
+            "panel_instrument",
+            "dcs_instrument",
+            "sis_instrument",
+        }
+        return [s for s in self._inner.list() if s.key not in excluded]
 
     def get(self, key):
         return self._inner.get(key)
@@ -267,15 +275,16 @@ def test_every_clause_is_delivered_or_receipted_in_sentence_order() -> None:
 
 
 def test_a_kind_the_catalogue_spells_once_is_a_lookup_with_no_judgment() -> None:
-    """「塔」 has exactly one symbol, so asking a model would only add a way to be wrong."""
+    """「冷凝器」 has exactly one symbol, so asking a model would only add a way to be wrong."""
 
     recorder = _Recorder()
-    assert len(candidate_symbols(REGISTRY, "塔")) == 1
-    plan = _planner(recorder).plan("添加一个塔 T-101", typesafe_config=_config())
+    assert len(candidate_symbols(REGISTRY, "冷凝器")) == 1
+    plan = _planner(recorder).plan("添加一台冷凝器 E-101", typesafe_config=_config())
     assert recorder.payloads == []  # no request was made at all
     assert plan.judgment_count == 0
     assert plan.entities[0].decided_by == "lookup"
-    assert plan.spec.entities[0].symbol_key == candidate_symbols(REGISTRY, "塔")[0].key
+    assert plan.spec.entities[0].tag == "E-101"
+    assert plan.spec.entities[0].symbol_key == "condenser"
 
 
 def test_a_device_phrase_asks_one_question_whose_criteria_are_the_candidates() -> None:

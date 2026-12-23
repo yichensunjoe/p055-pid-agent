@@ -34,17 +34,21 @@ SENTENCE_GAP = "添加一台燃料盐泵 P-101，添加一个罐 V-101，把 P-1
 # selector resolves to the side inlet: a left-side entry the router can draw. (The top
 # port also binds uniquely -- the receipt test asserts its row -- but a top-entry route
 # crosses the vessel and the router refuses it; that is the engine's own boundary.)
-SENTENCE_SELECTED = "添加一台燃料盐泵 P-101，添加一个罐 V-101，把 P-101 接到 V-101 的侧面进口"
+SENTENCE_SELECTED = "添加一台燃料盐泵 P-101，添加一个罐 V-101，把 P-101 接到 V-101 的入口"
 
 
 class _JudgeStub:
-    """Answers symbol questions like the real Q1 run did: 罐 -> cylinder_vessel."""
+    """Answers symbol questions with a visible candidate: 罐 -> horizontal_vessel.
+
+    cylinder_vessel is hidden from the visible catalogue but stays loadable for
+    historical documents; like a real judge over offered criteria, the stub only
+    answers with keys present in `criteria`."""
 
     def __call__(self, state: dict, questions: dict) -> dict:
         answers = {}
         for question, definition in questions.items():
             criteria = sorted(definition["criteria"])
-            choice = "cylinder_vessel" if any("vessel" in c for c in criteria) else criteria[0]
+            choice = "horizontal_vessel" if "horizontal_vessel" in criteria else criteria[0]
             answers[question] = {"choice": choice, "confidence": 0.9}
         return {"model": "judge-stub", "answers": answers}
 
@@ -92,7 +96,7 @@ def test_the_q1_ambiguity_produces_a_structured_receipt_with_stable_candidates(c
     assert record["source_requirement"] == "把 P-101 接到 V-101"
     assert record["role"] == "target"
     assert record["element_tag"] == "V-101"
-    assert record["symbol_key"] == "cylinder_vessel"
+    assert record["symbol_key"] == "horizontal_vessel"
     assert record["selector"] is None
     assert record["port_selector_contract_version"] == PORT_SELECTOR_CONTRACT_VERSION
     # candidates: complete, stable order (port_id ascending), facts only -- no coordinates
@@ -101,11 +105,9 @@ def test_the_q1_ambiguity_produces_a_structured_receipt_with_stable_candidates(c
         assert set(candidate) == {"port_id", "name", "direction", "medium", "side", "selectors"}
         assert "x" not in candidate and "y" not in candidate and "position" not in candidate
     top = record["candidates"][1]
-    assert top["name"] == "顶部管口"
-    # the receipt's side is the frozen geometric fact; the geometric rule calls y=6 of a
-    # 100-tall box interior (tolerance 5.6), and the name still names it
+    assert top["name"] == "顶部接口"
     assert top["side"] in {"top", "interior"}
-    assert "top" in top["selectors"] and "顶部管口" in top["selectors"]
+    assert "top" in top["selectors"]
 
     service = client.app.state.service
     assert service.get_document(document_id).revision == 0
@@ -428,7 +430,7 @@ def test_the_catalog_identity_is_byte_identical_across_the_q2_boundary() -> None
         ["buffer_tank", "cylinder_vessel", "fractionation_column", "positive_displacement_pump"]
     )
     assert snapshot.digest == (
-        "166da50367b92acef08f336850518d1bab20760951790173af4e5bee4e6062f0"
+        "7253f2d415d12df0360e76d22c4a21f2220b6e9ba94848734c762739cea7cc1f"
     )
     tank = freeze_symbol_geometry(["buffer_tank"]).facts[0]
     taps = {port.port_id: port for port in tank.ports if port.port_id.startswith("tap_")}

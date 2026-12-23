@@ -340,10 +340,10 @@ def test_ultralytics_adapter_rejects_unknown_framework_class(
     checkpoint = tmp_path / "detector.pt"
     checkpoint.write_bytes(b"checkpoint")
     calls: list[tuple] = []
-    _fake_ultralytics(monkeypatch, class_ids=[149.0], calls=calls)
+    _fake_ultralytics(monkeypatch, class_ids=[168.0], calls=calls)
     detector = UltralyticsRasterDetector(checkpoint, CLASS_MAP_PATH)
 
-    with pytest.raises(ValueError, match="unknown framework class ID: 149"):
+    with pytest.raises(ValueError, match="unknown framework class ID: 168"):
         detector.detect(_png())
 
 
@@ -727,7 +727,7 @@ def test_vision_ml_extra_has_an_exact_ultralytics_requirement() -> None:
 def _invalid_framework_class_names(case: str) -> dict[object, str]:
     names = _framework_class_names()
     if case == "wrong_count":
-        names.pop(148)
+        names.pop(167)
     elif case == "wrong_order":
         names[13], names[14] = names[14], names[13]
     elif case == "wrong_name":

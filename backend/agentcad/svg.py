@@ -380,18 +380,21 @@ def _render_element(
             f'opacity="{element.style.opacity}"{fw_attr}{halo_attr}{transform_attr}{parent_attribute}{common}>{content}</text>'
         )
     if element.type == "junction":
+        junction_stroke = (
+            "#000000" if scale_strokes or element.style.stroke == "#111827" else element.style.stroke
+        )
         label = ""
         if element.label:
             label = (
                 f'<text x="{element.position.x + 8}" y="{element.position.y - 8}" '
-                f'font-size="12" fill="{escape(element.style.stroke, quote=True)}">'
+                f'font-size="12" fill="{escape(junction_stroke, quote=True)}">'
                 f"{escape(element.label)}</text>"
             )
         return (
             f'<g id="{escape(element.id, quote=True)}" data-element-type="junction"{common}>'
             f'<circle cx="{element.position.x}" cy="{element.position.y}" r="{element.radius}" '
-            f'fill="{escape(element.style.stroke, quote=True)}" '
-            f'stroke="{escape(element.style.stroke, quote=True)}" '
+            f'fill="{escape(junction_stroke, quote=True)}" '
+            f'stroke="{escape(junction_stroke, quote=True)}" '
             f'opacity="{element.style.opacity}" />{label}</g>'
         )
     if element.type == "connector":
@@ -495,25 +498,41 @@ def _render_element(
                     f'<circle cx="{cx:g}" cy="{cy:g}" r="{r:g}" '
                     f'fill="none" stroke="{stroke_col}" stroke-width="0.85" />'
                 )
+            elif mount == "sis":
+                rendered_shapes.append(
+                    f'<rect x="{cx - r:g}" y="{cy - r:g}" width="{2 * r:g}" height="{2 * r:g}" '
+                    f'fill="#FFFFFF" stroke="{stroke_col}" stroke-width="0.95" />'
+                )
+                rendered_shapes.append(
+                    f'<polygon points="{cx:g},{cy - r:g} {cx + r:g},{cy:g} '
+                    f'{cx:g},{cy + r:g} {cx - r:g},{cy:g}" '
+                    f'fill="none" stroke="{stroke_col}" stroke-width="0.85" />'
+                )
             else:
                 rendered_shapes.append(
                     f'<circle cx="{cx:g}" cy="{cy:g}" r="{r:g}" '
                     f'fill="#FFFFFF" stroke="{stroke_col}" stroke-width="1.05" />'
                 )
-            rendered_shapes.append(
-                f'<line x1="{cx - r:g}" y1="{cy:g}" x2="{cx + r:g}" y2="{cy:g}" '
-                f'stroke="{stroke_col}" stroke-width="0.76"{rot_attr} />'
-            )
+            if mount in {"panel", "dcs", "sis"}:
+                rendered_shapes.append(
+                    f'<line x1="{cx - r:g}" y1="{cy:g}" x2="{cx + r:g}" y2="{cy:g}" '
+                    f'stroke="{stroke_col}" stroke-width="0.76"{rot_attr} />'
+                )
             func_fs = round(r * (0.42 if len(str(isa_bubble.get("func", ""))) >= 4 else 0.50), 2)
             loop_fs = round(r * 0.46, 2)
-            rendered_shapes.append(
-                f'<text x="{cx:g}" y="{round(cy - r * 0.22, 2):g}" text-anchor="middle" '
-                f'font-size="{func_fs:g}" fill="{stroke_col}"{txt_guard}{rot_attr}>{func_txt}</text>'
-            )
             if loop_txt:
+                rendered_shapes.append(
+                    f'<text x="{cx:g}" y="{round(cy - r * 0.22, 2):g}" text-anchor="middle" '
+                    f'font-size="{func_fs:g}" fill="{stroke_col}"{txt_guard}{rot_attr}>{func_txt}</text>'
+                )
                 rendered_shapes.append(
                     f'<text x="{cx:g}" y="{round(cy + r * 0.62, 2):g}" text-anchor="middle" '
                     f'font-size="{loop_fs:g}" fill="{stroke_col}"{txt_guard}{rot_attr}>{loop_txt}</text>'
+                )
+            else:
+                rendered_shapes.append(
+                    f'<text x="{cx:g}" y="{round(cy + func_fs * 0.35, 2):g}" text-anchor="middle" '
+                    f'font-size="{func_fs:g}" fill="{stroke_col}"{txt_guard}{rot_attr}>{func_txt}</text>'
                 )
         else:
             for index, shape in enumerate(definition.shapes):

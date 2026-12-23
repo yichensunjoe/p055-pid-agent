@@ -971,7 +971,7 @@ def _invalid_mps_class_names(case: str) -> dict[int, str]:
         )
     }
     if case == "wrong_count":
-        names.pop(148)
+        names.pop(167)
     elif case == "wrong_order":
         names[13], names[14] = names[14], names[13]
     elif case == "wrong_name":

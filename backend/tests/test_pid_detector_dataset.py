@@ -31,7 +31,51 @@ from agentcad.symbols import SymbolRegistry
 
 MAP_PATH = Path(__file__).parents[1] / "agentcad" / "data" / "symbol_detection_class_map.json"
 SCHEMA = "pid-agent.symbol-detection-class-map/1"
-REGISTRY_FINGERPRINT = "ba0da169bf9f2d04c4319985d1effac51f011923340ea6c4fbd0e25e5b8dc0a1"
+REGISTRY_FINGERPRINT = "b49ff5fe71108b5b439b9c5ffb8aeaf59446d7ac3945a41598907cc6aa96ca85"
+
+NEWLY_HIDDEN_KEYS = (
+    "diamond_decision",
+    "parallelogram_io",
+    "cube_cabinet",
+    "cylinder_vessel",
+    "callout_bubble",
+    "block_arrow_right",
+    "octagon_box",
+    "dwg_gas_control_valve_6q1c15",
+    "dwg_gas_control_valve_6q3c15",
+    "dwg_gas_diaphragm_actuator",
+    "dwg_gas_proportioning_pump",
+    "dwg_gas_field_instrument_disc",
+    "dwg_gas_pressure_transmitter",
+    "dwg_gas_globe_valve",
+    "dwg_gas_check_valve",
+    "dwg_gas_fan_blower",
+    "dwg_gas_pressure_regulator",
+    "dwg_gas_manual_t_handle_valve",
+    "dwg_gas_vertical_diaphragm_valve",
+    "dwg_gas_angle_three_way_valve",
+)
+EXPECTED_NEW_CLASS_IDS = {
+    "compressor": 150,
+    "centrifugal_fan": 151,
+    "turbine_expander": 152,
+    "ejector": 153,
+    "packed_column": 154,
+    "fixed_bed_reactor": 155,
+    "reboiler": 156,
+    "spherical_tank": 157,
+    "pneumatic_shutoff_valve": 158,
+    "breather_valve": 159,
+    "air_damper": 160,
+    "pipe_cross": 161,
+    "pipe_cap": 162,
+    "y_strainer": 163,
+    "local_instrument": 164,
+    "panel_instrument": 165,
+    "dcs_instrument": 166,
+    "sis_instrument": 167,
+    "inline_flowmeter": 168,
+}
 
 
 @pytest.fixture(autouse=True)
@@ -258,6 +302,7 @@ EXPECTED_CLASS_IDS = {
     "dwg_gas_diaphragm_actuator": 147,
     "roots_blower": 148,
     "axial_fan": 149,
+    **EXPECTED_NEW_CLASS_IDS,
 }
 
 
@@ -294,13 +339,27 @@ def test_class_map_pins_sources_stable_classes_and_visible_symbols():
 
     actual_class_ids = {entry.class_key: entry.class_id for entry in class_map.classes}
     assert actual_class_ids == EXPECTED_CLASS_IDS
-    assert len(class_map.classes) == len(actual_class_ids) == 149
-    assert len({entry.class_id for entry in class_map.classes}) == 149
+    assert 14 not in actual_class_ids.values()
+    assert len(class_map.classes) == len(actual_class_ids) == 168
+    assert len({entry.class_id for entry in class_map.classes}) == 168
 
     visible_keys = {symbol.key for symbol in registry.list()}
-    assert len(visible_keys) == 144
-    assert {entry.symbol_key for entry in class_map.symbol_mappings} == visible_keys
-    assert len(class_map.symbol_mappings) == 144
+    mapped_keys = {entry.symbol_key for entry in class_map.symbol_mappings}
+    assert len(visible_keys) == 143
+    assert mapped_keys == visible_keys
+    assert len(class_map.symbol_mappings) == 143
+    for key in NEWLY_HIDDEN_KEYS:
+        assert registry.is_hidden(key) is True, key
+        assert key not in mapped_keys, key
+        with pytest.raises(KeyError):
+            class_map.for_symbol(key)
+    for key, class_id in EXPECTED_NEW_CLASS_IDS.items():
+        assignment = class_map.for_symbol(key)
+        assert (assignment.class_id, assignment.class_key, assignment.exact_symbol_key) == (
+            class_id,
+            key,
+            key,
+        )
     for entry in class_map.symbol_mappings:
         assert entry.exact_symbol_key == entry.symbol_key
         assert entry.class_key in actual_class_ids
@@ -310,15 +369,15 @@ def test_class_map_pins_sources_stable_classes_and_visible_symbols():
 def test_class_map_separates_detection_class_from_exact_symbol():
     class_map = _load_class_map()
 
-    external = class_map.for_digitize(1)
-    specialized = class_map.for_symbol("dwg_gas_globe_valve")
+    external = class_map.for_digitize(19)
+    specialized = class_map.for_symbol("concentric_reducer")
     assert isinstance(external, DetectionClassAssignment)
     assert isinstance(specialized, DetectionClassAssignment)
-    assert external.class_key == specialized.class_key == "globe_valve"
-    assert external.class_id == specialized.class_id == 1
+    assert external.class_key == specialized.class_key == "reducer"
+    assert external.class_id == specialized.class_id == 19
     assert external.exact_symbol_key is None
-    assert external.source_label == "Globe_Valve"
-    assert specialized.exact_symbol_key == "dwg_gas_globe_valve"
+    assert external.source_label == "Reducer"
+    assert specialized.exact_symbol_key == "concentric_reducer"
     assert specialized.source_label is None
 
     relief_classes = [class_map.for_digitize(source_id) for source_id in (16, 17, 18)]
@@ -397,7 +456,7 @@ def test_invalid_class_maps_fail_closed(case: str, tmp_path: Path):
         unknown["class_key"] = "not_a_registry_symbol"
         unknown["exact_symbol_key"] = "not_a_registry_symbol"
         payload["classes"].append(
-            {"class_id": 150, "class_key": "not_a_registry_symbol"}
+            {"class_id": 169, "class_key": "not_a_registry_symbol"}
         )
         payload["symbol_mappings"].append(unknown)
     elif case == "duplicate_symbol":
@@ -409,7 +468,7 @@ def test_invalid_class_maps_fail_closed(case: str, tmp_path: Path):
         hidden["symbol_key"] = "system_interface"
         hidden["class_key"] = "system_interface"
         hidden["exact_symbol_key"] = "system_interface"
-        payload["classes"].append({"class_id": 150, "class_key": "system_interface"})
+        payload["classes"].append({"class_id": 169, "class_key": "system_interface"})
         payload["symbol_mappings"].append(hidden)
     elif case == "wrong_exact_symbol":
         payload["symbol_mappings"][0]["exact_symbol_key"] = "another_symbol"
@@ -449,7 +508,7 @@ def test_unknown_lookups_fail_closed():
     for source_id in (-1, 32):
         with pytest.raises(KeyError):
             class_map.for_digitize(source_id)
-    for symbol_key in ("not_a_registry_symbol", "system_interface"):
+    for symbol_key in ("not_a_registry_symbol", "system_interface", *NEWLY_HIDDEN_KEYS):
         with pytest.raises(KeyError):
             class_map.for_symbol(symbol_key)
 
@@ -516,7 +575,7 @@ SYNTHETIC_VARIANT_DIMENSIONS = {
     "monochrome": (200, 100),
     "linewidth_paper": (200, 100),
 }
-SYNTHETIC_SYMBOL_KEYS = ["dwg_gas_globe_valve", "gate_valve"]
+SYNTHETIC_SYMBOL_KEYS = ["concentric_reducer", "gate_valve"]
 
 
 def _json_bytes(payload) -> bytes:
@@ -738,7 +797,7 @@ def _make_synthetic_fixture(
                 {"id": 1, "name": "gate_valve", "supercategory": "pid_symbol"},
                 {
                     "id": 2,
-                    "name": "dwg_gas_globe_valve",
+                    "name": "concentric_reducer",
                     "supercategory": "pid_symbol",
                 },
             ],
@@ -762,7 +821,7 @@ def _make_synthetic_fixture(
             "effective_dpi": 96 if variant in {"clean150", "clean200"} else None,
         }
     files["annotations/yolo_classes.json"] = _json_bytes(
-        {"0": "gate_valve", "1": "dwg_gas_globe_valve"}
+        {"0": "gate_valve", "1": "concentric_reducer"}
     )
     manifest = {
         "sample_id": sample_id,
@@ -798,7 +857,7 @@ def _make_synthetic_fixture(
         "family_counts": {family: 1},
         "symbol_coverage": {
             "covered": len(SYNTHETIC_SYMBOL_KEYS),
-            "total": 144,
+            "total": 143,
             "keys": list(SYNTHETIC_SYMBOL_KEYS),
         },
         "qa_min": 30,
@@ -861,14 +920,14 @@ def test_synthetic_adapter_converts_every_variant_with_actual_dimensions(tmp_pat
     assert clean.detections == (
         SourceDetection(0, "gate_valve", "gate_valve", 0.2, 0.2, 0.2, 0.2, "gate_valve", "el_gate"),
         SourceDetection(
-            1,
-            "globe_valve",
-            "dwg_gas_globe_valve",
+            19,
+            "reducer",
+            "concentric_reducer",
             0.35,
             0.35,
             0.1,
             0.1,
-            "dwg_gas_globe_valve",
+            "concentric_reducer",
             "el_globe",
         ),
     )
@@ -1223,7 +1282,7 @@ def _make_all_split_sources(tmp_path: Path) -> tuple[Path, Path]:
             "family_counts": {family: 1 for family in declarations_by_family},
             "symbol_coverage": {
                 "covered": len(SYNTHETIC_SYMBOL_KEYS),
-                "total": 144,
+                "total": 143,
                 "keys": list(SYNTHETIC_SYMBOL_KEYS),
             },
             "qa_min": 30,
@@ -1292,7 +1351,7 @@ def test_builder_converts_coordinates_and_names_outputs(tmp_path: Path):
     assert clean_image.is_file() and clean_label.is_file()
     assert clean_label.read_text(encoding="utf-8") == (
         "0 0.20000000 0.20000000 0.20000000 0.20000000\n"
-        "1 0.35000000 0.35000000 0.10000000 0.10000000\n"
+        "19 0.35000000 0.35000000 0.10000000 0.10000000\n"
     )
     assert clean_image.read_bytes() == (
         synthetic / "mm_0001" / "raster" / "clean150.png"

@@ -815,6 +815,96 @@ def test_a4_drawing_index_and_a1_a2_symbol_legend_composers():
         assert leg_report.score >= 98.0
 
 
+def test_default_legend_catalog_adds_all_19_new_gb_symbols_and_no_hidden_keys():
+    registry = SymbolRegistry()
+    required_new = {
+        "compressor",
+        "centrifugal_fan",
+        "turbine_expander",
+        "ejector",
+        "packed_column",
+        "fixed_bed_reactor",
+        "reboiler",
+        "spherical_tank",
+        "pneumatic_shutoff_valve",
+        "breather_valve",
+        "air_damper",
+        "pipe_cross",
+        "pipe_cap",
+        "y_strainer",
+        "local_instrument",
+        "panel_instrument",
+        "dcs_instrument",
+        "sis_instrument",
+        "inline_flowmeter",
+    }
+    retained_existing = {
+        "separator_vessel",
+        "reactor_vessel",
+        "gas_tank",
+        "horizontal_vessel",
+        "heat_exchanger_horizontal_shell",
+        "condenser",
+        "dwg_gas_retention_coil",
+        "cartridge_filter",
+        "dwg_gas_iodine_adsorption_bed",
+        "dwg_gas_membrane_compressor",
+        "globe_valve",
+        "control_valve",
+        "motor_operated_valve",
+        "check_valve",
+        "safety_relief_valve",
+        "orifice_plate",
+        "concentric_reducer",
+        "flange_pair",
+        "pressure_indicator",
+        "temperature_indicator",
+        "flow_indicator",
+    }
+    visible_keys = {symbol.key for symbol in registry.list()}
+
+    for paper_size in ("A1", "A2"):
+        legend_doc = compose_dttn_symbol_legend_sheet(paper_size=paper_size, registry=registry)
+        symbol_keys = [
+            el.symbol_key
+            for el in legend_doc.elements
+            if isinstance(el, SymbolElement)
+            and el.metadata.get("annotation_role") == "legend_symbol"
+        ]
+        assert set(symbol_keys) >= (required_new | retained_existing)
+        assert set(symbol_keys) <= visible_keys
+        assert len(symbol_keys) == len(set(symbol_keys)) == 40
+        row_numbers = sorted(
+            int(el.id.removeprefix("leg_sym_no_"))
+            for el in legend_doc.elements
+            if el.id.startswith("leg_sym_no_")
+        )
+        assert row_numbers == list(range(1, 42))
+
+        leg_report = analyze_diagram_quality(legend_doc, registry)
+        assert leg_report.passed is True, leg_report.issues
+        assert leg_report.score >= 98.0
+        assert leg_report.issues == []
+        leg_q = measure_annotation_quality(legend_doc, registry)
+        assert leg_q.text_text_overlaps == 0
+        assert leg_q.out_of_bounds_annotation_count == 0
+
+        leg_text = _all_svg_text(render_svg(legend_doc, registry))
+        for leak in (
+            "symbol_key",
+            "properties.",
+            "dwg_gas_",
+            "JT-",
+            ".connection_",
+            "octagon_box",
+            "cylinder_vessel",
+            "parallelogram_io",
+            _FORBIDDEN_BRAND_EN,
+            *required_new,
+        ):
+            assert leak not in leg_text
+
+
 def test_a0_subsystem_pagination_absorbs_auxiliaries_and_forbids_stub_or_opc_sheets():
     # 1. 16 major equipment + 16 valves + 16 instruments + 2 OPCs (50 nodes total) fits on ONE single A0!
     entities_16: list[DiagramEntity] = [

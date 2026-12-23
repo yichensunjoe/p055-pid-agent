@@ -252,7 +252,7 @@ def _write_synthetic_sample(
             ],
             "categories": [
                 {"id": 1, "name": "gate_valve", "supercategory": "pid_symbol"},
-                {"id": 2, "name": "dwg_gas_globe_valve", "supercategory": "pid_symbol"},
+                {"id": 2, "name": "concentric_reducer", "supercategory": "pid_symbol"},
             ],
         }
         transform = {
@@ -274,7 +274,7 @@ def _write_synthetic_sample(
             "effective_dpi": 96 if variant in {"clean150", "clean200"} else None,
         }
     files["annotations/yolo_classes.json"] = _json_bytes(
-        {"0": "gate_valve", "1": "dwg_gas_globe_valve"}
+        {"0": "gate_valve", "1": "concentric_reducer"}
     )
     qa_count = 30
     qa_content_digest = "c" * 64
@@ -290,8 +290,8 @@ def _write_synthetic_sample(
         "qa_content_digest": qa_content_digest,
         "raster_sha256": hashlib.sha256(files["raster/clean150.png"]).hexdigest(),
         "qa_count": qa_count,
-        "symbol_keys": ["gate_valve", "dwg_gas_globe_valve"],
-        "intent_symbol_keys": ["gate_valve", "dwg_gas_globe_valve"],
+        "symbol_keys": ["gate_valve", "concentric_reducer"],
+        "intent_symbol_keys": ["gate_valve", "concentric_reducer"],
         "files": [
             {
                 "path": relative,
@@ -350,7 +350,7 @@ def _make_source_roots(tmp_path: Path, *, with_qa: bool = False) -> tuple[Path, 
             "sample_count": 3,
             "split_counts": {"train": 1, "val": 1, "test": 1},
             "family_counts": {item["family"]: 1 for item in declarations},
-            "symbol_coverage": {"covered": 2, "total": 144, "keys": ["gate_valve", "dwg_gas_globe_valve"]},
+            "symbol_coverage": {"covered": 2, "total": 143, "keys": ["gate_valve", "concentric_reducer"]},
             "qa_min": 30,
             "qa_max": declarations[-1]["qa_count"],
             "alignment_failures": 0,
@@ -1565,16 +1565,13 @@ def test_conflicting_secondary_class_evidence_is_unresolved():
 @pytest.mark.parametrize(
     ("symbol_key", "canonical_class", "kind"),
     [
-        ("check_valve", "check_valve", "valve"),
-        ("dwg_gas_control_valve_6q1c15", "control_valve", "valve"),
-        ("dwg_gas_vertical_diaphragm_valve", "diaphragm_valve", "valve"),
-        ("dwg_gas_globe_valve", "globe_valve", "valve"),
         ("concentric_reducer", "reducer", "equipment"),
+        ("eccentric_reducer", "reducer", "equipment"),
         ("spectacle_blind_open", "spectacle_blind", "equipment"),
-        ("dwg_gas_angle_three_way_valve", "three_way_valve", "valve"),
+        ("spectacle_blind_closed", "spectacle_blind", "equipment"),
     ],
 )
-def test_all_seven_exact_symbol_multi_mapping_classes_require_real_exact_evidence(
+def test_exact_symbol_multi_mapping_classes_require_real_exact_evidence(
     symbol_key: str, canonical_class: str, kind: str
 ):
     benchmark = _benchmark()
@@ -1608,6 +1605,14 @@ def test_unique_canonical_class_can_answer_exact_symbol_count():
     )
 
     _assert_pending(_benchmark().answer_synthetic_question(question, graph), 1)
+
+    valve_question = _synthetic_question(
+        "symbol_count", {"kind": "valve", "symbol_key": "globe_valve"}
+    )
+    valve_graph = _candidate_graph(
+        [_candidate_node("globe", canonical_class="globe_valve", kind="valve")]
+    )
+    _assert_pending(_benchmark().answer_synthetic_question(valve_question, valve_graph), 1)
 
 
 def test_synthetic_symbol_count_unresolved_members_return_an_interval():
@@ -2675,11 +2680,11 @@ def test_exact_symbol_ambiguity_counts_distinguish_missing_and_observed_evidence
     graphs = [
         _candidate_graph(
             [
-                _candidate_node("coarse", canonical_class="check_valve"),
+                _candidate_node("coarse", canonical_class="reducer"),
                 _candidate_node(
                     "exact",
-                    canonical_class="check_valve",
-                    exact_symbol_key="check_valve",
+                    canonical_class="reducer",
+                    exact_symbol_key="concentric_reducer",
                 ),
                 _candidate_node("butterfly", canonical_class="butterfly_valve"),
             ]

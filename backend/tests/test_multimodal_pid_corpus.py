@@ -112,20 +112,20 @@ def test_gallery_entities_have_legal_connections_and_only_instruments_have_measu
         }
 
 
-def test_gallery_pressure_transmitter_keeps_its_actual_symbol_key(tmp_path) -> None:
+def test_gallery_temperature_transmitter_keeps_its_actual_symbol_key(tmp_path) -> None:
     service = _service(tmp_path)
     scenario = next(
         scenario_for_index(index, registry=service.symbols)
         for index in range(1, 501)
         if any(
-            entity.symbol_key == "dwg_gas_pressure_transmitter"
+            entity.symbol_key == "temperature_transmitter"
             for entity in scenario_for_index(index, registry=service.symbols).spec.entities
         )
     )
     document, graph = materialize_scenario(scenario, service)[:2]
 
-    assert "dwg_gas_pressure_transmitter" in {obj.symbol_key for obj in graph.objects}
-    assert any(element.symbol_key == "dwg_gas_pressure_transmitter" for element in document.elements)
+    assert "temperature_transmitter" in {obj.symbol_key for obj in graph.objects}
+    assert any(element.symbol_key == "temperature_transmitter" for element in document.elements)
 
 
 def _service(tmp_path: Path) -> DocumentService:
@@ -414,17 +414,20 @@ def test_qa_payload_roundtrips_and_digest_covers_the_delimited_question_set(tmp_
 
 def test_annotations_use_hand_computed_document_to_pixel_transforms() -> None:
     document = _geometry_document()
+    registry = SymbolRegistry()
 
     bundle = render_annotation_bundle(
         document,
-        SymbolRegistry(),
+        registry,
         view_box=ExportBounds(0, 0, 200, 100),
         image_width=400,
         image_height=200,
     )
 
     assert min(bundle.yolo_classes) == 0
-    assert max(bundle.yolo_classes) == 143
+    assert max(bundle.yolo_classes) == len(registry.list()) - 1
+    assert set(bundle.yolo_classes) == set(range(len(registry.list())))
+    assert set(bundle.yolo_classes.values()) == {symbol.key for symbol in registry.list()}
     assert bundle.coco["images"][0]["file_name"] == "raster/clean150.png"
     gate_class = next(key for key, value in bundle.yolo_classes.items() if value == "gate_valve")
     row = next(row for row in bundle.yolo if row["class_id"] == gate_class and row["element_id"] == "valve")
@@ -635,7 +638,7 @@ def test_sample_semantics_and_coverage_come_from_the_final_document(tmp_path) ->
         index
         for index in range(1, 501)
         if any(
-            entity.symbol_key == "dwg_gas_pressure_transmitter"
+            entity.symbol_key == "temperature_transmitter"
             for entity in scenario_for_index(index, registry=registry).spec.entities
         )
     )
@@ -646,7 +649,7 @@ def test_sample_semantics_and_coverage_come_from_the_final_document(tmp_path) ->
 
     assert semantic["schema"] == "pid-agent.multimodal-semantic/2"
     assert semantic["intent_spec"]["schema_version"] == "m7-diagram-spec/3"
-    assert "dwg_gas_pressure_transmitter" in manifest["symbol_keys"]
+    assert "temperature_transmitter" in manifest["symbol_keys"]
     assert manifest["symbol_keys"] == sorted(
         {element.symbol_key for element in final_document.elements if element.type == "symbol"}
     )

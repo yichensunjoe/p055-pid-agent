@@ -19,6 +19,30 @@ HIDDEN_BUILTIN_SYMBOL_KEYS: dict[str, frozenset[str]] = {
             "off_page_connector",
             "flow_transmitter",
             "level_transmitter",
+            "diamond_decision",
+            "parallelogram_io",
+            "cube_cabinet",
+            "cylinder_vessel",
+            "callout_bubble",
+            "block_arrow_right",
+            "octagon_box",
+        }
+    ),
+    "gas_system_symbols.json": frozenset(
+        {
+            "dwg_gas_control_valve_6q1c15",
+            "dwg_gas_control_valve_6q3c15",
+            "dwg_gas_diaphragm_actuator",
+            "dwg_gas_proportioning_pump",
+            "dwg_gas_field_instrument_disc",
+            "dwg_gas_pressure_transmitter",
+            "dwg_gas_globe_valve",
+            "dwg_gas_check_valve",
+            "dwg_gas_fan_blower",
+            "dwg_gas_pressure_regulator",
+            "dwg_gas_manual_t_handle_valve",
+            "dwg_gas_vertical_diaphragm_valve",
+            "dwg_gas_angle_three_way_valve",
         }
     ),
 }

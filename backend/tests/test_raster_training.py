@@ -22,7 +22,7 @@ from agentcad.raster_training import (
 ROOT = Path(__file__).resolve().parents[2]
 CLASS_MAP_PATH = ROOT / "backend" / "agentcad" / "data" / "symbol_detection_class_map.json"
 SCRIPT_PATH = ROOT / "scripts" / "train_pid_detector.py"
-EXPECTED_PERSISTENT_IDS = tuple(id_ for id_ in range(150) if id_ != 14)
+EXPECTED_PERSISTENT_IDS = tuple(id_ for id_ in range(169) if id_ != 14)
 
 
 def _sha256(payload: bytes) -> str:
@@ -190,16 +190,19 @@ def test_framework_mapping_is_contiguous_and_round_trips_the_intentional_gap() -
     replay = build_framework_class_mapping(class_map)
 
     assert tuple(mapping.persistent_to_framework) == EXPECTED_PERSISTENT_IDS
-    assert tuple(mapping.framework_to_persistent) == tuple(range(149))
+    assert tuple(mapping.framework_to_persistent) == tuple(range(168))
     assert 14 not in mapping.persistent_to_framework
     assert mapping.to_framework(13) == 13
     assert mapping.to_framework(15) == 14
     assert mapping.to_framework(149) == 148
+    assert mapping.to_framework(168) == 167
     assert mapping.to_persistent(14) == 15
     assert mapping.to_persistent(148) == 149
-    assert len(mapping.framework_class_keys) == 149
+    assert mapping.to_persistent(167) == 168
+    assert len(mapping.framework_class_keys) == 168
     assert mapping.framework_class_keys[14] == "blind_flange"
     assert mapping.framework_class_keys[148] == "axial_fan"
+    assert mapping.framework_class_keys[167] == "inline_flowmeter"
     for persistent_id in EXPECTED_PERSISTENT_IDS:
         framework_id = mapping.to_framework(persistent_id)
         assert mapping.to_persistent(framework_id) == persistent_id
